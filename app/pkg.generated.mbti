@@ -1,0 +1,211 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/app"
+
+import {
+  "moonbitlang/async/aqueue",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/domain",
+  "wzzc-dev/MoSpace/services/ai",
+  "wzzc-dev/MoSpace/services/filesystem",
+  "wzzc-dev/MoSpace/services/index",
+  "wzzc-dev/MoSpace/services/refactor",
+  "wzzc-dev/MoSpace/workbench",
+  "wzzc-dev/moui/core",
+  "wzzc-dev/moui/runtime",
+  "wzzc-dev/moui/services",
+  "wzzc-dev/moui_richtext",
+}
+
+// Values
+pub fn code_find_lines(String, String) -> Array[Int32]
+
+pub fn code_language(String) -> String
+
+pub fn code_line_text(String, Int32) -> String
+
+pub fn code_line_texts(String) -> Array[String]
+
+pub fn code_range_text(String, Int32, Int32) -> String
+
+pub fn program(@aqueue.Queue[Job], String, @services.AppEnvironment) -> @runtime.AppRuntime
+
+pub fn root(AppModel, Double, Double) -> @core.View[Msg]
+
+pub async fn run_job(Job) -> Unit
+
+pub fn update(AppModel, Msg, @services.AppServices) -> (AppModel, @core.Effect[Msg])
+
+pub fn window_background_color() -> @core.Color
+
+// Errors
+
+// Types and methods
+#derive(@debug.Debug)
+pub(all) struct AiPanelState {
+  mut question : String
+  mut answer : String
+  mut status : String
+  mut sources : Array[@ai.SourceSnippet]
+  mut busy : Bool
+  mut request_id : UInt64
+  mut session : @ai.AiSession
+  mut task : AiTask
+}
+pub fn AiPanelState::new() -> Self
+pub fn AiPanelState::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum AiTask {
+  Ask
+  ExplainCode
+  OrganizeNote
+  SuggestLinks
+}
+pub fn AiTask::equal(Self, Self) -> Bool
+pub fn AiTask::not_equal(Self, Self) -> Bool
+pub fn AiTask::to_json(Self) -> @json.Json
+pub fn AiTask::to_repr(Self) -> @debug.Repr
+
+pub(all) struct AppModel {
+  mut root : String
+  mut store : @workbench.DocumentStore
+  mut layout : @workbench.LayoutState
+  mut index : @index.SearchIndex
+  mut tree_rows : Array[TreeRow]
+  mut tree_children : Map[String, Array[@filesystem.DirectoryEntry]]
+  mut expanded : Array[String]
+  mut tree_error : String
+  mut search_query : String
+  mut search_results : Array[@index.SearchHit]
+  mut quick_open : String
+  mut quick_results : Array[@index.SearchHit]
+  mut note_source_mode : Bool
+  mut code_query : String
+  mut code_scroll : Double
+  mut code_sel_start : Int32
+  mut code_sel_end : Int32
+  mut note_sel_start : Int32
+  mut note_sel_end : Int32
+  mut ai_task : AiTask
+  mut note_sessions : Map[String, @moui_richtext.MarkdownDocumentSession]
+  mut histories : Map[String, @workbench.DocHistory]
+  mut note_find : String
+  mut note_find_offsets : Array[Int32]
+  mut note_find_index : Int32
+  mut note_scroll_request : @core.ScrollRequest?
+  mut note_scroll_id : Int32
+  mut status : String
+  mut status_error : Bool
+  mut ai : AiPanelState
+  mut provider : @ai.ProviderConfig
+  mut queue : @aqueue.Queue[Job]
+  mut history : @workbench.NavigationHistory
+  mut generation : Int64
+  mut rename_source : String
+  mut rename_target : String
+  mut layout_loaded : Bool
+}
+pub fn AppModel::active_document(Self) -> @workbench.OpenDocument?
+pub fn AppModel::active_path(Self) -> String
+pub fn AppModel::index_workspace(Self) -> Unit
+pub fn AppModel::new(String, @aqueue.Queue[Job]) -> Self
+pub fn AppModel::rebuild_index(Self) -> Unit
+pub fn AppModel::refresh_tree_rows(Self) -> Unit
+pub fn AppModel::set_status(Self, String, Bool) -> Unit
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum AppViewMode {
+  Workspace
+  Note
+  Code
+  Search
+}
+pub fn AppViewMode::equal(Self, Self) -> Bool
+pub fn AppViewMode::not_equal(Self, Self) -> Bool
+pub fn AppViewMode::to_json(Self) -> @json.Json
+pub fn AppViewMode::to_repr(Self) -> @debug.Repr
+
+pub(all) enum Job {
+  ListDir(root~ : String, path~ : String, emit~ : (Msg) -> Unit)
+  LoadFile(root~ : String, path~ : String, emit~ : (Msg) -> Unit)
+  SaveFile(root~ : String, path~ : String, text~ : String, revision~ : @domain.Revision, emit~ : (Msg) -> Unit)
+  Trash(root~ : String, path~ : String, stamp~ : String, emit~ : (Msg) -> Unit)
+  Rename(root~ : String, plan~ : @refactor.RenamePlan, index~ : @index.SearchIndex, operation_id~ : String, emit~ : (Msg) -> Unit)
+  NewNote(root~ : String, path~ : String, text~ : String, emit~ : (Msg) -> Unit)
+  Ai(config~ : @ai.ProviderConfig, messages~ : Array[@ai.ChatMessage], request_id~ : UInt64, emit~ : (Msg) -> Unit)
+}
+
+pub(all) enum Msg {
+  OpenFolderRequested
+  FolderPicked(String)
+  WorkspaceOpened(String)
+  DirLoaded(String, Result[Array[@filesystem.DirectoryEntry], String])
+  ToggleDir(String)
+  SelectFile(String)
+  FileLoaded(String, Result[@filesystem.LoadedFile, String])
+  DraftChanged(String, String)
+  SaveRequested(String)
+  FileSaved(String, Result[@filesystem.SaveResult, String])
+  CloseTabRequested(String)
+  SplitRequested
+  CloseSplitRequested
+  SearchChanged(String)
+  QuickOpenChanged(String)
+  AiQuestionChanged(String)
+  AiAsk
+  AiFinished(UInt64, Result[String, String])
+  AiCancel
+  AiInsertRequested
+  ClipboardWriteRequested(String)
+  ClipboardWritten(Result[Unit, String])
+  NewNoteRequested
+  NewNoteSaved(Result[@filesystem.SaveResult, String])
+  RefreshRequested
+  StatusMessage(String)
+  ActivateTab(String)
+  CodeScrolled(Double)
+  ToggleSourceMode
+  ToggleAiPanel
+  ProviderEndpointChanged(String)
+  ProviderModelChanged(String)
+  ProviderKeyChanged(String)
+  RenameChanged(String)
+  RenameApplyRequested
+  RenameApplied(Result[String, String])
+  TrashRequested
+  TrashDone(Result[String, String])
+  LayoutLoaded(String?)
+  LayoutSaved
+  CodeFindChanged(String)
+  CodeFindNext
+  CodeLineClicked(Int32)
+  CodeCopySelectionRequested
+  CodeExplainRequested
+  NoteSelectionChanged(Int32, Int32)
+  AiOrganizeRequested
+  AiSuggestLinksRequested
+  AiReplaceSelectionRequested
+  NoteTransaction(String, @moui_richtext.MarkdownEditTransaction)
+  NoteFindChanged(String)
+  NoteFindNext
+  NoteFindPrev
+  UndoRequested
+  RedoRequested
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct TreeRow {
+  path : String
+  label : String
+  depth : Int32
+  is_dir : Bool
+}
+pub fn TreeRow::equal(Self, Self) -> Bool
+pub fn TreeRow::not_equal(Self, Self) -> Bool
+pub fn TreeRow::to_json(Self) -> @json.Json
+pub fn TreeRow::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

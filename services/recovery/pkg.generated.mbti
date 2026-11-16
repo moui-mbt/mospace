@@ -1,0 +1,97 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/services/recovery"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/domain",
+  "wzzc-dev/MoSpace/services/filesystem",
+}
+
+// Values
+pub async fn begin_operation(String, OperationRecord) -> Unit raise @filesystem.FsError
+
+pub async fn discard_draft(String, String) -> Unit raise @filesystem.FsError
+
+pub fn draft_directory(String) -> String
+
+pub fn draft_file_name(String) -> String
+
+pub fn draft_to_json(DraftRecord) -> String
+
+pub async fn finish_operation(String, OperationRecord) -> Unit raise @filesystem.FsError
+
+pub async fn list_drafts(String) -> Array[DraftRecord] raise @filesystem.FsError
+
+pub async fn list_pending_operations(String) -> Array[OperationRecord] raise @filesystem.FsError
+
+pub async fn load_operation(String, String) -> OperationRecord? raise @filesystem.FsError
+
+pub fn new_operation(String, String, Array[OperationStep], Int64) -> OperationRecord
+
+pub fn operation_directory(String) -> String
+
+pub fn operation_to_json(OperationRecord) -> String
+
+pub fn parse_draft(String) -> DraftRecord?
+
+pub fn parse_operation(String) -> OperationRecord?
+
+pub async fn save_draft(String, DraftRecord) -> Unit raise @filesystem.FsError
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct DraftRecord {
+  path : String
+  text : String
+  encoding : @filesystem.TextEncoding
+  line_ending : @filesystem.LineEnding
+  base_revision : @domain.Revision
+  saved_at_ms : Int64
+}
+pub fn DraftRecord::equal(Self, Self) -> Bool
+pub fn DraftRecord::not_equal(Self, Self) -> Bool
+pub fn DraftRecord::to_json(Self) -> @json.Json
+pub fn DraftRecord::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct OperationRecord {
+  id : String
+  kind : String
+  steps : Array[OperationStep]
+  state : OperationState
+  created_at_ms : Int64
+  error : String
+}
+pub fn OperationRecord::equal(Self, Self) -> Bool
+pub fn OperationRecord::not_equal(Self, Self) -> Bool
+pub fn OperationRecord::to_json(Self) -> @json.Json
+pub fn OperationRecord::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum OperationState {
+  Pending
+  Completed
+  Failed
+}
+pub fn OperationState::equal(Self, Self) -> Bool
+pub fn OperationState::not_equal(Self, Self) -> Bool
+pub fn OperationState::to_json(Self) -> @json.Json
+pub fn OperationState::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct OperationStep {
+  from : String
+  to : String
+  phase : String
+}
+pub fn OperationStep::equal(Self, Self) -> Bool
+pub fn OperationStep::not_equal(Self, Self) -> Bool
+pub fn OperationStep::to_json(Self) -> @json.Json
+pub fn OperationStep::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

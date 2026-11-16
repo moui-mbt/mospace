@@ -1,0 +1,230 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/domain"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn classify_path(String) -> ResourceKind
+
+pub fn content_revision(String) -> Revision
+
+pub fn file_extension(String) -> String raise PathError
+
+pub fn file_extension_lower(String) -> String raise PathError
+
+pub fn file_name(String) -> String raise PathError
+
+pub fn file_stem(String) -> String raise PathError
+
+pub fn fingerprint_text(String) -> ContentFingerprint
+
+pub fn format_markdown_link(String, String) -> String
+
+pub fn format_wikilink(String, fragment? : String, label? : String) -> String
+
+pub fn fragment_matches(Array[String], String) -> Bool
+
+pub fn glob_match(String, String) -> Bool
+
+pub fn heading_slug(String) -> String
+
+pub fn heading_slugs(Array[String]) -> Array[String]
+
+pub fn is_absolute_path(String) -> Bool
+
+pub fn is_external_url(String) -> Bool
+
+pub fn is_hidden_name(String) -> Bool
+
+pub fn is_internal_path(String) -> Bool
+
+pub fn is_markdown_path(String) -> Bool
+
+pub fn is_textual(ResourceKind) -> Bool
+
+pub fn join_rel(String, String) -> String raise PathError
+
+pub fn line_at_offset(String, Int32) -> Int32
+
+pub fn link_destination_range(String, Int32, Int32, LinkKind) -> (Int32, Int32)
+
+pub fn normalize_rel(String) -> String raise PathError
+
+pub fn parent_rel(String) -> String raise PathError
+
+pub fn parse_wikilink_body(String) -> (String, String, String)
+
+pub fn path_case_key(String) -> String
+
+pub fn percent_decode(String) -> String
+
+pub fn percent_encode_path(String) -> String
+
+pub fn relative_from(String, String) -> String raise PathError
+
+pub fn resolve_link(String, LinkKind, String, String, ResolveContext) -> ResolveResult
+
+pub fn resolve_occurrence(LinkOccurrence, ResolveContext) -> ResolveResult
+
+pub fn should_descend(String, WorkspaceConfig, Bool) -> Bool
+
+pub fn should_include_file(String, WorkspaceConfig, Bool) -> Bool
+
+pub fn should_skip_directory(String) -> Bool
+
+pub fn split_fragment(String) -> (String, String)
+
+// Errors
+pub suberror PathError {
+  PathError(message~ : String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct ContentFingerprint {
+  length : Int32
+  revision : Revision
+}
+pub fn ContentFingerprint::equal(Self, Self) -> Bool
+pub fn ContentFingerprint::not_equal(Self, Self) -> Bool
+pub fn ContentFingerprint::to_json(Self) -> @json.Json
+pub fn ContentFingerprint::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct DocumentSnapshot {
+  path : String
+  text : String
+  revision : Revision
+}
+pub fn DocumentSnapshot::equal(Self, Self) -> Bool
+pub fn DocumentSnapshot::new(String, String) -> Self
+pub fn DocumentSnapshot::not_equal(Self, Self) -> Bool
+pub fn DocumentSnapshot::to_json(Self) -> @json.Json
+pub fn DocumentSnapshot::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum LinkKind {
+  Wiki
+  Markdown
+  External
+  Anchor
+  CodeRange
+}
+pub fn LinkKind::equal(Self, Self) -> Bool
+pub fn LinkKind::not_equal(Self, Self) -> Bool
+pub fn LinkKind::to_json(Self) -> @json.Json
+pub fn LinkKind::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct LinkOccurrence {
+  source : String
+  kind : LinkKind
+  target : String
+  fragment : String
+  label : String
+  span_from : Int32
+  span_to : Int32
+  dest_from : Int32
+  dest_to : Int32
+}
+pub fn LinkOccurrence::equal(Self, Self) -> Bool
+pub fn LinkOccurrence::is_editable(Self) -> Bool
+pub fn LinkOccurrence::new(source~ : String, kind~ : LinkKind, target~ : String, fragment~ : String, label~ : String, span_from~ : Int32, span_to~ : Int32, dest_from? : Int32, dest_to? : Int32) -> Self
+pub fn LinkOccurrence::not_equal(Self, Self) -> Bool
+pub fn LinkOccurrence::to_json(Self) -> @json.Json
+pub fn LinkOccurrence::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum LinkStatus {
+  Resolved
+  Ambiguous
+  Missing
+  External
+  Invalid
+}
+pub fn LinkStatus::equal(Self, Self) -> Bool
+pub fn LinkStatus::label(Self) -> String
+pub fn LinkStatus::not_equal(Self, Self) -> Bool
+pub fn LinkStatus::to_json(Self) -> @json.Json
+pub fn LinkStatus::to_repr(Self) -> @debug.Repr
+
+pub(all) struct ResolveContext {
+  resources : Array[String]
+  aliases : Map[String, Array[String]]
+}
+pub fn ResolveContext::empty() -> Self
+pub fn ResolveContext::new(Array[String], Map[String, Array[String]]) -> Self
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct ResolveResult {
+  status : LinkStatus
+  path : String
+  fragment : String
+  candidates : Array[String]
+}
+pub fn ResolveResult::equal(Self, Self) -> Bool
+pub fn ResolveResult::external() -> Self
+pub fn ResolveResult::invalid() -> Self
+pub fn ResolveResult::not_equal(Self, Self) -> Bool
+pub fn ResolveResult::to_json(Self) -> @json.Json
+pub fn ResolveResult::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct ResourceEntry {
+  path : String
+  kind : ResourceKind
+  size : Int64
+  revision : Revision
+}
+pub fn ResourceEntry::equal(Self, Self) -> Bool
+pub fn ResourceEntry::new(String, ResourceKind, Int64, Revision) -> Self
+pub fn ResourceEntry::not_equal(Self, Self) -> Bool
+pub fn ResourceEntry::to_json(Self) -> @json.Json
+pub fn ResourceEntry::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum ResourceKind {
+  Markdown
+  Code
+  Text
+  Image
+  Attachment
+  Directory
+  Unknown
+}
+pub fn ResourceKind::equal(Self, Self) -> Bool
+pub fn ResourceKind::label(Self) -> String
+pub fn ResourceKind::not_equal(Self, Self) -> Bool
+pub fn ResourceKind::to_json(Self) -> @json.Json
+pub fn ResourceKind::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct Revision(UInt64)
+pub fn Revision::equal(Self, Self) -> Bool
+pub fn Revision::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
+pub fn Revision::is_zero(Self) -> Bool
+pub fn Revision::not_equal(Self, Self) -> Bool
+pub fn Revision::to_json(Self) -> @json.Json
+pub fn Revision::to_repr(Self) -> @debug.Repr
+pub fn Revision::zero() -> Self
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct WorkspaceConfig {
+  version : Int32
+  ignore : Array[String]
+  follow_symlinks : Bool
+  max_text_bytes : Int64
+}
+pub fn WorkspaceConfig::default() -> Self
+pub fn WorkspaceConfig::equal(Self, Self) -> Bool
+pub fn WorkspaceConfig::is_ignored(Self, String) -> Bool
+pub fn WorkspaceConfig::not_equal(Self, Self) -> Bool
+pub fn WorkspaceConfig::to_json(Self) -> @json.Json
+pub fn WorkspaceConfig::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,16 @@
+import {
+  "moonbitlang/core/debug",
+  "wzzc-dev/MoSpace/domain",
+  "wzzc-dev/MoSpace/services/filesystem",
+  "moonbitlang/async/fs" @afs,
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/string",
+}
+
+supported_targets = "native"
+
+import {
+  "moonbitlang/async",
+  "moonbitlang/async/fs" @afs,
+} for "test"

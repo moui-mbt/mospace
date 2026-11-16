@@ -1,0 +1,443 @@
+///|
+/// The presentation a tab uses for a document. The source text is shared; the
+/// view only decides rendering and available commands.
+#derive(Eq, Debug, ToJson)
+pub(all) enum DocumentView {
+  NoteEdit
+  NoteRead
+  CodeView
+  ImageView
+  Unsupported
+}
+
+///|
+pub fn DocumentView::label(self : DocumentView) -> String {
+  match self {
+    NoteEdit => "note-edit"
+    NoteRead => "note-read"
+    CodeView => "code-view"
+    ImageView => "image-view"
+    Unsupported => "unsupported"
+  }
+}
+
+///|
+/// One open document in the workbench. There is exactly one instance per
+/// resource path; tabs and split groups reference this entry instead of
+/// keeping independent buffers, which prevents two panes from overwriting
+/// each other.
+#derive(Eq, Debug, ToJson)
+pub(all) struct OpenDocument {
+  path : String
+  title : String
+  kind : @domain.ResourceKind
+  saved : String
+  draft : String
+  revision : @domain.Revision
+  view : DocumentView
+  pinned : Bool
+}
+
+///|
+pub fn OpenDocument::is_dirty(self : OpenDocument) -> Bool {
+  self.saved != self.draft
+}
+
+///|
+pub fn OpenDocument::with_draft(
+  self : OpenDocument,
+  draft : String,
+) -> OpenDocument {
+  { ..self, draft, }
+}
+
+///|
+pub fn OpenDocument::saved_as(
+  self : OpenDocument,
+  text : String,
+  revision : @domain.Revision,
+) -> OpenDocument {
+  { ..self, saved: text, draft: text, revision, }
+}
+
+///|
+#derive(Eq, Debug, ToJson)
+pub(all) struct DocumentStore {
+  docs : Array[OpenDocument]
+}
+
+///|
+pub fn DocumentStore::new() -> DocumentStore {
+  { docs: [], }
+}
+
+///|
+pub fn DocumentStore::find(self : DocumentStore, path : String) -> Int32 {
+  let mut found = -1
+  for i, doc in self.docs {
+    if doc.path == path {
+      found = i
+    }
+  }
+  found
+}
+
+///|
+pub fn DocumentStore::get(self : DocumentStore, path : String) -> OpenDocument? {
+  let index = self.find(path)
+  if index < 0 {
+    None
+  } else {
+    Some(self.docs[index])
+  }
+}
+
+///|
+pub fn DocumentStore::is_open(self : DocumentStore, path : String) -> Bool {
+  self.find(path) >= 0
+}
+
+///|
+/// Open a document or return the existing instance. Re-opening never resets a
+/// dirty draft; callers that intentionally reload from disk must close first
+/// or use `replace_saved`.
+pub fn DocumentStore::open(
+  self : DocumentStore,
+  path : String,
+  text : String,
+  revision : @domain.Revision,
+  view : DocumentView,
+) -> OpenDocument {
+  let index = self.find(path)
+  if index >= 0 {
+    return self.docs[index]
+  }
+  let title = @domain.file_name(path) catch { _ => path }
+  let kind = @domain.classify_path(path)
+  let doc = {
+    path,
+    title,
+    kind,
+    saved: text,
+    draft: text,
+    revision,
+    view,
+    pinned: false,
+  }
+  self.docs.push(doc)
+  doc
+}
+
+///|
+pub fn DocumentStore::set_draft(
+  self : DocumentStore,
+  path : String,
+  draft : String,
+) -> Bool {
+  let index = self.find(path)
+  if index < 0 {
+    return false
+  }
+  self.docs[index] = self.docs[index].with_draft(draft)
+  true
+}
+
+///|
+pub fn DocumentStore::mark_saved(
+  self : DocumentStore,
+  path : String,
+  revision : @domain.Revision,
+) -> Bool {
+  let index = self.find(path)
+  if index < 0 {
+    return false
+  }
+  let doc = self.docs[index]
+  self.docs[index] = doc.saved_as(doc.draft, revision)
+  true
+}
+
+///|
+pub fn DocumentStore::replace_saved(
+  self : DocumentStore,
+  path : String,
+  text : String,
+  revision : @domain.Revision,
+) -> Bool {
+  let index = self.find(path)
+  if index < 0 {
+    return false
+  }
+  let doc = self.docs[index]
+  self.docs[index] = { ..doc, saved: text, draft: text, revision, }
+  true
+}
+
+///|
+pub fn DocumentStore::set_view(
+  self : DocumentStore,
+  path : String,
+  view : DocumentView,
+) -> Bool {
+  let index = self.find(path)
+  if index < 0 {
+    return false
+  }
+  self.docs[index] = { ..self.docs[index], view, }
+  true
+}
+
+///|
+#derive(Eq, Debug, ToJson)
+pub(all) enum CloseResult {
+  Closed
+  RefusedDirty
+  NotFound
+}
+
+///|
+pub fn DocumentStore::close(
+  self : DocumentStore,
+  path : String,
+  force : Bool,
+) -> CloseResult {
+  let index = self.find(path)
+  if index < 0 {
+    return NotFound
+  }
+  if self.docs[index].is_dirty() && !force {
+    return RefusedDirty
+  }
+  ignore(self.docs.remove(index))
+  Closed
+}
+
+///|
+/// Rename a document identity without changing its draft. Used by the file
+/// transaction after the file itself has moved.
+pub fn DocumentStore::rename(
+  self : DocumentStore,
+  from : String,
+  to : String,
+) -> Bool {
+  let index = self.find(from)
+  if index < 0 {
+    return false
+  }
+  let title = @domain.file_name(to) catch { _ => to }
+  let doc = self.docs[index]
+  self.docs[index] = { ..doc, path: to, title, }
+  true
+}
+
+///|
+pub fn DocumentStore::dirty_paths(self : DocumentStore) -> Array[String] {
+  let paths : Array[String] = []
+  for doc in self.docs {
+    if doc.is_dirty() {
+      paths.push(doc.path)
+    }
+  }
+  paths
+}
+
+///|
+/// A tab is always a projection of an open document. `view` can differ from
+/// the document's preferred view when the same note is open in read mode in
+/// one group and edit mode in another.
+#derive(Eq, Debug, ToJson)
+pub(all) struct Tab {
+  path : String
+  view : DocumentView
+  pinned : Bool
+}
+
+///|
+#derive(Eq, Debug, ToJson)
+pub(all) struct EditorGroupState {
+  tabs : Array[Tab]
+  mut active : Int32
+}
+
+///|
+pub fn EditorGroupState::new() -> EditorGroupState {
+  { tabs: [], active: -1, }
+}
+
+///|
+pub fn EditorGroupState::active_tab(self : EditorGroupState) -> Tab? {
+  if self.active < 0 || self.active >= self.tabs.length() {
+    None
+  } else {
+    Some(self.tabs[self.active])
+  }
+}
+
+///|
+pub fn EditorGroupState::find(self : EditorGroupState, path : String) -> Int32 {
+  let mut found = -1
+  for i, tab in self.tabs {
+    if tab.path == path {
+      found = i
+    }
+  }
+  found
+}
+
+///|
+/// Open or focus a tab. A non-pinned duplicate is replaced in place; a pinned
+/// tab keeps its position and view.
+pub fn EditorGroupState::open(
+  self : EditorGroupState,
+  path : String,
+  view : DocumentView,
+  pinned : Bool,
+) -> Unit {
+  let index = self.find(path)
+  if index >= 0 {
+    let existing = self.tabs[index]
+    self.tabs[index] = {
+      ..existing,
+      view: if existing.pinned {
+        existing.view
+      } else {
+        view
+      },
+      pinned: existing.pinned || pinned,
+    }
+    self.active = index
+    return
+  }
+  self.tabs.push({ path, view, pinned, })
+  self.active = self.tabs.length() - 1
+}
+
+///|
+pub fn EditorGroupState::close(self : EditorGroupState, path : String) -> Bool {
+  let index = self.find(path)
+  if index < 0 {
+    return false
+  }
+  ignore(self.tabs.remove(index))
+  if self.tabs.length() == 0 {
+    self.active = -1
+  } else if self.active >= self.tabs.length() {
+    self.active = self.tabs.length() - 1
+  } else if index < self.active {
+    self.active = self.active - 1
+  }
+  true
+}
+
+///|
+/// A stable, compact description of the layout that can be restored after a
+/// restart. It never contains document content.
+#derive(Eq, Debug, ToJson)
+pub(all) struct LayoutState {
+  left_width : Double
+  right_width : Double
+  split_ratio : Double
+  mut show_left : Bool
+  mut show_right : Bool
+  mut show_ai : Bool
+  groups : Array[EditorGroupState]
+  active_group : Int32
+}
+
+///|
+pub fn LayoutState::default() -> LayoutState {
+  {
+    left_width: 260.0,
+    right_width: 320.0,
+    split_ratio: 0.5,
+    show_left: true,
+    show_right: true,
+    show_ai: false,
+    groups: [EditorGroupState::new()],
+    active_group: 0,
+  }
+}
+
+///|
+fn clamp(value : Double, low : Double, high : Double) -> Double {
+  if value < low {
+    low
+  } else if value > high {
+    high
+  } else {
+    value
+  }
+}
+
+///|
+pub fn LayoutState::clamp(self : LayoutState) -> LayoutState {
+  let groups : Array[EditorGroupState] = if self.groups.length() == 0 {
+    [EditorGroupState::new()]
+  } else if self.groups.length() > 2 {
+    self.groups[:2].to_owned()
+  } else {
+    self.groups
+  }
+  let active = self.active_group.max(0).min(groups.length() - 1)
+  {
+    ..self,
+    left_width: clamp(self.left_width, 180.0, 480.0),
+    right_width: clamp(self.right_width, 220.0, 560.0),
+    split_ratio: clamp(self.split_ratio, 0.2, 0.8),
+    groups,
+    active_group: active,
+  }
+}
+
+///|
+/// Split the active editor group, copying its active tab into the new group.
+/// At most two groups are supported in the MVP.
+pub fn LayoutState::split(self : LayoutState) -> LayoutState {
+  if self.groups.length() >= 2 {
+    return self
+  }
+  let source = self.groups[self.active_group]
+  let group = EditorGroupState::new()
+  match source.active_tab() {
+    Some(tab) => group.open(tab.path, tab.view, false)
+    None => ()
+  }
+  { ..self, groups: [self.groups[0], group], active_group: 1, }
+}
+
+///|
+pub fn LayoutState::close_split(self : LayoutState) -> LayoutState {
+  if self.groups.length() < 2 {
+    return self
+  }
+  { ..self, groups: [self.groups[0]], active_group: 0, }
+}
+
+///|
+/// Remove a path from every group, for example after a confirmed close.
+pub fn LayoutState::forget_path(
+  self : LayoutState,
+  path : String,
+) -> LayoutState {
+  for group in self.groups {
+    ignore(group.close(path))
+  }
+  self
+}
+
+///|
+/// Replace a path in tabs after a rename or move.
+pub fn LayoutState::rename_path(
+  self : LayoutState,
+  from : String,
+  to : String,
+) -> LayoutState {
+  for group in self.groups {
+    for i, tab in group.tabs {
+      if tab.path == from {
+        group.tabs[i] = { ..tab, path: to, }
+      }
+    }
+  }
+  self
+}

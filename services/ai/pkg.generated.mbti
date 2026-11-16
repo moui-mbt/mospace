@@ -1,0 +1,202 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/services/ai"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/domain",
+  "wzzc-dev/MoSpace/services/index",
+}
+
+// Values
+pub fn apply_proposal(String, @domain.Revision, EditProposal) -> ProposalResult
+
+pub fn build_context(Array[SourceSnippet], Int32) -> ContextBundle
+
+pub fn build_request_body(String, Array[ChatMessage], Bool, Int32) -> String
+
+pub fn collect_sources(@index.SearchIndex, String, Int32, Int32, Int32) -> Array[SourceSnippet]
+
+pub async fn complete(ProviderConfig, Array[ChatMessage], Bool, () -> Bool) -> Result[String, AiError]
+
+pub fn complete_sync(ProviderConfig, Array[ChatMessage], Bool) -> Result[String, AiError]
+
+pub fn completion_url(String) -> String
+
+pub fn extract_citations(String) -> Array[String]
+
+pub fn grounded_system_prompt() -> String
+
+pub fn grounded_user_prompt(String, ContextBundle) -> String
+
+pub fn new_note_body(EditProposal, String) -> String
+
+pub fn parse_completion(String) -> Result[String, AiError]
+
+pub fn render_source_appendix(Array[SourceSnippet]) -> String
+
+pub fn validate_citations(String, Array[String]) -> CitationReport
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum AiError {
+  NotConfigured
+  Timeout
+  Network(message~ : String)
+  Http(status~ : Int32, message~ : String)
+  InvalidResponse(message~ : String)
+  Cancelled
+}
+pub fn AiError::equal(Self, Self) -> Bool
+pub fn AiError::not_equal(Self, Self) -> Bool
+pub fn AiError::to_json(Self) -> @json.Json
+pub fn AiError::to_repr(Self) -> @debug.Repr
+pub fn AiError::user_message(Self) -> String
+
+#derive(@debug.Debug)
+pub(all) struct AiSession {
+  mut status : AiStatus
+  mut request_id : UInt64
+  mut text : String
+  mut error : String
+  mut cancel_requested : Bool
+}
+pub fn AiSession::accept_delta(Self, UInt64, String) -> Bool
+pub fn AiSession::cancel(Self) -> Unit
+pub fn AiSession::complete(Self, UInt64, String) -> Bool
+pub fn AiSession::fail(Self, UInt64, String) -> Bool
+pub fn AiSession::is_current(Self, UInt64) -> Bool
+pub fn AiSession::is_terminal(Self) -> Bool
+pub fn AiSession::new() -> Self
+pub fn AiSession::start(Self, UInt64) -> Unit
+pub fn AiSession::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum AiStatus {
+  Idle
+  Running
+  Completed
+  Failed
+  Cancelled
+}
+pub fn AiStatus::equal(Self, Self) -> Bool
+pub fn AiStatus::not_equal(Self, Self) -> Bool
+pub fn AiStatus::to_json(Self) -> @json.Json
+pub fn AiStatus::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct ChatMessage {
+  role : ChatRole
+  content : String
+}
+pub fn ChatMessage::assistant(String) -> Self
+pub fn ChatMessage::equal(Self, Self) -> Bool
+pub fn ChatMessage::not_equal(Self, Self) -> Bool
+pub fn ChatMessage::system(String) -> Self
+pub fn ChatMessage::to_json(Self) -> @json.Json
+pub fn ChatMessage::to_repr(Self) -> @debug.Repr
+pub fn ChatMessage::user(String) -> Self
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum ChatRole {
+  System
+  User
+  Assistant
+}
+pub fn ChatRole::equal(Self, Self) -> Bool
+pub fn ChatRole::not_equal(Self, Self) -> Bool
+pub fn ChatRole::to_json(Self) -> @json.Json
+pub fn ChatRole::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct CitationReport {
+  cited : Array[String]
+  unknown : Array[String]
+  unused : Array[String]
+}
+pub fn CitationReport::equal(Self, Self) -> Bool
+pub fn CitationReport::not_equal(Self, Self) -> Bool
+pub fn CitationReport::to_json(Self) -> @json.Json
+pub fn CitationReport::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct ContextBundle {
+  text : String
+  included : Array[SourceSnippet]
+  omitted : Int32
+  estimated_tokens : Int32
+}
+pub fn ContextBundle::equal(Self, Self) -> Bool
+pub fn ContextBundle::not_equal(Self, Self) -> Bool
+pub fn ContextBundle::to_json(Self) -> @json.Json
+pub fn ContextBundle::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct EditProposal {
+  kind : ProposalKind
+  target_path : String
+  base_revision : @domain.Revision
+  from : Int32
+  to : Int32
+  text : String
+  sources : Array[SourceSnippet]
+}
+pub fn EditProposal::equal(Self, Self) -> Bool
+pub fn EditProposal::not_equal(Self, Self) -> Bool
+pub fn EditProposal::to_json(Self) -> @json.Json
+pub fn EditProposal::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum ProposalKind {
+  InsertAtCursor
+  ReplaceSelection
+  NewNote
+}
+pub fn ProposalKind::equal(Self, Self) -> Bool
+pub fn ProposalKind::not_equal(Self, Self) -> Bool
+pub fn ProposalKind::to_json(Self) -> @json.Json
+pub fn ProposalKind::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum ProposalResult {
+  Applied(text~ : String, caret~ : Int32)
+  StaleRevision
+  InvalidRange
+  NotApplicable
+}
+pub fn ProposalResult::equal(Self, Self) -> Bool
+pub fn ProposalResult::not_equal(Self, Self) -> Bool
+pub fn ProposalResult::to_json(Self) -> @json.Json
+pub fn ProposalResult::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct ProviderConfig {
+  mut endpoint : String
+  mut model : String
+  mut api_key : String
+  mut timeout_ms : Int32
+  mut max_output_tokens : Int32
+}
+pub fn ProviderConfig::is_configured(Self) -> Bool
+pub fn ProviderConfig::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct SourceSnippet {
+  id : String
+  path : String
+  revision : @domain.Revision
+  from : Int32
+  to : Int32
+  excerpt : String
+  digest : String
+}
+pub fn SourceSnippet::equal(Self, Self) -> Bool
+pub fn SourceSnippet::not_equal(Self, Self) -> Bool
+pub fn SourceSnippet::to_json(Self) -> @json.Json
+pub fn SourceSnippet::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

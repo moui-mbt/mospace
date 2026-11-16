@@ -1,0 +1,19 @@
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/domain",
+  "moonbitlang/async/fs" @afs,
+  "moonbitlang/x/fs" @xfs,
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "fs_bridge.c" ],
+)
+
+import {
+  "moonbitlang/async",
+  "moonbitlang/async/fs" @afs,
+} for "test"

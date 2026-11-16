@@ -1,0 +1,25 @@
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/domain",
+  "wzzc-dev/MoSpace/workbench",
+  "wzzc-dev/MoSpace/services/filesystem",
+  "wzzc-dev/MoSpace/services/index",
+  "wzzc-dev/MoSpace/services/refactor",
+  "wzzc-dev/MoSpace/services/ai",
+  "wzzc-dev/moui",
+  "wzzc-dev/moui/runtime",
+  "wzzc-dev/moui/views",
+  "wzzc-dev/moui/views/style",
+  "wzzc-dev/moui/core",
+  "wzzc-dev/moui_richtext",
+  "wzzc-dev/moui/services",
+  "moonbitlang/async/aqueue",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+import {
+  "moonbitlang/async",
+} for "test"

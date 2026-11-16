@@ -1,0 +1,70 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/services/refactor"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/services/index",
+}
+
+// Values
+pub fn apply_edits(String, Array[TextEdit]) -> String raise
+
+pub async fn apply_rename(String, @index.SearchIndex, RenamePlan, String, Int64) -> Unit raise RenameError
+
+pub fn plan_rename(@index.SearchIndex, String, String) -> RenamePlan
+
+// Errors
+#derive(@debug.Debug)
+pub suberror EditError {
+  EditError(String)
+}
+pub fn EditError::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) suberror RenameError {
+  RenameFailed(stage~ : String, message~ : String)
+}
+pub fn RenameError::output(Self, &Logger) -> Unit
+pub fn RenameError::to_repr(Self) -> @debug.Repr
+pub fn RenameError::to_string(Self) -> String
+pub impl Show for RenameError
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct FileEdits {
+  path : String
+  edits : Array[TextEdit]
+}
+pub fn FileEdits::equal(Self, Self) -> Bool
+pub fn FileEdits::not_equal(Self, Self) -> Bool
+pub fn FileEdits::to_json(Self) -> @json.Json
+pub fn FileEdits::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct RenamePlan {
+  from_path : String
+  to_path : String
+  files : Array[FileEdits]
+  skipped : Int32
+}
+pub fn RenamePlan::edit_count(Self) -> Int32
+pub fn RenamePlan::equal(Self, Self) -> Bool
+pub fn RenamePlan::not_equal(Self, Self) -> Bool
+pub fn RenamePlan::to_json(Self) -> @json.Json
+pub fn RenamePlan::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct TextEdit {
+  from : Int32
+  to : Int32
+  replacement : String
+}
+pub fn TextEdit::equal(Self, Self) -> Bool
+pub fn TextEdit::not_equal(Self, Self) -> Bool
+pub fn TextEdit::to_json(Self) -> @json.Json
+pub fn TextEdit::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

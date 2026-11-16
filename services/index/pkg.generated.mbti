@@ -1,0 +1,125 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/services/index"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/domain",
+}
+
+// Values
+pub fn extract_markdown(String, String, @domain.Revision) -> DocumentRecord
+
+pub fn extract_plain(String, String, @domain.Revision) -> DocumentRecord
+
+pub fn parse_search_query(String) -> SearchQuery
+
+pub fn quick_open(SearchIndex, String, Array[String], Int32) -> Array[SearchHit]
+
+pub fn search(SearchIndex, String, Int32) -> Array[SearchHit]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct Backlink {
+  source : String
+  title : String
+  occurrences : Array[@domain.LinkOccurrence]
+}
+pub fn Backlink::context(Self, SearchIndex) -> String
+pub fn Backlink::equal(Self, Self) -> Bool
+pub fn Backlink::not_equal(Self, Self) -> Bool
+pub fn Backlink::to_json(Self) -> @json.Json
+pub fn Backlink::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct BrokenLink {
+  occurrence : @domain.LinkOccurrence
+  status : @domain.LinkStatus
+  candidates : Array[String]
+}
+pub fn BrokenLink::equal(Self, Self) -> Bool
+pub fn BrokenLink::not_equal(Self, Self) -> Bool
+pub fn BrokenLink::to_json(Self) -> @json.Json
+pub fn BrokenLink::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct DocumentRecord {
+  path : String
+  revision : @domain.Revision
+  title : String
+  text : String
+  headings : Array[HeadingRecord]
+  tags : Array[String]
+  aliases : Array[String]
+  links : Array[@domain.LinkOccurrence]
+}
+pub fn DocumentRecord::equal(Self, Self) -> Bool
+pub fn DocumentRecord::not_equal(Self, Self) -> Bool
+pub fn DocumentRecord::to_json(Self) -> @json.Json
+pub fn DocumentRecord::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct HeadingRecord {
+  level : Int32
+  text : String
+  slug : String
+  from : Int32
+  to : Int32
+}
+pub fn HeadingRecord::equal(Self, Self) -> Bool
+pub fn HeadingRecord::not_equal(Self, Self) -> Bool
+pub fn HeadingRecord::to_json(Self) -> @json.Json
+pub fn HeadingRecord::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct SearchHit {
+  path : String
+  title : String
+  snippet : String
+  line : Int32
+  offset : Int32
+  score : Int32
+  revision : @domain.Revision
+}
+pub fn SearchHit::equal(Self, Self) -> Bool
+pub fn SearchHit::not_equal(Self, Self) -> Bool
+pub fn SearchHit::to_json(Self) -> @json.Json
+pub fn SearchHit::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct SearchIndex {
+  base : Map[String, DocumentRecord]
+  drafts : Map[String, DocumentRecord]
+}
+pub fn SearchIndex::alias_map(Self) -> Map[String, Array[String]]
+pub fn SearchIndex::backlinks(Self, String) -> Array[Backlink]
+pub fn SearchIndex::broken_links(Self, String) -> Array[BrokenLink]
+pub fn SearchIndex::clear_draft(Self, String) -> Unit
+pub fn SearchIndex::documents(Self) -> Array[DocumentRecord]
+pub fn SearchIndex::get(Self, String) -> DocumentRecord?
+pub fn SearchIndex::new() -> Self
+pub fn SearchIndex::outgoing(Self, String) -> Array[@domain.LinkOccurrence]
+pub fn SearchIndex::remove(Self, String) -> Unit
+pub fn SearchIndex::resolve_context(Self) -> @domain.ResolveContext
+pub fn SearchIndex::resources(Self) -> Array[String]
+pub fn SearchIndex::set_draft(Self, DocumentRecord) -> Unit
+pub fn SearchIndex::to_repr(Self) -> @debug.Repr
+pub fn SearchIndex::upsert(Self, DocumentRecord) -> Unit
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct SearchQuery {
+  text : String
+  path_filter : String
+  type_filter : String
+  tags : Array[String]
+}
+pub fn SearchQuery::equal(Self, Self) -> Bool
+pub fn SearchQuery::not_equal(Self, Self) -> Bool
+pub fn SearchQuery::to_json(Self) -> @json.Json
+pub fn SearchQuery::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,233 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/services/filesystem"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/domain",
+}
+
+// Values
+pub fn absolute_parent(String) -> String
+
+pub fn absolute_path(String, String) -> String raise FsError
+
+pub async fn create_directory(String, String) -> Unit raise FsError
+
+pub fn create_directory_sync(String, String) -> Unit raise FsError
+
+pub fn decide_write(@domain.Revision, @domain.Revision?, @domain.Revision) -> WriteDecision
+
+pub fn decode_text(Bytes) -> DecodedText raise FsError
+
+pub fn decode_text_lossy(Bytes) -> String
+
+pub async fn delete_file(String, String) -> Unit raise FsError
+
+pub fn delete_file_sync(String, String) -> Unit raise FsError
+
+pub fn encode_text(String, TextEncoding, LineEnding) -> Bytes
+
+pub async fn file_exists(String, String) -> Bool
+
+pub fn file_exists_sync(String, String) -> Bool
+
+pub fn has_utf8_bom(BytesView) -> Bool
+
+pub async fn list_directory(String, String, @domain.WorkspaceConfig, Bool) -> Array[DirectoryEntry] raise FsError
+
+pub fn list_directory_sync(String, String, @domain.WorkspaceConfig, Bool) -> Array[DirectoryEntry] raise FsError
+
+pub async fn load_text_file(String, String) -> LoadedFile raise FsError
+
+pub fn load_text_file_sync(String, String) -> LoadedFile raise FsError
+
+pub fn merge_watch_kind(WatchKind, WatchKind) -> WatchKind
+
+pub async fn move_to_trash(String, String, String) -> String raise FsError
+
+pub fn move_to_trash_sync(String, String, String) -> String raise FsError
+
+pub fn normalize_line_endings(String) -> (String, LineEnding, Bool)
+
+pub async fn read_binary(String, String) -> Bytes raise FsError
+
+pub fn read_binary_sync(String, String) -> Bytes raise FsError
+
+pub fn relative_to_root(String, String) -> String?
+
+pub async fn rename_path(String, String, String) -> Unit raise FsError
+
+pub fn rename_path_sync(String, String, String) -> Unit raise FsError
+
+pub fn temp_sibling(String, Int64) -> String
+
+pub fn trash_path(String, String, String) -> String
+
+pub async fn write_binary_atomic(String, String, Bytes) -> Unit raise FsError
+
+pub async fn write_text_atomic(String, String, String, TextEncoding, LineEnding, @domain.Revision) -> SaveResult raise FsError
+
+pub fn write_text_atomic_sync(String, String, String, TextEncoding, LineEnding, @domain.Revision) -> SaveResult raise FsError
+
+pub fn write_text_sync(String, String, String, TextEncoding, LineEnding, @domain.Revision) -> SaveResult raise FsError
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror FsError {
+  InvalidUtf8(message~ : String)
+  IoFailed(operation~ : String, path~ : String, reason~ : String)
+  OutsideWorkspace(path~ : String)
+  Conflict(path~ : String, reason~ : String)
+  TargetExists(path~ : String)
+}
+pub fn FsError::output(Self, &Logger) -> Unit
+pub fn FsError::to_repr(Self) -> @debug.Repr
+pub fn FsError::to_string(Self) -> String
+pub impl Show for FsError
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct DecodedText {
+  text : String
+  encoding : TextEncoding
+  line_ending : LineEnding
+  had_lone_cr : Bool
+}
+pub fn DecodedText::equal(Self, Self) -> Bool
+pub fn DecodedText::not_equal(Self, Self) -> Bool
+pub fn DecodedText::to_json(Self) -> @json.Json
+pub fn DecodedText::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct DirectoryEntry {
+  path : String
+  name : String
+  is_dir : Bool
+  kind : @domain.ResourceKind
+}
+pub fn DirectoryEntry::equal(Self, Self) -> Bool
+pub fn DirectoryEntry::not_equal(Self, Self) -> Bool
+pub fn DirectoryEntry::to_json(Self) -> @json.Json
+pub fn DirectoryEntry::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum LineEnding {
+  Lf
+  CrLf
+}
+pub fn LineEnding::equal(Self, Self) -> Bool
+pub fn LineEnding::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
+pub fn LineEnding::not_equal(Self, Self) -> Bool
+pub fn LineEnding::to_json(Self) -> @json.Json
+pub fn LineEnding::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct LoadedFile {
+  path : String
+  text : String
+  encoding : TextEncoding
+  line_ending : LineEnding
+  revision : @domain.Revision
+  size : Int64
+  had_lone_cr : Bool
+}
+pub fn LoadedFile::equal(Self, Self) -> Bool
+pub fn LoadedFile::not_equal(Self, Self) -> Bool
+pub fn LoadedFile::to_json(Self) -> @json.Json
+pub fn LoadedFile::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct SaveResult {
+  revision : @domain.Revision
+  wrote : Bool
+  size : Int64
+}
+pub fn SaveResult::equal(Self, Self) -> Bool
+pub fn SaveResult::not_equal(Self, Self) -> Bool
+pub fn SaveResult::to_json(Self) -> @json.Json
+pub fn SaveResult::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum TextEncoding {
+  Utf8
+  Utf8Bom
+}
+pub fn TextEncoding::equal(Self, Self) -> Bool
+pub fn TextEncoding::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
+pub fn TextEncoding::not_equal(Self, Self) -> Bool
+pub fn TextEncoding::to_json(Self) -> @json.Json
+pub fn TextEncoding::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct WatchBatch {
+  changes : Array[WatchChange]
+  needs_rescan : Bool
+}
+pub fn WatchBatch::equal(Self, Self) -> Bool
+pub fn WatchBatch::is_rescan(Self) -> Bool
+pub fn WatchBatch::not_equal(Self, Self) -> Bool
+pub fn WatchBatch::to_json(Self) -> @json.Json
+pub fn WatchBatch::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct WatchChange {
+  path : String
+  kind : WatchKind
+}
+pub fn WatchChange::equal(Self, Self) -> Bool
+pub fn WatchChange::not_equal(Self, Self) -> Bool
+pub fn WatchChange::to_json(Self) -> @json.Json
+pub fn WatchChange::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct WatchEvent {
+  kind : WatchKind
+  path : String
+  at_ms : Int64
+}
+pub fn WatchEvent::equal(Self, Self) -> Bool
+pub fn WatchEvent::not_equal(Self, Self) -> Bool
+pub fn WatchEvent::to_json(Self) -> @json.Json
+pub fn WatchEvent::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum WatchKind {
+  Created
+  Modified
+  Removed
+  Renamed
+  Overflow
+}
+pub fn WatchKind::equal(Self, Self) -> Bool
+pub fn WatchKind::not_equal(Self, Self) -> Bool
+pub fn WatchKind::to_json(Self) -> @json.Json
+pub fn WatchKind::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct WatcherState {
+  pending : Map[String, WatchKind]
+  mut first_ms : Int64
+  mut last_ms : Int64
+  mut needs_rescan : Bool
+  mut event_count : Int32
+}
+pub fn WatcherState::drain(Self, Int64, Int64, Int64) -> WatchBatch?
+pub fn WatcherState::ingest(Self, WatchEvent) -> Unit
+pub fn WatcherState::new() -> Self
+pub fn WatcherState::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum WriteDecision {
+  Proceed
+  Unchanged
+  Conflict
+}
+pub fn WriteDecision::equal(Self, Self) -> Bool
+pub fn WriteDecision::not_equal(Self, Self) -> Bool
+pub fn WriteDecision::to_json(Self) -> @json.Json
+pub fn WriteDecision::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

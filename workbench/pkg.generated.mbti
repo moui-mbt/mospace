@@ -1,0 +1,186 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/workbench"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "wzzc-dev/MoSpace/domain",
+}
+
+// Values
+pub fn find_offsets(String, String) -> Array[Int32]
+
+pub fn layout_from_json_string(String) -> LayoutState?
+
+pub fn layout_to_json_string(LayoutState) -> String
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum CloseResult {
+  Closed
+  RefusedDirty
+  NotFound
+}
+pub fn CloseResult::equal(Self, Self) -> Bool
+pub fn CloseResult::not_equal(Self, Self) -> Bool
+pub fn CloseResult::to_json(Self) -> @json.Json
+pub fn CloseResult::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct DocHistory {
+  undo_stack : Array[HistoryEntry]
+  redo_stack : Array[HistoryEntry]
+  mut last_ms : Int64
+}
+pub fn DocHistory::can_redo(Self) -> Bool
+pub fn DocHistory::can_undo(Self) -> Bool
+pub fn DocHistory::clear(Self) -> Unit
+pub fn DocHistory::new() -> Self
+pub fn DocHistory::record(Self, String, String, Int64) -> Unit
+pub fn DocHistory::redo(Self) -> String?
+pub fn DocHistory::to_repr(Self) -> @debug.Repr
+pub fn DocHistory::undo(Self) -> String?
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct DocumentStore {
+  docs : Array[OpenDocument]
+}
+pub fn DocumentStore::close(Self, String, Bool) -> CloseResult
+pub fn DocumentStore::dirty_paths(Self) -> Array[String]
+pub fn DocumentStore::equal(Self, Self) -> Bool
+pub fn DocumentStore::find(Self, String) -> Int32
+pub fn DocumentStore::get(Self, String) -> OpenDocument?
+pub fn DocumentStore::is_open(Self, String) -> Bool
+pub fn DocumentStore::mark_saved(Self, String, @domain.Revision) -> Bool
+pub fn DocumentStore::new() -> Self
+pub fn DocumentStore::not_equal(Self, Self) -> Bool
+pub fn DocumentStore::open(Self, String, String, @domain.Revision, DocumentView) -> OpenDocument
+pub fn DocumentStore::rename(Self, String, String) -> Bool
+pub fn DocumentStore::replace_saved(Self, String, String, @domain.Revision) -> Bool
+pub fn DocumentStore::set_draft(Self, String, String) -> Bool
+pub fn DocumentStore::set_view(Self, String, DocumentView) -> Bool
+pub fn DocumentStore::to_json(Self) -> @json.Json
+pub fn DocumentStore::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum DocumentView {
+  NoteEdit
+  NoteRead
+  CodeView
+  ImageView
+  Unsupported
+}
+pub fn DocumentView::equal(Self, Self) -> Bool
+pub fn DocumentView::label(Self) -> String
+pub fn DocumentView::not_equal(Self, Self) -> Bool
+pub fn DocumentView::to_json(Self) -> @json.Json
+pub fn DocumentView::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct EditorGroupState {
+  tabs : Array[Tab]
+  mut active : Int32
+}
+pub fn EditorGroupState::active_tab(Self) -> Tab?
+pub fn EditorGroupState::close(Self, String) -> Bool
+pub fn EditorGroupState::equal(Self, Self) -> Bool
+pub fn EditorGroupState::find(Self, String) -> Int32
+pub fn EditorGroupState::new() -> Self
+pub fn EditorGroupState::not_equal(Self, Self) -> Bool
+pub fn EditorGroupState::open(Self, String, DocumentView, Bool) -> Unit
+pub fn EditorGroupState::to_json(Self) -> @json.Json
+pub fn EditorGroupState::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HistoryEntry {
+  before : String
+  after : String
+}
+pub fn HistoryEntry::equal(Self, Self) -> Bool
+pub fn HistoryEntry::not_equal(Self, Self) -> Bool
+pub fn HistoryEntry::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct LayoutState {
+  left_width : Double
+  right_width : Double
+  split_ratio : Double
+  mut show_left : Bool
+  mut show_right : Bool
+  mut show_ai : Bool
+  groups : Array[EditorGroupState]
+  active_group : Int32
+}
+pub fn LayoutState::clamp(Self) -> Self
+pub fn LayoutState::close_split(Self) -> Self
+pub fn LayoutState::default() -> Self
+pub fn LayoutState::equal(Self, Self) -> Bool
+pub fn LayoutState::forget_path(Self, String) -> Self
+pub fn LayoutState::not_equal(Self, Self) -> Bool
+pub fn LayoutState::rename_path(Self, String, String) -> Self
+pub fn LayoutState::split(Self) -> Self
+pub fn LayoutState::to_json(Self) -> @json.Json
+pub fn LayoutState::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct Location {
+  path : String
+  offset : Int32
+}
+pub fn Location::equal(Self, Self) -> Bool
+pub fn Location::not_equal(Self, Self) -> Bool
+pub fn Location::to_json(Self) -> @json.Json
+pub fn Location::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct NavigationHistory {
+  back : Array[Location]
+  forward : Array[Location]
+  mut current : Location?
+}
+pub fn NavigationHistory::can_go_back(Self) -> Bool
+pub fn NavigationHistory::can_go_forward(Self) -> Bool
+pub fn NavigationHistory::equal(Self, Self) -> Bool
+pub fn NavigationHistory::go_back(Self) -> Location?
+pub fn NavigationHistory::go_forward(Self) -> Location?
+pub fn NavigationHistory::new() -> Self
+pub fn NavigationHistory::not_equal(Self, Self) -> Bool
+pub fn NavigationHistory::to_json(Self) -> @json.Json
+pub fn NavigationHistory::to_repr(Self) -> @debug.Repr
+pub fn NavigationHistory::visit(Self, Location) -> Unit
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct OpenDocument {
+  path : String
+  title : String
+  kind : @domain.ResourceKind
+  saved : String
+  draft : String
+  revision : @domain.Revision
+  view : DocumentView
+  pinned : Bool
+}
+pub fn OpenDocument::equal(Self, Self) -> Bool
+pub fn OpenDocument::is_dirty(Self) -> Bool
+pub fn OpenDocument::not_equal(Self, Self) -> Bool
+pub fn OpenDocument::saved_as(Self, String, @domain.Revision) -> Self
+pub fn OpenDocument::to_json(Self) -> @json.Json
+pub fn OpenDocument::to_repr(Self) -> @debug.Repr
+pub fn OpenDocument::with_draft(Self, String) -> Self
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct Tab {
+  path : String
+  view : DocumentView
+  pinned : Bool
+}
+pub fn Tab::equal(Self, Self) -> Bool
+pub fn Tab::not_equal(Self, Self) -> Bool
+pub fn Tab::to_json(Self) -> @json.Json
+pub fn Tab::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits

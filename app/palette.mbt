@@ -39,6 +39,28 @@ pub fn palette_clamp_index(model : AppModel) -> Unit {
 }
 
 ///|
+/// How many rows stay visible before the list windows around the selection.
+/// Command rows are single-line, so one more fits in the same dialog height as
+/// a two-line file row.
+fn palette_visible_rows(mode : PaletteMode) -> Int32 {
+  match mode {
+    Commands => 7
+    _ => 6
+  }
+}
+
+///|
+/// Row heights in the palette list: file and search rows carry a title plus a
+/// path (search rows add a snippet line), command rows are single-line.
+fn palette_row_height(mode : PaletteMode) -> Double {
+  match mode {
+    Commands => 38.0
+    Search => 52.0
+    Files => 46.0
+  }
+}
+
+///|
 /// A small visible window that follows the selection. This keeps the active row
 /// on screen without a list scroll controller while retaining a fixed-height
 /// dialog.
@@ -50,12 +72,35 @@ pub(all) struct PaletteWindow {
 ///|
 pub fn palette_window(model : AppModel) -> PaletteWindow {
   let count = palette_result_count(model)
-  let visible = 7
+  let visible = palette_visible_rows(model.palette_mode)
   if count <= visible {
-    { start: 0, count, }
+    { start: 0, count: count.max(0), }
   } else {
     let start = (model.palette_index - visible / 2).max(0).min(count - visible)
     { start, count: visible, }
+  }
+}
+
+///|
+/// The list height tracks the visible row count, so a short result set does not
+/// leave a dead block of white below the dialog. The empty state uses its own
+/// taller placeholder.
+fn palette_list_height(model : AppModel) -> Double {
+  let visible = palette_window(model).count
+  if visible <= 0 {
+    104.0
+  } else {
+    visible.to_double() * palette_row_height(model.palette_mode) +
+    (visible - 1).to_double() * 2.0
+  }
+}
+
+///|
+fn palette_mode_shortcut(mode : PaletteMode) -> String {
+  match mode {
+    Files => "⌘P"
+    Commands => "⌘⇧P"
+    Search => "⌘⇧F"
   }
 }
 
@@ -70,27 +115,111 @@ fn palette_kind_label(path : String) -> String {
 }
 
 ///|
+/// One glyph per command group keeps the command list scannable without icons.
+fn palette_group_glyph(group : String) -> String {
+  match group {
+    "导航" => "→"
+    "文件" => "¶"
+    "视图" => "▤"
+    "编辑" => "✎"
+    "AI" => "✧"
+    _ => "·"
+  }
+}
+
+///|
+/// Palette input field: the surrounding row paints the frame, so the field
+/// itself stays transparent and only owns the caret, text and placeholder.
+fn palette_text_style() -> @style.TextFieldStyle {
+  let clear = @core.Brush::solid(@core.Color::rgba(r=0.0, g=0.0, b=0.0, a=0.0))
+  let normal = @views.new_control_state_style(
+    foreground=ui_text,
+    background=clear,
+    radius=0.0,
+  )
+  let focused = @views.new_control_state_style(
+    foreground=ui_text,
+    background=clear,
+    radius=0.0,
+  )
+  let disabled = @views.new_control_state_style(
+    foreground=ui_faint,
+    background=clear,
+    radius=0.0,
+  )
+  @style.TextFieldStyle::new(
+    normal~,
+    focused~,
+    disabled~,
+    placeholder_color=ui_faint,
+    cursor_color=ui_accent,
+    font=ui_font(13.0),
+  )
+}
+
+///|
 fn palette_row(
   index : Int32,
   selected : Bool,
+  hovered : Bool,
   height : Double,
   content : @core.View[Msg],
 ) -> @core.View[Msg] {
-  @views.container(
-    @views.padding_xy(content, horizontal=10.0, vertical=5.0),
-    width=592.0,
-    height~,
-    background=if selected { ui_accent_soft } else { ui_surface },
-    corner_radius=5.0,
-    border=if selected {
-      Some(
-        @core.BorderStyle::new(brush=@core.Brush::solid(ui_accent), width=1.0),
-      )
-    } else {
-      None
-    },
+  let key = "palette:" + index.to_string()
+  let bar = @views.container(
+    @views.empty(),
+    width=2.0,
+    height=(height - 18.0).max(8.0),
+    background=if selected { ui_accent } else { ui_transparent },
+    corner_radius=1.0,
     padding=0.0,
-  ).on_tap(PaletteActivateIndex(index))
+  )
+  @views.container(
+    @views.row(
+      [bar, @views.padding_xy(content, horizontal=9.0, vertical=5.0)],
+      spacing=6.0,
+      align=Center,
+    ),
+    width=608.0,
+    height~,
+    background=if selected {
+      ui_accent_soft
+    } else if hovered {
+      ui_hover
+    } else {
+      ui_transparent
+    },
+    corner_radius=6.0,
+    padding=0.0,
+  )
+  .on_tap(PaletteActivateIndex(index))
+  .on_hover(inside => RowHover(key, inside))
+}
+
+///|
+/// A snippet arrives as raw page text: it can hold newlines, markdown markers,
+/// and up to ~140 characters. Palette rows are a single 540pt line with no
+/// wrapping and no ellipsis, so clip it by estimated width instead of by char
+/// count, and drop the markers that read as noise at 11pt.
+fn palette_snippet(text : String) -> String {
+  fit_text(text, fit_budget(540.0, 11.0), clean=true)
+}
+
+///|
+/// Detail-line paths get the same treatment: mono paths routinely outrun the
+/// 470pt column, and a clipped path beats one that bleeds into the line number.
+fn palette_path_label(path : String) -> String {
+  fit_text(path, fit_budget(470.0, 10.0), clean=false)
+}
+
+///|
+fn palette_hit_tag(hit : @index.SearchHit) -> String {
+  let base = file_name_of(hit.path)
+  if hit.line > 0 {
+    base + ":" + hit.line.to_string()
+  } else {
+    base
+  }
 }
 
 ///|
@@ -98,65 +227,120 @@ fn palette_hit_row(
   hit : @index.SearchHit,
   index : Int32,
   selected : Bool,
+  hovered : Bool,
   search_mode~ : Bool,
 ) -> @core.View[Msg] {
-  let location = if hit.line > 0 {
-    hit.path + ":" + hit.line.to_string()
+  // Two notes that share a heading are indistinguishable by title alone, so
+  // search rows trade the kind column for the file name plus line.
+  let trailing = if search_mode {
+    @views.text(
+      fit_text(palette_hit_tag(hit), fit_budget(200.0, 10.0), clean=false),
+      role=Caption,
+      width=200.0,
+      height=18.0,
+      align=TextEnd,
+    )
+    .font(mono_font(10.0))
+    .foreground(ui_faint)
   } else {
-    hit.path
+    @views.text(
+      palette_kind_label(hit.path),
+      role=Caption,
+      width=40.0,
+      height=18.0,
+      align=TextEnd,
+    )
+    .font(ui_font(10.5))
+    .foreground(ui_accent)
   }
-  let first_line = @views.row(
+  let title_line = @views.row(
     [
       @views.text(
-        hit.title,
+        path_glyph(hit.path),
+        role=Caption,
+        width=18.0,
+        height=18.0,
+        align=TextCenter,
+      )
+      .font(mono_font(11.0))
+      .foreground(if selected { ui_accent } else { ui_faint }),
+      @views.text(
+        fit_text(
+          hit.title,
+          if search_mode {
+            fit_budget(346.0, 13.0)
+          } else {
+            fit_budget(444.0, 13.0)
+          },
+          clean=false,
+        ),
         role=Body,
-        width=360.0,
+        width=if search_mode { 346.0 } else { 444.0 },
         height=18.0,
         align=TextStart,
       )
       .font(ui_font(13.0))
       .foreground(ui_text),
       @views.spacer(min_length=8.0, weight=1.0),
-      @views.text(
-        palette_kind_label(hit.path),
-        role=Caption,
-        width=40.0,
-        height=18.0,
-        align=TextEnd,
-      )
-      .font(ui_font(10.5))
-      .foreground(ui_accent),
+      trailing,
     ],
     spacing=6.0,
     align=Center,
   )
-  let second_line = if search_mode && hit.snippet != "" {
+  let snippet = if search_mode { palette_snippet(hit.snippet) } else { "" }
+  let detail_line = if snippet != "" {
     @views.text(
-      hit.snippet,
+      snippet,
       role=Caption,
-      width=560.0,
+      width=540.0,
       height=18.0,
       align=TextStart,
     )
     .font(ui_font(11.0))
     .foreground(ui_muted)
   } else {
-    @views.text(
-      location,
-      role=Caption,
-      width=560.0,
-      height=18.0,
-      align=TextStart,
+    @views.row(
+      [
+        @views.text(
+          palette_path_label(hit.path),
+          role=Caption,
+          width=470.0,
+          height=16.0,
+          align=TextStart,
+        )
+        .font(mono_font(10.0))
+        .foreground(ui_faint),
+        @views.spacer(min_length=6.0, weight=1.0),
+        @views.text(
+          if hit.line > 0 {
+            "L" + hit.line.to_string()
+          } else {
+            ""
+          },
+          role=Caption,
+          width=48.0,
+          height=16.0,
+          align=TextEnd,
+        )
+        .font(mono_font(9.5))
+        .foreground(ui_accent),
+      ],
+      spacing=6.0,
+      align=Center,
     )
-    .font(mono_font(10.5))
-    .foreground(ui_faint)
   }
   let content = @views.column(
-    [first_line, second_line],
-    spacing=1.0,
+    [title_line, detail_line],
+    spacing=2.0,
     justify=@style.Start,
   )
-  palette_row(index, selected, if search_mode { 52.0 } else { 44.0 }, content)
+  palette_row(
+    index,
+    selected,
+    hovered,
+    palette_row_height(if search_mode { Search } else { Files }),
+    content,
+  )
 }
 
 ///|
@@ -164,6 +348,7 @@ fn palette_command_row(
   command : AppCommand,
   index : Int32,
   selected : Bool,
+  hovered : Bool,
 ) -> @core.View[Msg] {
   let shortcut = match command.shortcut {
     Some(spec) => spec.display()
@@ -172,9 +357,18 @@ fn palette_command_row(
   let content = @views.row(
     [
       @views.text(
+        palette_group_glyph(command.group),
+        role=Caption,
+        width=18.0,
+        height=18.0,
+        align=TextCenter,
+      )
+      .font(mono_font(11.0))
+      .foreground(if selected { ui_accent } else { ui_faint }),
+      @views.text(
         command.label,
         role=Body,
-        width=360.0,
+        width=372.0,
         height=20.0,
         align=TextStart,
       )
@@ -184,7 +378,7 @@ fn palette_command_row(
       @views.text(
         command.group,
         role=Caption,
-        width=64.0,
+        width=52.0,
         height=18.0,
         align=TextEnd,
       )
@@ -193,48 +387,162 @@ fn palette_command_row(
       @views.text(
         shortcut,
         role=Caption,
-        width=72.0,
+        width=92.0,
         height=18.0,
         align=TextEnd,
       )
-      .font(mono_font(10.5))
+      .font(mono_font(9.5))
       .foreground(ui_faint),
     ],
-    spacing=6.0,
+    spacing=8.0,
     align=Center,
   )
-  palette_row(index, selected, 34.0, content)
+  palette_row(index, selected, hovered, 38.0, content)
 }
 
 ///|
-fn palette_tab(mode : PaletteMode, active : Bool) -> @core.View[Msg] {
+fn palette_tab_key(mode : PaletteMode) -> String {
+  match mode {
+    Files => "palette:tab:files"
+    Commands => "palette:tab:commands"
+    Search => "palette:tab:search"
+  }
+}
+
+///|
+fn palette_tab_hovered(model : AppModel, mode : PaletteMode) -> Bool {
+  model.hover_key == palette_tab_key(mode)
+}
+
+///|
+fn palette_tab(
+  mode : PaletteMode,
+  width : Double,
+  active : Bool,
+  hovered : Bool,
+) -> @core.View[Msg] {
   @views.container(
     @views.text(
       mode.label(),
       role=Caption,
-      width=78.0,
+      width~,
       height=20.0,
       align=TextCenter,
     )
     .font(ui_font(11.5))
     .foreground(if active { ui_accent } else { ui_muted }),
-    width=78.0,
-    height=28.0,
-    background=if active { ui_accent_soft } else { ui_surface_alt },
+    width~,
+    height=26.0,
+    background=if active {
+      ui_surface
+    } else if hovered {
+      ui_hover
+    } else {
+      ui_transparent
+    },
     corner_radius=5.0,
+    border=if active {
+      Some(
+        @core.BorderStyle::new(
+          brush=@core.Brush::solid(ui_border_soft),
+          width=1.0,
+        ),
+      )
+    } else {
+      None
+    },
     padding=0.0,
-  ).on_tap(PaletteModeChanged(mode))
+  )
+  .on_tap(PaletteModeChanged(mode))
+  .on_hover(inside => RowHover(palette_tab_key(mode), inside))
 }
 
 ///|
-fn palette_empty_row(text : String) -> @core.View[Msg] {
+fn palette_tabs(model : AppModel) -> @core.View[Msg] {
+  let active = model.palette_mode
   @views.container(
-    @views.text(text, role=Caption, width=560.0, height=20.0, align=TextStart)
-    .font(ui_font(12.0))
-    .foreground(ui_faint),
-    width=592.0,
-    height=40.0,
-    padding=10.0,
+    @views.row(
+      [
+        palette_tab(
+          PaletteMode::Files,
+          74.0,
+          active is Files,
+          palette_tab_hovered(model, PaletteMode::Files),
+        ),
+        palette_tab(
+          PaletteMode::Commands,
+          74.0,
+          active is Commands,
+          palette_tab_hovered(model, PaletteMode::Commands),
+        ),
+        palette_tab(
+          PaletteMode::Search,
+          74.0,
+          active is Search,
+          palette_tab_hovered(model, PaletteMode::Search),
+        ),
+      ],
+      spacing=2.0,
+      align=Center,
+    ),
+    width=232.0,
+    height=32.0,
+    background=ui_surface_alt,
+    corner_radius=7.0,
+    padding=3.0,
+  )
+}
+
+///|
+fn palette_empty_row(
+  title : String,
+  hint : String,
+  glyph : String,
+) -> @core.View[Msg] {
+  @views.container(
+    @views.column(
+      [
+        @views.container(
+          @views.text(
+            glyph,
+            role=Caption,
+            width=34.0,
+            height=34.0,
+            align=TextCenter,
+          )
+          .font(serif_font(18.0))
+          .foreground(ui_faint),
+          width=34.0,
+          height=34.0,
+          background=ui_surface_alt,
+          corner_radius=17.0,
+          padding=0.0,
+        ),
+        @views.text(
+          title,
+          role=Caption,
+          width=520.0,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(ui_font(12.5))
+        .foreground(ui_muted),
+        @views.text(
+          hint,
+          role=Caption,
+          width=520.0,
+          height=18.0,
+          align=TextCenter,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_faint),
+      ],
+      spacing=6.0,
+      align=Center,
+    ),
+    width=608.0,
+    height=104.0,
+    padding=6.0,
   )
 }
 
@@ -250,11 +558,8 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
       if hits.length() == 0 {
         rows.push(
           palette_empty_row(
-            if model.palette_query == "" {
-              "输入关键词查找工作空间中的文件。"
-            } else {
-              "没有匹配的文件。"
-            },
+            "没有匹配的文件", "换个关键词，或用 path: 前缀限定目录。",
+            "⌕",
           ),
         )
       }
@@ -266,6 +571,7 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
               hits[index],
               index,
               index == model.palette_index,
+              model.hover_key == "palette:" + index.to_string(),
               search_mode=false,
             ),
           )
@@ -275,7 +581,12 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
     Commands => {
       let commands = palette_command_results(model)
       if commands.length() == 0 {
-        rows.push(palette_empty_row("没有匹配的命令。"))
+        rows.push(
+          palette_empty_row(
+            "没有匹配的命令", "试试「标签」「分栏」「AI」等关键词。",
+            "⌘",
+          ),
+        )
       }
       for offset in 0..<count {
         let index = start + offset
@@ -285,6 +596,7 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
               commands[index],
               index,
               index == model.palette_index,
+              model.hover_key == "palette:" + index.to_string(),
             ),
           )
         }
@@ -295,11 +607,17 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
       if model.palette_query.trim() == "" {
         rows.push(
           palette_empty_row(
-            "输入关键词搜索全文；支持 path:、tag:、type: 过滤。",
+            "搜索整个工作空间", "支持 path:、tag:、type: 过滤，例：tag:设计 type:md",
+            "⌕",
           ),
         )
       } else if hits.length() == 0 {
-        rows.push(palette_empty_row("没有匹配结果。"))
+        rows.push(
+          palette_empty_row(
+            "没有匹配结果", "试试更短的关键词，或切到文件模式。",
+            "⌕",
+          ),
+        )
       }
       for offset in 0..<count {
         let index = start + offset
@@ -309,6 +627,7 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
               hits[index],
               index,
               index == model.palette_index,
+              model.hover_key == "palette:" + index.to_string(),
               search_mode=true,
             ),
           )
@@ -320,99 +639,152 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
 }
 
 ///|
-pub fn palette_view(model : AppModel) -> @core.View[Msg] {
-  let tabs = @views.row(
+fn palette_hint(
+  keys : String,
+  key_width : Double,
+  label : String,
+) -> @core.View[Msg] {
+  @views.row(
     [
-      palette_tab(PaletteMode::Files, model.palette_mode is Files),
-      palette_tab(PaletteMode::Commands, model.palette_mode is Commands),
-      palette_tab(PaletteMode::Search, model.palette_mode is Search),
-      @views.spacer(min_length=6.0, weight=1.0),
-      @views.text(
-        if model.palette_mode is Files {
-          "⌘P"
-        } else if model.palette_mode is Commands {
-          "⌘⇧P"
-        } else {
-          "⌘⇧F"
-        },
-        role=Caption,
-        width=54.0,
-        height=18.0,
-        align=TextEnd,
-      )
-      .font(mono_font(10.5))
+      keycap(keys, key_width),
+      @views.text(label, role=Caption, width=26.0, height=18.0, align=TextStart)
+      .font(ui_font(10.5))
       .foreground(ui_faint),
+    ],
+    spacing=4.0,
+    align=Center,
+  )
+}
+
+///|
+pub fn palette_view(model : AppModel) -> @core.View[Msg] {
+  let count = palette_result_count(model)
+  let header = @views.row(
+    [
+      palette_tabs(model),
+      @views.spacer(min_length=8.0, weight=1.0),
+      keycap(palette_mode_shortcut(model.palette_mode), 46.0),
     ],
     spacing=6.0,
     align=Center,
   )
-  let count = palette_result_count(model)
-  let status = if count == 0 {
-    ""
-  } else {
-    "共 " +
-    count.to_string() +
-    " 项 · 第 " +
-    (model.palette_index + 1).min(count).to_string() +
-    " 项"
-  }
-  @views.container(
-    @views.column(
-      [
-        tabs,
-        @views.text_field(
-          model.palette_query,
-          on_input=query => PaletteQueryChanged(query),
-          on_submit=Some(PaletteRunSelected),
-          placeholder=model.palette_mode.placeholder(),
-          width=592.0,
-          height=36.0,
-        ),
-        @views.scroll_view(
-          @views.column(
-            palette_results_rows(model),
-            spacing=2.0,
-            justify=@style.Start,
+  let input = @views.container(
+    @views.padding_xy(
+      @views.row(
+        [
+          @views.text(
+            "⌕",
+            role=Caption,
+            width=16.0,
+            height=18.0,
+            align=TextCenter,
+          )
+          .font(ui_font(13.0))
+          .foreground(ui_faint),
+          @views.text_field(
+            model.palette_query,
+            on_input=query => PaletteQueryChanged(query),
+            on_submit=Some(PaletteRunSelected),
+            placeholder=model.palette_mode.placeholder(),
+            style=palette_text_style(),
+            width=544.0,
+            height=34.0,
           ),
-          width=592.0,
-          height=350.0,
+          @views.text(
+            if model.palette_query == "" {
+              ""
+            } else {
+              "×"
+            },
+            role=Caption,
+            width=16.0,
+            height=18.0,
+            align=TextCenter,
+          )
+          .font(ui_font(12.0))
+          .foreground(ui_faint)
+          .on_tap(PaletteQueryChanged("")),
+        ],
+        spacing=6.0,
+        align=Center,
+      ),
+      horizontal=10.0,
+      vertical=4.0,
+    ),
+    width=608.0,
+    height=42.0,
+    background=ui_surface,
+    corner_radius=7.0,
+    border=Some(
+      @core.BorderStyle::new(
+        brush=@core.Brush::solid(
+          if model.palette_query == "" {
+            ui_border
+          } else {
+            ui_accent
+          },
         ),
-        @views.row(
-          [
-            @views.text(
-              status,
-              role=Caption,
-              width=260.0,
-              height=18.0,
-              align=TextStart,
-            )
-            .font(ui_font(10.5))
-            .foreground(ui_muted),
-            @views.spacer(min_length=4.0, weight=1.0),
-            @views.text(
-              "点击输入筛选 · ↑↓ 选择 · Enter 打开 · Esc 关闭",
-              role=Caption,
-              width=300.0,
-              height=18.0,
-              align=TextEnd,
-            )
-            .font(ui_font(10.5))
-            .foreground(ui_faint),
-          ],
-          spacing=4.0,
-          align=Center,
-        ),
-      ],
-      spacing=8.0,
+        width=1.0,
+      ),
+    ),
+    padding=0.0,
+  )
+  let list = @views.scroll_view(
+    @views.column(
+      palette_results_rows(model),
+      spacing=2.0,
       justify=@style.Start,
     ),
-    width=620.0,
+    width=608.0,
+    height=palette_list_height(model),
+  )
+  let position = if count > 0 {
+    "第 " + (model.palette_index + 1).min(count).to_string() + " 项"
+  } else {
+    ""
+  }
+  let footer = @views.row(
+    [
+      count_pill(count.to_string(), count > 0),
+      @views.text(
+        "项结果",
+        role=Caption,
+        width=44.0,
+        height=18.0,
+        align=TextStart,
+      )
+      .font(ui_font(10.5))
+      .foreground(ui_faint),
+      @views.spacer(min_length=6.0, weight=1.0),
+      @views.text(
+        position,
+        role=Caption,
+        width=64.0,
+        height=18.0,
+        align=TextEnd,
+      )
+      .font(ui_font(10.5))
+      .foreground(ui_muted),
+      palette_hint("↑↓", 24.0, "选择"),
+      palette_hint("↵", 20.0, "打开"),
+      palette_hint("esc", 28.0, "关闭"),
+    ],
+    spacing=6.0,
+    align=Center,
+  )
+  @views.container(
+    @views.column(
+      [header, input, list, footer],
+      spacing=10.0,
+      justify=@style.Start,
+    ),
+    width=640.0,
     background=ui_surface,
-    corner_radius=8.0,
+    corner_radius=9.0,
     border=Some(
       @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
     ),
-    padding=14.0,
+    padding=16.0,
   )
 }
 

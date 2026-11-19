@@ -145,6 +145,7 @@ pub(all) struct AppModel {
   mut resize_base : Double
   mut resize_reference : Double
   mut hovered_resize : ResizeTarget
+  mut hover_key : String
   mut pending_location : @workbench.Location?
   mut note_source_mode : Bool
   mut code_query : String
@@ -170,6 +171,8 @@ pub(all) struct AppModel {
   mut generation : Int64
   mut rename_source : String
   mut rename_target : String
+  mut trash_entries : Array[@filesystem.TrashEntry]
+  mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
 }
 pub fn AppModel::active_document(Self) -> @workbench.OpenDocument?
@@ -209,6 +212,7 @@ pub(all) enum InspectorTab {
   Outline
   Links
   Ai
+  Trash
 }
 pub fn InspectorTab::equal(Self, Self) -> Bool
 pub fn InspectorTab::label(Self) -> String
@@ -221,6 +225,9 @@ pub(all) enum Job {
   LoadFile(root~ : String, path~ : String, emit~ : (Msg) -> Unit)
   SaveFile(root~ : String, path~ : String, text~ : String, revision~ : @domain.Revision, emit~ : (Msg) -> Unit)
   Trash(root~ : String, path~ : String, stamp~ : String, emit~ : (Msg) -> Unit)
+  ListTrash(root~ : String, emit~ : (Msg) -> Unit)
+  RestoreTrash(root~ : String, entry~ : @filesystem.TrashEntry, emit~ : (Msg) -> Unit)
+  EmptyTrash(root~ : String, emit~ : (Msg) -> Unit)
   Rename(root~ : String, plan~ : @refactor.RenamePlan, index~ : @index.SearchIndex, operation_id~ : String, emit~ : (Msg) -> Unit)
   NewNote(root~ : String, path~ : String, text~ : String, emit~ : (Msg) -> Unit)
   Ai(config~ : @ai.ProviderConfig, messages~ : Array[@ai.ChatMessage], request_id~ : UInt64, emit~ : (Msg) -> Unit)
@@ -263,6 +270,7 @@ pub(all) enum Msg {
   PaneResize(ResizeTarget, @core.DragGesturePhase, Double, Double)
   ResetPaneSize(ResizeTarget)
   PaneHover(ResizeTarget, Bool)
+  RowHover(String, Bool)
   GridFolderChanged(String)
   GridFolderUp
   ImportFileRequested
@@ -294,6 +302,13 @@ pub(all) enum Msg {
   RenameApplied(Result[String, String])
   TrashRequested
   TrashDone(Result[String, String])
+  TrashListLoaded(Result[Array[@filesystem.TrashEntry], String])
+  TrashRestoreRequested(String, String)
+  TrashRestoreDone(Result[String, String])
+  TrashEmptyRequested
+  TrashEmptyDone(Result[Int32, String])
+  LinkAtOffsetClicked(String, Int32)
+  LinkTargetClicked(String, String)
   LayoutLoaded(String?)
   LayoutSaved
   RecentLoaded(String, String?)

@@ -68,11 +68,16 @@ fn Extractor::push_link(
   fragment : String,
   label : String,
   span : @markdown.Span,
+  base : Int32,
 ) -> Unit {
+  // Inline spans from @markdown are relative to the inline content of the
+  // enclosing block; `base` turns them into offsets into `self.source`.
+  let from = span.from + base
+  let to = span.to + base
   let (dest_from, dest_to) = @domain.link_destination_range(
     self.source,
-    span.from,
-    span.to,
+    from,
+    to,
     kind,
   )
   self.links.push(
@@ -82,8 +87,8 @@ fn Extractor::push_link(
       target~,
       fragment~,
       label~,
-      span_from=span.from,
-      span_to=span.to,
+      span_from=from,
+      span_to=to,
       dest_from~,
       dest_to~,
     ),
@@ -96,15 +101,23 @@ fn Extractor::collect_link_url(
   url : String,
   label : String,
   span : @markdown.Span,
+  base : Int32,
 ) -> Unit {
   if url.has_prefix("#") {
     let fragment = url[1:].to_owned()
-    self.push_link(@domain.LinkKind::Anchor, "", fragment, label, span)
+    self.push_link(@domain.LinkKind::Anchor, "", fragment, label, span, base)
   } else if @domain.is_external_url(url) {
-    self.push_link(@domain.LinkKind::External, url, "", label, span)
+    self.push_link(@domain.LinkKind::External, url, "", label, span, base)
   } else {
     let (path, fragment) = @domain.split_fragment(url)
-    self.push_link(@domain.LinkKind::Markdown, path, fragment, label, span)
+    self.push_link(
+      @domain.LinkKind::Markdown,
+      path,
+      fragment,
+      label,
+      span,
+      base,
+    )
   }
 }
 
@@ -112,25 +125,35 @@ fn Extractor::collect_link_url(
 fn Extractor::collect_inlines(
   self : Extractor,
   inlines : Array[@markdown.Inline],
+  base : Int32,
 ) -> Unit {
   for inline in inlines {
     match inline {
       Emphasis(children~, ..)
       | Strong(children~, ..)
-      | Strikethrough(children~, ..) => self.collect_inlines(children)
+      | Strikethrough(children~, ..) => self.collect_inlines(children, base)
       WikiLink(target~, label~, fragment~, span~) =>
-        self.push_link(@domain.LinkKind::Wiki, target, fragment, label, span)
+        self.push_link(
+          @domain.LinkKind::Wiki,
+          target,
+          fragment,
+          label,
+          span,
+          base,
+        )
       Link(children~, url~, span~, ..) =>
-        self.collect_link_url(url, inline_text(children), span)
+        self.collect_link_url(url, inline_text(children), span, base)
       RefLink(children~, label~, span~, ..) =>
         match self.definitions.get(label) {
-          Some(url) => self.collect_link_url(url, inline_text(children), span)
+          Some(url) =>
+            self.collect_link_url(url, inline_text(children), span, base)
           None => ()
         }
-      Image(alt~, url~, span~, ..) => self.collect_link_url(url, alt, span)
+      Image(alt~, url~, span~, ..) =>
+        self.collect_link_url(url, alt, span, base)
       RefImage(alt~, label~, span~, ..) =>
         match self.definitions.get(label) {
-          Some(url) => self.collect_link_url(url, alt, span)
+          Some(url) => self.collect_link_url(url, alt, span, base)
           None => ()
         }
       Text(..)
@@ -146,6 +169,28 @@ fn Extractor::collect_inlines(
 }
 
 ///|
+/// Absolute offset of a heading's inline content. ATX headings keep their `#`
+/// markers in the block span but parse inline content from the text after them;
+/// setext headings parse their own line directly.
+fn heading_content_from(source : String, span : @markdown.Span) -> Int32 {
+  let chars = source.to_array()
+  let limit = span.to.min(chars.length())
+  let mut i = span.from
+  while i < limit && (chars[i] == ' ' || chars[i] == '\t') {
+    i = i + 1
+  }
+  if i < limit && chars[i] == '#' {
+    while i < limit && chars[i] == '#' {
+      i = i + 1
+    }
+    while i < limit && (chars[i] == ' ' || chars[i] == '\t') {
+      i = i + 1
+    }
+  }
+  i
+}
+
+///|
 fn Extractor::collect_blocks(
   self : Extractor,
   blocks : Array[@markdown.Block],
@@ -154,33 +199,39 @@ fn Extractor::collect_blocks(
     match block {
       @markdown.Block::Heading(level~, children~, span~, ..) => {
         self.headings.push((level, inline_text(children), span.from, span.to))
-        self.collect_inlines(children)
+        self.collect_inlines(children, heading_content_from(self.source, span))
       }
-      Paragraph(children~, ..) => self.collect_inlines(children)
+      Paragraph(children~, span~, ..) =>
+        self.collect_inlines(children, span.from)
       Blockquote(children~, ..) => self.collect_blocks(children)
       Alert(children~, ..) => self.collect_blocks(children)
       BulletList(items~, ..) | OrderedList(items~, ..) =>
         for item in items {
           self.collect_blocks(item.children)
         }
-      Table(header~, rows~, ..) => {
+      Table(header~, rows~, span~, ..) => {
+        // @markdown 0.8.4 only gives table cells spans relative to their own
+        // content, so links inside a table are anchored to the table start
+        // rather than to the exact cell.
         for cell in header {
-          self.collect_inlines(cell.children)
+          self.collect_inlines(cell.children, span.from)
         }
         for row in rows {
           for cell in row {
-            self.collect_inlines(cell.children)
+            self.collect_inlines(cell.children, span.from)
           }
         }
       }
       FootnoteDefinition(children~, ..) => self.collect_blocks(children)
       Directive(children~, ..) => self.collect_blocks(children)
       Attributed(block~, ..) => self.collect_blocks([block])
-      DefinitionList(items~, ..) =>
+      DefinitionList(items~, span~, ..) =>
         for item in items {
-          self.collect_inlines(item.term)
+          // Terms and definitions carry no spans of their own; anchor them to
+          // the start of the definition list.
+          self.collect_inlines(item.term, span.from)
           for definition in item.definitions {
-            self.collect_inlines(definition)
+            self.collect_inlines(definition, span.from)
           }
         }
       ThematicBreak(..)

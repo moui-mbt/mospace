@@ -6,14 +6,14 @@
 |---|---|---|---|
 | A00 基础验证 | partial | 依赖锁定 MoUI 0.6.2、RichText 0.6.2、`mizchi/markdown` 0.8.4；`moon check/build` 通过；macOS 首帧与真实交互通过；许可清单见 `NOTICE.md` | Windows/Linux 按用户决定暂不测试；SQLite 未验证；模型传输仅完成请求形状测试，未真实请求；三端 IME/无障碍矩阵未建立 |
 | A01 领域与交互契约 | completed | `domain/` 路径、资源、revision、链接、标题 slug、工作空间策略；相关测试通过 | — |
-| A02 文件与恢复 | partial | 严格 UTF-8/BOM/CRLF、冲突判定、原子写（异步与同步路径均测试通过）、目录策略、回收站、草稿/操作 journal、watch 合并状态机；真实 UI 保存已验证原子替换 | 平台 watcher 未接线；回收站恢复 UI 未提供 |
-| A03 工作台 | partial | 文档 Store、单资源唯一缓冲、标签、两个编辑组、树、导航历史、布局 JSON 与 settings 读写 | 命令面板/完整快捷键未实现；布局跨重启恢复未做端到端运行验证；标签条视觉与切换未完整验收 |
+| A02 文件与恢复 | partial | 严格 UTF-8/BOM/CRLF、冲突判定、原子写（异步与同步路径均测试通过）、目录策略、回收站列表/恢复/清空（冲突自动改名）、草稿/操作 journal、watch 合并状态机；真实 UI 保存已验证原子替换 | 平台 watcher 未接线；真实窗口内点击恢复/清空按钮尚未人工复核 |
+| A03 工作台 | partial | 文档 Store、单资源唯一缓冲、标签、两个编辑组、树、导航历史、布局 JSON 与 settings 读写 | 命令面板/完整快捷键未实现；布局跨重启恢复未做端到端运行验证；标签条视觉已完成，鼠标切换标签未人工复核 |
 | A04 笔记与代码 Viewer | partial | Markdown 编辑/阅读、`MarkdownDocumentSession` 事务、每文档历史、笔记查找与选择定位、代码只读查看、按扩展名选择高亮、行号；macOS 真实验证：代码查找/选择复制、笔记查找“保存”得到 1/1、笔记编辑后原子保存 | 大文件/长文窗口化、IME/emoji、性能未验收；笔记查找的选区视觉高亮未人工复核 |
 | A05 索引与搜索 | partial | CST 提取（wikilinks、span、frontmatter）、全库启动索引、草稿覆盖、中文子串搜索、路径/类型/标签过滤、快速打开、反链/断链；测试通过 | 搜索在 UI 线程同步执行；查询取消与旧 revision 丢弃未实现；SQLite/FTS5 未验证 |
-| A06 双链与引用事务 | partial | 链接解析/歧义/断链、反链 UI、rename/move 计划、最小 destination 补丁、预检、journal、失败回滚；核心测试通过；重命名 UI 已接线 | `[[` 自动补全未实现；链接点击跳转未接入编辑态；rename UI 未做端到端人工验证；外部 rename 识别未实现 |
-| A07 AI 基础服务 | partial | 会话状态机、取消/迟到事件、上下文预算、引用校验、OpenAI-compatible 请求构造、超时/错误解析、提案 revision 校验；测试通过；本地 fake endpoint 真实 HTTP 探针通过；UI 同步 curl 桥已完成端到端请求 | 未使用真实第三方 endpoint；非流式；UI 同步请求会短暂阻塞；凭据库未接入（仅内存）；worker 异步 emit 路径未采用 |
+| A06 双链与引用事务 | partial | 链接解析/歧义/断链、反链/出链 UI、编辑区 ⌘/Ctrl+点击与阅读视图 Markdown 链接跳转、标题锚点定位、rename/move 计划、最小 destination 补丁、预检、journal、失败回滚；核心与 app 测试通过；重命名 UI 已接线 | `[[` 自动补全未实现；阅读视图尚不识别 WikiLink（纯文本）；失效/歧义仅状态栏提示；真实鼠标链接跳转未人工复核；rename UI 未做端到端人工验证；外部 rename 识别未实现 |
+| A07 AI 基础服务 | partial | 会话状态机、取消/迟到事件、上下文预算、引用校验、OpenAI-compatible 请求构造、超时/错误解析、提案 revision 校验；测试通过；本地 fake endpoint 真实 HTTP 探针通过；AI 请求已迁移后台 `Job::Ai` worker，结果异步回传 UI | 未使用真实第三方 endpoint；非流式；凭据库未接入（仅内存）；worker 单线程串行处理全部文件与 AI 任务，队列忙时缺少显式反馈 |
 | A08 AI 知识交互 | partial | 右侧问答/代码解释/整理选区/建议链接入口；检索来源；引用校验；本地 fake endpoint 端到端验证：回答插入笔记并保存到磁盘；无凭证降级 | 选区整理/代码解释/关联建议仅完成入口与请求构造，未逐一做 UI 端到端；真实模型质量未验证；插入后撤销未单独验收 |
-| A09 三平台集成与 MVP | partial | macOS 真实闭环完成：目录、笔记编辑/保存、代码查找/复制、双链反链、AI 问答插入、笔记查找与每文档历史；首帧 smoke 退出 0 | 用户明确决定 Windows/Linux 暂不测试，本迭代按 macOS 单平台交付；`cmd/linux`/`cmd/windows` 在 macOS 上产出仍是 Mach-O；三平台安装包、IME/DPI/无障碍未验收。不能宣称三平台 MVP 完成 |
+| A09 三平台集成与 MVP | partial | macOS 真实闭环完成：目录、笔记编辑/保存、代码查找/复制、双链反链与链接跳转、回收站恢复、AI 问答插入、笔记查找与每文档历史；首帧 smoke 退出 0 | 用户明确决定 Windows/Linux 暂不测试，本迭代按 macOS 单平台交付；`cmd/linux`/`cmd/windows` 在 macOS 上产出仍是 Mach-O；三平台安装包、IME/DPI/无障碍未验收。不能宣称三平台 MVP 完成 |
 
 ## 当前最小纵向闭环（macOS）
 
@@ -23,6 +23,7 @@
 4. 全库索引后查看反链。
 5. 打开代码文件，查看行号与 MoonBit 高亮。
 6. 右侧面板输入重命名目标并执行引用更新（核心事务已测试）。
+7. 点击文档内链接跳转到标题锚点；删除文件后从回收站恢复，并验证清空确认。
 
 ## 下一步优先级
 
@@ -30,7 +31,7 @@
 2. 按需恢复 Windows/Linux 真机验收（当前用户决定暂缓）。
 3. 将 UI 保存切回原子写 effect，并解决异步任务 emit 生命周期。
 4. 接入平台 watcher 与查询取消。
-5. 补 `[[` 补全、链接点击跳转、文档查找、选择复制。
+5. 补 `[[` 补全与选择复制；继续人工复核编辑器/阅读视图的链接跳转体验。
 6. 用真实或本地 OpenAI-compatible endpoint 验证 AI 问答、取消与插入。
 7. 建立 1 万笔记/10 万行代码性能基准与 SQLite 索引验证。
 
@@ -42,7 +43,7 @@
 | 快速打开 / 全库搜索 / 最近文件 | completed | `quick_open` 接入 UI；最近文件去重、上限与 JSON 设置持久化；单测覆盖 |
 | 大纲 | completed | 右侧大纲随光标高亮、点击跳转；`active_outline_index` 单测 |
 | 标签聚合 | completed | frontmatter + 行内 `#tag` 提取；左侧「文件/标签」页签；实机验证 #架构 |
-| 链接页 | completed | 反链点击定位、出链、当前文档标签、断链提示 |
+| 链接页 | completed | 反链点击定位、出链点击跳转、当前文档标签、断链提示 |
 | 导航历史 | completed | Alt+←/→ 跨文件后退/前进；`OpenLocation(path, offset)` |
 | 双栏分屏 | completed | 两个编辑组独立标签；非聚焦栏只读预览；点击标签聚焦；标签条窗口化 |
 | 右侧检查器布局 | completed | 固定高度、顶部对齐，修复多标签/分屏后短内容被垂直居中的问题 |
@@ -75,3 +76,69 @@
 | 窄窗口自适应 | completed | 两侧列按预算缩放，中心保持 320pt；AI/侧栏/标签宽度自适应 |
 | 悬停反馈 | completed | 分隔条 hover 高亮，文件视图按钮/活动栏带语义标签 |
 | 鼠标指针形状 | deferred | MoUI 0.6.2 未暴露 cursor API |
+
+
+## 2026-11-19 链接导航 / 回收站 / AI worker 迭代
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 编辑区链接跳转 | completed | RichText 的 `on_command_click`（⌘/Ctrl+点击）携带源 offset；`LinkAtOffsetClicked` 用索引中的 occurrence span 定位精确链接；app 单测覆盖歧义与普通偏移 |
+| 阅读视图链接跳转 | partial | `markdown_viewer` 的 `on_link_click` 接到 `LinkTargetClicked`；仅识别 Markdown 链接，WikiLink 仍按纯文本渲染 |
+| 标题锚点定位 | completed | 先按原始 fragment 匹配 slug，再按 `heading_slug` 回退；解析到 `HeadingRecord.from` 后经 `open_location` 定位；单测覆盖 `#保存流程` |
+| 失效/歧义链接反馈 | completed | `resolve_link` 的 Ambiguous/Missing/External/Invalid 不切换标签，在状态栏说明原因；app 单测覆盖缺失目标与重名 WikiLink |
+| 回收站服务 | completed | `list_trash_sync` / `restore_trash_entry_sync` / `empty_trash_sync`；恢复保留原相对路径，冲突自动 `-1`、`-2`；服务层 2 项测试通过 |
+| 回收站检查器 | completed | 第 4 页签「回收站」列出批次、路径、恢复与两次确认清空；`ListTrash/RestoreTrash/EmptyTrash` 走后台 worker；app 测试覆盖 job 列表/恢复/清空与确认状态机 |
+| AI 后台 worker | completed | `request_ai_completion` 改为入队 `Job::Ai`；worker 调用 `@ai.complete` 并 emit `AiFinished`；request id 隔离迟到结果，取消后结果丢弃 |
+| 命令入口 | completed | 命令面板新增「显示回收站」（`inspector-trash`） |
+| 真实交互复核 | pending | 尚未用合成鼠标事件实测编辑器 ⌘+点击、阅读视图链接和恢复/清空按钮 |
+| Windows/Linux | deferred | 维持用户既有决定，未做真机验收 |
+
+## 2026-11-20 Motty × Winc 视觉综合
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 设计令牌 | completed | `app/theme.mbt` 单源：颜色、字体、间距与 `app_theme()`；palette 注入 MoUI 桌面主题 |
+| 令牌测试 | completed | `design_wbtest` 校验 palette 与令牌一致、画布背景同值、关键令牌两两不同、`path_glyph` 字形 |
+| 顶栏 | completed | 品牌区前 66pt 交通灯留白；⌘P 搜索胶囊；后退/前进；新建/保存/打开目录分层 |
+| 活动栏 | completed | 48pt 图标轨、固定节奏、顶部文件/源码/分栏/刷新、AI 沉底、选中态用令牌 |
+| 文件栏 | completed | 列表/图标分段、页签计数、搜索、分区标题 2pt 强调条 + 计数胶囊 |
+| 标签条 | completed | 40pt 高、白色活动标签 + 2pt 顶线、脏/固定标记、`‹ ›` 溢出与尾部 `＋` |
+| 编辑工具条 | completed | 路径面包屑 + 脏点、查找控制、撤销/重做 ghost、源码/预览分段 |
+| 检查器 | completed | 32pt 轨道、白色活动段 + 发丝描边；大纲统计宽度修复；大纲/标签/回收站行 hover 与选中态 |
+| 行悬停 | completed | `RowHover(key, entered)` 驱动 `model.hover_key`，最内层 key 获胜；app 单测覆盖 |
+| 状态栏 | completed | 路径 / 状态 / 统计 / 索引四段、等宽路径、1pt 竖分隔；切换已打开标签时状态跟随 |
+| 空状态 | completed | 衬线 MoSpace 字标、三个入口、⌘P/⌘⇧P/⌘⇧F/⌘S 键帽提示、拖放提示与最近文件 |
+| 截图更新 | completed | `docs/screenshots/mospace.png`、`mospace-files.png` 由本轮界面重新生成 |
+| 衬线标题 | deferred | RichText 仅暴露单一 base font；标题目前为粗体无衬线，需要自定义 block view |
+| 真实鼠标悬停/链接 | pending | 仍以合成事件抽查，未做完整人工矩阵 |
+
+## 2026-11-20 命令面板重构
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 面板框架 | completed | 640pt 对话框、发丝描边 + 9pt 圆角；文件/命令/搜索三段范围轨道；右端显示当前范围快捷键 |
+| 自适应列表高度 | completed | `palette_list_height` 由可见行数推导；0 结果收敛到 104pt 空态，不再预留固定 350pt |
+| 行密度 | completed | 命令 7 行 × 38pt、文件 6 行 × 46pt、搜索 6 行 × 52pt 双行；`palette_visible_rows` / `palette_row_height` 单测 |
+| 行视觉 | completed | 2pt 左强调条 + `ui_accent_soft` 选中、`ui_hover` 悬停、分组字形 `→ ¶ ▤ ✎ ✧`、等宽快捷键列 |
+| 输入框 | completed | 白色 42pt、`⌕` 字形、非空时强调色描边与 `×` 清除、placeholder 随范围变化 |
+| 空态 | completed | 34pt 字形圆盘 + 标题 + 上下文提示，文件/命令/搜索三套文案 |
+| 页脚 | completed | 计数胶囊、`第 N 项`、`↑↓ 选择 ↵ 打开 esc 关闭` 键帽 |
+| 搜索片段 | completed | `palette_snippet` 去 markdown 标记，再由 `fit_text` 按 1/10 em 宽度单位裁剪（ASCII 7 / CJK 10 / 紧凑空格 3，省略号预留 10 单位）；搜索行右列 `文件名:行号` 区分同名标题 |
+| 范围切换 | completed | `PaletteModeChanged` 保留查询、只重置选中项；app 单测覆盖 |
+| 输入聚焦 | blocked | MoUI 0.6.2 无程序化聚焦 API；打开面板后方向键/Enter/Esc 可用，输入筛选仍需点击输入框 |
+| 无障碍驱动 | blocked | overlay 子树不进入 AX 树，面板内部无法用辅助功能或合成坐标驱动；本轮搜索态截图借助临时 seed 查询后回退 |
+| 截图 | completed | `docs/screenshots/mospace-palette.png`、`docs/screenshots/mospace-quick-open.png` 由实机重新生成 |
+
+## 2026-11-20 链接检查器与文本裁剪
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 反链卡片 | completed | `backlink_card`：标题、右对齐来源标签、围绕真实链接截取的上下文、hover 描边、整卡 `OpenLocation` 跳转 |
+| 出链/标签/断链 | completed | 与反链卡片共用行组件，断链用 `ui_danger`；行 hover 由 `RowHover(key, entered)` 驱动 |
+| 内联 span 重算 | completed | `extract_markdown` 把段落、标题、列表项、引用与表格内的内联 span 重算为文档绝对偏移（标题跳过 `#` 标记）；测试 `inline link spans are absolute offsets into the document` |
+| 反链上下文 | completed | 窗口由 `(from-60, to+60)` 收紧为 `(from-16, to+44)`，按宽度 `…` 截断；测试 `backlink context is centered on the real link offset` |
+| 文本裁剪 | completed | `app/text_fit.mbt` 统一 `fit_budget`/`fit_text`：1/10 em 单位、ASCII 7 / CJK 10 / 紧凑空格 3、省略号预留 10 单位；面板、搜索命中与检查器共用 |
+| 裁剪回归 | completed | `fit_text` 白盒测试；面板裁剪快照随规则更新（CJK 50→49、短 ASCII 71→69） |
+| 截图 | completed | `docs/screenshots/mospace-links.png` 实机采集；命令面板/快速打开截图在避开系统通知遮挡后重新采集 |
+| 表格内链接偏移 | pending | `mizchi/markdown` 0.8.4 的表格单元格不带绝对 span，反链上下文按表格块起点近似 |
+| 真实鼠标悬停/点击 | pending | 仍以合成事件与模型测试抽查，未做完整人工矩阵 |

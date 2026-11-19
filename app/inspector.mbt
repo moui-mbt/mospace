@@ -60,8 +60,18 @@ fn inspector_tab_button(
     .font(ui_font(11.5))
     .foreground(if active { ui_accent } else { ui_muted }),
     width~,
-    height=28.0,
-    background=if active { ui_accent_soft } else { ui_surface_alt },
+    height=26.0,
+    background=if active { ui_surface } else { ui_transparent },
+    border=if active {
+      Some(
+        @core.BorderStyle::new(
+          brush=@core.Brush::solid(ui_border_soft),
+          width=1.0,
+        ),
+      )
+    } else {
+      None
+    },
     corner_radius=5.0,
     padding=0.0,
   ).on_tap(SetInspectorTab(tab))
@@ -69,27 +79,39 @@ fn inspector_tab_button(
 
 ///|
 fn inspector_tabs(model : AppModel, width : Double) -> @core.View[Msg] {
-  let tab_width = ((width - 12.0) / 3.0).max(60.0)
-  @views.row(
-    [
-      inspector_tab_button(
-        InspectorTab::Outline,
-        tab_width,
-        model.inspector_tab is Outline,
-      ),
-      inspector_tab_button(
-        InspectorTab::Links,
-        tab_width,
-        model.inspector_tab is Links,
-      ),
-      inspector_tab_button(
-        InspectorTab::Ai,
-        tab_width,
-        model.inspector_tab is Ai,
-      ),
-    ],
-    spacing=6.0,
-    align=Center,
+  let tab_width = ((width - 12.0) / 4.0).max(42.0)
+  @views.container(
+    @views.row(
+      [
+        inspector_tab_button(
+          InspectorTab::Outline,
+          tab_width,
+          model.inspector_tab is Outline,
+        ),
+        inspector_tab_button(
+          InspectorTab::Links,
+          tab_width,
+          model.inspector_tab is Links,
+        ),
+        inspector_tab_button(
+          InspectorTab::Ai,
+          tab_width,
+          model.inspector_tab is Ai,
+        ),
+        inspector_tab_button(
+          InspectorTab::Trash,
+          tab_width,
+          model.inspector_tab is Trash,
+        ),
+      ],
+      spacing=2.0,
+      align=Center,
+    ),
+    width~,
+    height=32.0,
+    background=ui_surface_alt,
+    corner_radius=7.0,
+    padding=3.0,
   )
 }
 
@@ -145,9 +167,15 @@ fn outline_panel(
   let rows : Array[@core.View[Msg]] = [
     @views.row(
       [
-        section_label(
+        @views.text(
           "大纲 · " + outline.length().to_string() + " 个标题",
-        ),
+          role=Caption,
+          width=(width - 128.0).max(80.0),
+          height=18.0,
+          align=TextStart,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_muted),
         @views.spacer(min_length=4.0, weight=1.0),
         @views.text(
           session.word_count.to_string() +
@@ -169,6 +197,7 @@ fn outline_panel(
   for i, item in outline {
     let indent = 6.0 + (item.level - 1).to_double() * 13.0
     let selected = i == active
+    let key = "outline:" + item.source_start.to_string()
     let marker = "H" + item.level.to_string()
     let content = @views.row(
       [
@@ -193,10 +222,18 @@ fn outline_panel(
         @views.padding_xy(content, horizontal=indent, vertical=2.0),
         width~,
         height=24.0,
-        background=if selected { ui_accent_soft } else { ui_surface },
+        background=if selected {
+          ui_accent_soft
+        } else if model.hover_key == key {
+          ui_hover
+        } else {
+          ui_surface
+        },
         corner_radius=4.0,
         padding=0.0,
-      ).on_tap(JumpToOffset(item.source_start)),
+      )
+      .on_tap(JumpToOffset(item.source_start))
+      .on_hover(inside => RowHover(key, inside)),
     )
   }
   @views.scroll_view(
@@ -207,7 +244,7 @@ fn outline_panel(
 }
 
 ///|
-fn tag_row(tag : TagSummary, width : Double) -> @core.View[Msg] {
+fn tag_row(tag : TagSummary, width : Double, hovered : Bool) -> @core.View[Msg] {
   @views.container(
     @views.row(
       [
@@ -236,10 +273,12 @@ fn tag_row(tag : TagSummary, width : Double) -> @core.View[Msg] {
     ).frame(width=(width - 4.0).max(80.0), height=20.0),
     width~,
     height=24.0,
-    background=ui_surface,
+    background=if hovered { ui_hover } else { ui_surface },
     corner_radius=4.0,
     padding=2.0,
-  ).on_tap(SearchTag(tag.tag))
+  )
+  .on_tap(SearchTag(tag.tag))
+  .on_hover(inside => RowHover("tag:" + tag.tag, inside))
 }
 
 ///|
@@ -249,6 +288,114 @@ fn broken_status_label(status : @domain.LinkStatus) -> String {
     @domain.Ambiguous => "歧义"
     _ => status.label()
   }
+}
+
+///|
+/// One-line link row: clipped to the column so a long target stops bleeding
+/// past the scroll view, with the same hover tint the tag list uses.
+fn link_row(
+  label : String,
+  width : Double,
+  color : @core.Color,
+  hovered : Bool,
+  key : String,
+  msg : Msg,
+) -> @core.View[Msg] {
+  let text_width = (width - 6.0).max(60.0)
+  @views.container(
+    @views.text(
+      fit_text(label, fit_budget(text_width, 10.5), clean=false),
+      role=Caption,
+      width=text_width,
+      height=18.0,
+      align=TextStart,
+    )
+    .font(ui_font(10.5))
+    .foreground(color),
+    width~,
+    height=24.0,
+    background=if hovered { ui_hover } else { ui_transparent },
+    corner_radius=4.0,
+    padding=3.0,
+  )
+  .on_tap(msg)
+  .on_hover(inside => RowHover(key, inside))
+}
+
+///|
+/// Backlink card. A heading is not unique across notes, so the source file name
+/// rides on the title line to say which note actually points here.
+fn backlink_card(
+  backlink : @index.Backlink,
+  context : String,
+  span_from : Int32,
+  width : Double,
+  hovered : Bool,
+) -> @core.View[Msg] {
+  let inner = (width - 16.0).max(120.0)
+  let tag_width = 96.0
+  let title_width = (inner - tag_width - 8.0).max(60.0)
+  let title_row = @views.row(
+    [
+      @views.text(
+        fit_text(backlink.title, fit_budget(title_width, 12.5), clean=false),
+        role=Body,
+        width=title_width,
+        height=18.0,
+        align=TextStart,
+      )
+      .font(ui_font(12.5))
+      .foreground(ui_text),
+      @views.spacer(min_length=8.0, weight=1.0),
+      @views.text(
+        fit_text(
+          file_name_of(backlink.source),
+          fit_budget(tag_width, 9.5),
+          clean=false,
+        ),
+        role=Caption,
+        width=tag_width,
+        height=16.0,
+        align=TextEnd,
+      )
+      .font(mono_font(9.5))
+      .foreground(ui_faint),
+    ],
+    spacing=4.0,
+    align=Center,
+  ).frame(width=inner, height=18.0)
+  let content = @views.column(
+    [
+      title_row,
+      @views.text(
+        fit_text(context, fit_budget(inner, 10.5), clean=true),
+        role=Caption,
+        width=inner,
+        height=16.0,
+        align=TextStart,
+      )
+      .font(ui_font(10.5))
+      .foreground(ui_muted),
+    ],
+    spacing=2.0,
+    justify=@style.Start,
+  )
+  @views.container(
+    @views.padding_xy(content, horizontal=8.0, vertical=5.0),
+    width~,
+    background=if hovered { ui_hover } else { ui_surface_alt },
+    border=if hovered {
+      Some(
+        @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
+      )
+    } else {
+      None
+    },
+    corner_radius=6.0,
+    padding=0.0,
+  )
+  .on_tap(OpenLocation(backlink.source, span_from))
+  .on_hover(inside => RowHover("backlink:" + backlink.source, inside))
 }
 
 ///|
@@ -277,52 +424,32 @@ fn links_panel(
   for backlink in backlinks {
     let context = backlink.context(model.index)
     let occurrence = backlink.occurrences[0]
-    let content = @views.column(
-      [
-        @views.text(
-          backlink.title,
-          role=Body,
-          width=(width - 16.0).max(80.0),
-          height=18.0,
-        )
-        .font(ui_font(12.5))
-        .foreground(ui_text),
-        @views.text(
-          context,
-          role=Caption,
-          width=(width - 16.0).max(80.0),
-          height=34.0,
-        )
-        .font(ui_font(10.5))
-        .foreground(ui_muted),
-      ],
-      spacing=2.0,
-    )
+    let key = "backlink:" + backlink.source
     rows.push(
-      @views.container(
-        @views.padding_xy(content, horizontal=8.0, vertical=5.0),
-        width~,
-        background=ui_surface_alt,
-        corner_radius=6.0,
-        padding=0.0,
-      ).on_tap(OpenLocation(backlink.source, occurrence.span_from)),
+      backlink_card(
+        backlink,
+        context,
+        occurrence.span_from,
+        width,
+        model.hover_key == key,
+      ),
     )
   }
   let outgoing = model.index.outgoing(path)
   if outgoing.length() > 0 {
     rows.push(@views.divider(axis=Horizontal, color=ui_border, inset=0.0))
     rows.push(section_label("出链 · " + outgoing.length().to_string()))
-    for occurrence in outgoing {
+    for i, occurrence in outgoing {
+      let key = "outlink:" + i.to_string()
       rows.push(
-        @views.text(
+        link_row(
           occurrence.label + " → " + occurrence.target,
-          role=Caption,
-          width=(width - 4.0).max(80.0),
-          height=18.0,
-          align=TextStart,
-        )
-        .font(ui_font(10.5))
-        .foreground(ui_muted),
+          width,
+          ui_muted,
+          model.hover_key == key,
+          key,
+          LinkAtOffsetClicked(path, occurrence.span_from),
+        ),
       )
     }
   }
@@ -334,16 +461,16 @@ fn links_panel(
           section_label("标签 · " + record.tags.length().to_string()),
         )
         for tag in record.tags {
+          let key = "linktag:" + tag
           rows.push(
-            @views.text(
+            link_row(
               "#" + tag,
-              role=Caption,
-              width=(width - 4.0).max(80.0),
-              height=18.0,
-            )
-            .font(ui_font(10.5))
-            .foreground(ui_accent)
-            .on_tap(SearchTag(tag)),
+              width,
+              ui_accent,
+              model.hover_key == key,
+              key,
+              SearchTag(tag),
+            ),
           )
         }
       }
@@ -354,16 +481,16 @@ fn links_panel(
     rows.push(@views.divider(axis=Horizontal, color=ui_border, inset=0.0))
     rows.push(section_label("需要修复 · " + broken.length().to_string()))
     for item in broken {
+      let key = "broken:" + item.occurrence.target
       rows.push(
-        @views.text(
+        link_row(
           broken_status_label(item.status) + "：" + item.occurrence.target,
-          role=Caption,
-          width=(width - 4.0).max(80.0),
-          height=18.0,
-          align=TextStart,
-        )
-        .font(ui_font(10.5))
-        .foreground(ui_danger),
+          width,
+          ui_danger,
+          model.hover_key == key,
+          key,
+          LinkAtOffsetClicked(path, item.occurrence.span_from),
+        ),
       )
     }
   }
@@ -418,6 +545,143 @@ fn links_panel(
 }
 
 ///|
+fn trash_entry_row(
+  entry : @filesystem.TrashEntry,
+  width : Double,
+  hovered : Bool,
+) -> @core.View[Msg] {
+  let name_width = (width - 74.0).max(80.0)
+  @views.container(
+    @views.row(
+      [
+        @views.column(
+          [
+            @views.row(
+              [
+                @views.text(
+                  path_glyph(entry.path),
+                  role=Caption,
+                  width=18.0,
+                  height=20.0,
+                  align=TextStart,
+                )
+                .font(mono_font(10.0))
+                .foreground(ui_faint),
+                @views.text(
+                  entry.path,
+                  role=Body,
+                  width=(name_width - 20.0).max(60.0),
+                  height=20.0,
+                  align=TextStart,
+                )
+                .font(mono_font(11.0))
+                .foreground(ui_text),
+              ],
+              spacing=2.0,
+              align=Center,
+            ),
+            @views.text(
+              "批次 " + entry.stamp,
+              role=Caption,
+              width=name_width,
+              height=16.0,
+              align=TextStart,
+            )
+            .font(mono_font(9.5))
+            .foreground(ui_faint),
+          ],
+          spacing=1.0,
+        ),
+        @views.spacer(min_length=4.0, weight=1.0),
+        @views.button(
+          "恢复",
+          on_click=TrashRestoreRequested(entry.stamp, entry.path),
+          variant=Outline,
+          width=52.0,
+          height=26.0,
+        ),
+      ],
+      spacing=4.0,
+      align=Center,
+    ),
+    width~,
+    height=46.0,
+    background=if hovered { ui_hover } else { ui_surface },
+    border=Some(
+      @core.BorderStyle::new(
+        brush=@core.Brush::solid(ui_border_soft),
+        width=1.0,
+      ),
+    ),
+    corner_radius=6.0,
+    padding=4.0,
+  ).on_hover(inside => {
+    RowHover("trash:" + entry.stamp + ":" + entry.path, inside)
+  })
+}
+
+///|
+fn trash_panel(
+  model : AppModel,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let entries = model.trash_entries
+  let rows : Array[@core.View[Msg]] = [
+    @views.row(
+      [
+        section_label(
+          "回收站 · " + entries.length().to_string() + " 个文件",
+        ),
+        @views.spacer(min_length=4.0, weight=1.0),
+        @views.button(
+          if model.trash_confirm_empty {
+            "确认清空"
+          } else {
+            "清空"
+          },
+          on_click=TrashEmptyRequested,
+          variant=Outline,
+          width=if model.trash_confirm_empty { 76.0 } else { 56.0 },
+          height=26.0,
+        ),
+      ],
+      spacing=4.0,
+      align=Center,
+    ),
+  ]
+  if entries.length() == 0 {
+    rows.push(
+      inspector_hint(
+        "回收站为空。删除的文件会保留在 .mospace/trash，随时可以恢复。",
+        width,
+      ),
+    )
+  } else {
+    rows.push(
+      inspector_hint(
+        "恢复会放回原路径；同名文件存在时自动加 -1、-2 后缀。",
+        width,
+      ),
+    )
+    for entry in entries {
+      rows.push(
+        trash_entry_row(
+          entry,
+          width,
+          model.hover_key == "trash:" + entry.stamp + ":" + entry.path,
+        ),
+      )
+    }
+  }
+  @views.scroll_view(
+    @views.column(rows, spacing=4.0, justify=@style.Start),
+    width~,
+    height=(height - 24.0).max(160.0),
+  )
+}
+
+///|
 /// Sidebar tag page. Clicking a tag fills the search box with `tag:<name>`.
 pub fn tag_panel(
   model : AppModel,
@@ -452,7 +716,7 @@ pub fn tag_panel(
     )
   }
   for tag in tags {
-    rows.push(tag_row(tag, width))
+    rows.push(tag_row(tag, width, model.hover_key == "tag:" + tag.tag))
   }
   @views.scroll_view(
     @views.column(rows, spacing=3.0, justify=@style.Start),

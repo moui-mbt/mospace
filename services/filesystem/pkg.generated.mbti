@@ -26,6 +26,8 @@ pub async fn delete_file(String, String) -> Unit raise FsError
 
 pub fn delete_file_sync(String, String) -> Unit raise FsError
 
+pub fn empty_trash_sync(String) -> Int32 raise FsError
+
 pub fn encode_text(String, TextEncoding, LineEnding) -> Bytes
 
 pub async fn file_exists(String, String) -> Bool
@@ -39,6 +41,8 @@ pub fn import_external_files_sync(String, String, Array[String]) -> ImportOutcom
 pub async fn list_directory(String, String, @domain.WorkspaceConfig, Bool) -> Array[DirectoryEntry] raise FsError
 
 pub fn list_directory_sync(String, String, @domain.WorkspaceConfig, Bool) -> Array[DirectoryEntry] raise FsError
+
+pub fn list_trash_sync(String) -> Array[TrashEntry] raise FsError
 
 pub async fn load_text_file(String, String) -> LoadedFile raise FsError
 
@@ -61,6 +65,8 @@ pub fn relative_to_root(String, String) -> String?
 pub async fn rename_path(String, String, String) -> Unit raise FsError
 
 pub fn rename_path_sync(String, String, String) -> Unit raise FsError
+
+pub fn restore_trash_entry_sync(String, TrashEntry) -> String raise FsError
 
 pub fn temp_sibling(String, Int64) -> String
 
@@ -131,7 +137,7 @@ pub(all) enum LineEnding {
   CrLf
 }
 pub fn LineEnding::equal(Self, Self) -> Bool
-pub fn LineEnding::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
+pub fn LineEnding::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
 pub fn LineEnding::not_equal(Self, Self) -> Bool
 pub fn LineEnding::to_json(Self) -> @json.Json
 pub fn LineEnding::to_repr(Self) -> @debug.Repr
@@ -168,10 +174,17 @@ pub(all) enum TextEncoding {
   Utf8Bom
 }
 pub fn TextEncoding::equal(Self, Self) -> Bool
-pub fn TextEncoding::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
+pub fn TextEncoding::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
 pub fn TextEncoding::not_equal(Self, Self) -> Bool
 pub fn TextEncoding::to_json(Self) -> @json.Json
 pub fn TextEncoding::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct TrashEntry {
+  stamp : String
+  path : String
+}
+pub fn TrashEntry::summary(Self) -> String
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct WatchBatch {

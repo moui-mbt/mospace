@@ -132,8 +132,11 @@ pub fn SearchIndex::resolve_context(
 ///|
 fn context_snippet(text : String, from : Int32, to : Int32) -> String {
   let chars = text.to_array()
-  let start = (from - 60).max(0)
-  let end = (to + 60).min(chars.length())
+  // The inspector renders one line at roughly 27 CJK glyphs: keep the link in
+  // the visible part instead of centering it in a window much wider than the
+  // card.
+  let start = (from - 16).max(0)
+  let end = (to + 44).min(chars.length())
   let raw = String::from_array(chars[start:end])
   let clean = StringBuilder()
   for ch in raw {

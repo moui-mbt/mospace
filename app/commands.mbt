@@ -208,6 +208,13 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: ToggleAiPanel,
     },
     {
+      id: "inspector-trash",
+      label: "显示回收站",
+      group: "视图",
+      shortcut: None,
+      message: SetInspectorTab(InspectorTab::Trash),
+    },
+    {
       id: "sidebar-files",
       label: "浏览文件",
       group: "视图",

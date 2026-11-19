@@ -36,6 +36,7 @@ pub(all) enum Msg {
   PaneResize(ResizeTarget, @core.DragGesturePhase, Double, Double)
   ResetPaneSize(ResizeTarget)
   PaneHover(ResizeTarget, Bool)
+  RowHover(String, Bool)
   GridFolderChanged(String)
   GridFolderUp
   ImportFileRequested
@@ -67,6 +68,13 @@ pub(all) enum Msg {
   RenameApplied(Result[String, String])
   TrashRequested
   TrashDone(Result[String, String])
+  TrashListLoaded(Result[Array[@filesystem.TrashEntry], String])
+  TrashRestoreRequested(String, String)
+  TrashRestoreDone(Result[String, String])
+  TrashEmptyRequested
+  TrashEmptyDone(Result[Int32, String])
+  LinkAtOffsetClicked(String, Int32)
+  LinkTargetClicked(String, String)
   LayoutLoaded(String?)
   LayoutSaved
   RecentLoaded(String, String?)
@@ -264,6 +272,9 @@ fn open_location(
     model.pending_location = None
     if offset > 0 {
       jump_to_offset(model, path, offset)
+      model.set_status("已定位 " + path, false)
+    } else {
+      model.set_status("已打开 " + path, false)
     }
     if recent_changed {
       @moui.Effect::batch([layout, save_recent_effect(model, services)])
@@ -281,6 +292,118 @@ fn open_location(
       effects.push(save_recent_effect(model, services))
     }
     @moui.Effect::batch(effects)
+  }
+}
+
+///|
+/// The reference whose source span contains `offset`. Link spans come from the
+/// same UTF-16 offsets the editor reports, so a Cmd/Ctrl+click can resolve the
+/// exact occurrence without re-parsing Markdown in the view layer.
+fn link_occurrence_at_offset(
+  index : @index.SearchIndex,
+  path : String,
+  offset : Int32,
+) -> @domain.LinkOccurrence? {
+  match index.get(path) {
+    Some(record) => {
+      for occurrence in record.links {
+        if offset >= occurrence.span_from && offset <= occurrence.span_to {
+          return Some(occurrence)
+        }
+      }
+      None
+    }
+    None => None
+  }
+}
+
+///|
+fn heading_offset_for_fragment(
+  index : @index.SearchIndex,
+  path : String,
+  fragment : String,
+) -> Int32? {
+  if fragment == "" {
+    return None
+  }
+  match index.get(path) {
+    Some(record) => {
+      for heading in record.headings {
+        if heading.slug == fragment {
+          return Some(heading.from)
+        }
+      }
+      let slug = @domain.heading_slug(fragment)
+      for heading in record.headings {
+        if heading.slug == slug {
+          return Some(heading.from)
+        }
+      }
+      None
+    }
+    None => None
+  }
+}
+
+///|
+/// Resolve a reference and navigate inside the workspace. Broken and ambiguous
+/// references stay put and explain themselves in the status line instead of
+/// silently opening the wrong document.
+fn navigate_link(
+  model : AppModel,
+  source : String,
+  kind : @domain.LinkKind,
+  target : String,
+  fragment : String,
+  services : @services.AppServices,
+) -> @moui.Effect[Msg] {
+  let ctx = model.index.resolve_context()
+  let resolved = @domain.resolve_link(source, kind, target, fragment, ctx)
+  match resolved.status {
+    @domain.Resolved => {
+      let mut offset = 0
+      if resolved.fragment != "" {
+        match
+          heading_offset_for_fragment(
+            model.index,
+            resolved.path,
+            resolved.fragment,
+          ) {
+          Some(from) => offset = from
+          None =>
+            model.set_status(
+              "已打开 " +
+              resolved.path +
+              "，但没有找到标题 #" +
+              resolved.fragment,
+              true,
+            )
+        }
+      }
+      open_location(model, resolved.path, offset, true, services)
+    }
+    @domain.Ambiguous => {
+      model.set_status(
+        "链接有多个匹配：" + resolved.candidates.join("、"),
+        true,
+      )
+      @moui.Effect::none()
+    }
+    @domain.Missing => {
+      model.set_status("链接目标不存在：" + resolved.path, true)
+      @moui.Effect::none()
+    }
+    @domain.External => {
+      model.set_status(
+        "外部链接无法在应用内打开：" + target,
+        false,
+      )
+      @moui.Effect::none()
+    }
+    @domain.Invalid => {
+      model.set_status("链接格式无效。", true)
+      @moui.Effect::none()
+    }
   }
 }
 
@@ -462,6 +585,8 @@ fn reset_workspace(model : AppModel, root : String) -> Unit {
   model.pending_location = None
   model.history = @workbench.NavigationHistory::new()
   model.ai = AiPanelState::new()
+  model.trash_entries = []
+  model.trash_confirm_empty = false
   model.set_status("正在读取目录：" + root, false)
 }
 
@@ -615,39 +740,11 @@ fn request_ai_completion(
   model.ai.task = task
   model.ai.status = "正在请求模型…"
   model.ai.session.start(request_id)
-  let result = @ai.complete_sync(model.provider, messages, false)
-  model.ai.busy = false
-  match result {
-    Ok(text) => {
-      model.ai.answer = text
-      let allowed : Array[String] = []
-      for snippet in sources {
-        allowed.push(snippet.id)
-      }
-      let report = @ai.validate_citations(text, allowed)
-      model.ai.status = if report.unknown.length() > 0 {
-        "回答包含未知来源标记：" + report.unknown.join(", ")
-      } else if task is Ask {
-        "回答完成，可预览后插入笔记。"
-      } else if task is ExplainCode {
-        "代码解释完成，可插入或替换笔记。"
-      } else if task is OrganizeNote {
-        "整理完成，可替换选区。"
-      } else {
-        "关联建议完成。"
-      }
-      ignore(model.ai.session.complete(request_id, text))
-    }
-    Err(error) => {
-      model.ai.answer = ""
-      model.ai.status = error.user_message()
-      ignore(model.ai.session.fail(request_id, error.user_message()))
-    }
-  }
-  ignore(emit)
+  // The request runs on the background worker so a slow provider never blocks
+  // the UI thread. `AiFinished` re-checks `request_id` before accepting a
+  // result, so a cancelled or superseded request is simply discarded.
+  enqueue(model, Ai(config=model.provider, messages~, request_id~, emit~))
 }
-
-///|
 
 ///|
 fn apply_ai_answer(model : AppModel) -> Unit {
@@ -742,6 +839,29 @@ fn trash_effect(model : AppModel, emit : (Msg) -> Unit, path : String) -> Unit {
     err => Err(err.to_string())
   }
   emit(TrashDone(result))
+}
+
+///|
+fn trash_list_effect(model : AppModel, emit : (Msg) -> Unit) -> Unit {
+  enqueue(model, ListTrash(root=model.root, emit~))
+}
+
+///|
+fn refresh_after_restore(model : AppModel, path : String) -> Unit {
+  let folder = @domain.parent_rel(path) catch { _ => "" }
+  expand_folder_with_ancestors(model, folder)
+  if @domain.is_markdown_path(path) ||
+    @domain.is_textual(@domain.classify_path(path)) {
+    let loaded = @filesystem.load_text_file_sync(model.root, path) catch {
+      _ => return
+    }
+    index_text(model, path, loaded.text, loaded.revision)
+  }
+  if folder != "" {
+    refresh_folder_sync(model, folder)
+  }
+  refresh_folder_sync(model, "")
+  model.refresh_tree_rows()
 }
 
 ///|
@@ -870,7 +990,14 @@ pub fn update(
           if path == "" {
             model.index_workspace()
           }
-          model.set_status("目录已刷新：" + path, false)
+          model.set_status(
+            if path == "" {
+              "工作空间已刷新"
+            } else {
+              "已刷新 " + path
+            },
+            false,
+          )
         }
         Err(message) => {
           model.tree_error = message
@@ -1060,8 +1187,9 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     PaletteModeChanged(mode) => {
+      // Keep the query: the tabs narrow the same search, and retyping it after
+      // peeking at another scope is pure friction.
       model.palette_mode = mode
-      model.palette_query = ""
       model.palette_index = 0
       (model, @moui.Effect::none())
     }
@@ -1134,6 +1262,37 @@ pub fn update(
       }
       (model, @moui.Effect::none())
     }
+    LinkAtOffsetClicked(path, offset) =>
+      match link_occurrence_at_offset(model.index, path, offset) {
+        Some(occurrence) =>
+          (
+            model,
+            navigate_link(
+              model,
+              occurrence.source,
+              occurrence.kind,
+              occurrence.target,
+              occurrence.fragment,
+              services,
+            ),
+          )
+        None => (model, @moui.Effect::none())
+      }
+    LinkTargetClicked(source, target) => {
+      let (dest, fragment) = @domain.split_fragment(target)
+      let kind = if dest == "" { @domain.Anchor } else { @domain.Markdown }
+      (
+        model,
+        navigate_link(
+          model,
+          source,
+          kind,
+          dest.trim().to_owned(),
+          fragment,
+          services,
+        ),
+      )
+    }
     BackRequested =>
       match model.history.go_back() {
         Some(location) =>
@@ -1175,10 +1334,20 @@ pub fn update(
     SetInspectorTab(tab) => {
       model.inspector_tab = tab
       model.layout.show_ai = tab is Ai
+      model.trash_confirm_empty = false
       if tab is Ai && model.layout.right_width < 360.0 {
         model.layout = model.layout.resize_right(380.0)
       }
-      (model, layout_effect(model, services))
+      let layout = layout_effect(model, services)
+      if tab is Trash {
+        let list = @moui.Effect::task(key="trash:list", start=emit => {
+          trash_list_effect(model, emit)
+          None
+        })
+        (model, @moui.Effect::batch([layout, list]))
+      } else {
+        (model, layout)
+      }
     }
     SetSidebarTab(tab) => {
       model.sidebar_tab = tab
@@ -1252,6 +1421,16 @@ pub fn update(
         ResizeTarget::ResizeNone
       } else {
         model.hovered_resize
+      }
+      (model, @moui.Effect::none())
+    }
+    RowHover(key, inside) => {
+      model.hover_key = if inside {
+        key
+      } else if model.hover_key == key {
+        ""
+      } else {
+        model.hover_key
       }
       (model, @moui.Effect::none())
     }
@@ -1362,6 +1541,12 @@ pub fn update(
             let report = @ai.validate_citations(text, allowed)
             model.ai.status = if report.unknown.length() > 0 {
               "回答包含未知来源标记：" + report.unknown.join(", ")
+            } else if model.ai.task is ExplainCode {
+              "代码解释完成，可插入或替换笔记。"
+            } else if model.ai.task is OrganizeNote {
+              "整理完成，可替换选区。"
+            } else if model.ai.task is SuggestLinks {
+              "关联建议完成。"
             } else {
               "回答完成，可预览后插入笔记。"
             }
@@ -1586,6 +1771,82 @@ pub fn update(
         }
         Err(message) => {
           model.set_status("删除失败：" + message, true)
+          (model, @moui.Effect::none())
+        }
+      }
+    TrashListLoaded(result) =>
+      match result {
+        Ok(entries) => {
+          model.trash_entries = entries
+          (model, @moui.Effect::none())
+        }
+        Err(message) => {
+          model.set_status("无法读取回收站：" + message, true)
+          (model, @moui.Effect::none())
+        }
+      }
+    TrashRestoreRequested(stamp, path) => {
+      let effect = @moui.Effect::task(
+        key="trash:restore:" + stamp + "/" + path,
+        start=emit => {
+          enqueue(
+            model,
+            RestoreTrash(root=model.root, entry={ stamp, path, }, emit~),
+          )
+          None
+        },
+      )
+      (model, effect)
+    }
+    TrashRestoreDone(result) =>
+      match result {
+        Ok(path) => {
+          refresh_after_restore(model, path)
+          model.set_status("已恢复：" + path, false)
+          let reload = @moui.Effect::task(key="trash:list", start=emit => {
+            trash_list_effect(model, emit)
+            None
+          })
+          (model, reload)
+        }
+        Err(message) => {
+          model.set_status("恢复失败：" + message, true)
+          (model, @moui.Effect::none())
+        }
+      }
+    TrashEmptyRequested =>
+      if model.trash_entries.length() == 0 {
+        model.set_status("回收站已经为空。", false)
+        (model, @moui.Effect::none())
+      } else if !model.trash_confirm_empty {
+        model.trash_confirm_empty = true
+        model.set_status(
+          "再次点击“确认清空”将永久删除回收站中的文件。",
+          true,
+        )
+        (model, @moui.Effect::none())
+      } else {
+        model.trash_confirm_empty = false
+        let effect = @moui.Effect::task(key="trash:empty", start=emit => {
+          enqueue(model, EmptyTrash(root=model.root, emit~))
+          None
+        })
+        (model, effect)
+      }
+    TrashEmptyDone(result) =>
+      match result {
+        Ok(count) => {
+          model.trash_entries = []
+          model.trash_confirm_empty = false
+          model.set_status(
+            "已永久删除 " + count.to_string() + " 个回收站文件。",
+            false,
+          )
+          (model, @moui.Effect::none())
+        }
+        Err(message) => {
+          model.trash_confirm_empty = false
+          model.set_status("清空回收站失败：" + message, true)
           (model, @moui.Effect::none())
         }
       }

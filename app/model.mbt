@@ -26,6 +26,7 @@ pub(all) enum InspectorTab {
   Outline
   Links
   Ai
+  Trash
 }
 
 ///|
@@ -34,6 +35,7 @@ pub fn InspectorTab::label(self : InspectorTab) -> String {
     Outline => "大纲"
     Links => "链接"
     Ai => "AI"
+    Trash => "回收站"
   }
 }
 
@@ -197,6 +199,7 @@ pub(all) struct AppModel {
   mut resize_base : Double
   mut resize_reference : Double
   mut hovered_resize : ResizeTarget
+  mut hover_key : String
   mut pending_location : @workbench.Location?
   mut note_source_mode : Bool
   mut code_query : String
@@ -222,6 +225,8 @@ pub(all) struct AppModel {
   mut generation : Int64
   mut rename_source : String
   mut rename_target : String
+  mut trash_entries : Array[@filesystem.TrashEntry]
+  mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
 }
 
@@ -251,6 +256,7 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     resize_base: 0.0,
     resize_reference: 1.0,
     hovered_resize: ResizeTarget::ResizeNone,
+    hover_key: "",
     pending_location: None,
     note_source_mode: false,
     code_query: "",
@@ -282,6 +288,8 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     generation: 0,
     rename_source: "",
     rename_target: "",
+    trash_entries: [],
+    trash_confirm_empty: false,
     layout_loaded: false,
   }
 }

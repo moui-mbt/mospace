@@ -10,22 +10,29 @@ pub(all) enum Job {
     path~ : String,
     text~ : String,
     revision~ : @domain.Revision,
-    emit~ : (Msg) -> Unit
+    emit~ : (Msg) -> Unit,
   )
   Trash(root~ : String, path~ : String, stamp~ : String, emit~ : (Msg) -> Unit)
+  ListTrash(root~ : String, emit~ : (Msg) -> Unit)
+  RestoreTrash(
+    root~ : String,
+    entry~ : @filesystem.TrashEntry,
+    emit~ : (Msg) -> Unit,
+  )
+  EmptyTrash(root~ : String, emit~ : (Msg) -> Unit)
   Rename(
     root~ : String,
     plan~ : @refactor.RenamePlan,
     index~ : @index.SearchIndex,
     operation_id~ : String,
-    emit~ : (Msg) -> Unit
+    emit~ : (Msg) -> Unit,
   )
   NewNote(root~ : String, path~ : String, text~ : String, emit~ : (Msg) -> Unit)
   Ai(
     config~ : @ai.ProviderConfig,
     messages~ : Array[@ai.ChatMessage],
     request_id~ : UInt64,
-    emit~ : (Msg) -> Unit
+    emit~ : (Msg) -> Unit,
   )
 }
 
@@ -74,6 +81,24 @@ pub async fn run_job(job : Job) -> Unit {
         err => Err(err.to_string())
       }
       emit(TrashDone(result))
+    }
+    ListTrash(root~, emit~) => {
+      let result = Ok(@filesystem.list_trash_sync(root)) catch {
+        err => Err(err.to_string())
+      }
+      emit(TrashListLoaded(result))
+    }
+    RestoreTrash(root~, entry~, emit~) => {
+      let result = Ok(@filesystem.restore_trash_entry_sync(root, entry)) catch {
+        err => Err(err.to_string())
+      }
+      emit(TrashRestoreDone(result))
+    }
+    EmptyTrash(root~, emit~) => {
+      let result = Ok(@filesystem.empty_trash_sync(root)) catch {
+        err => Err(err.to_string())
+      }
+      emit(TrashEmptyDone(result))
     }
     Rename(root~, plan~, index~, operation_id~, emit~) => {
       let result = try {

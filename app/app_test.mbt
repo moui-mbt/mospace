@@ -257,3 +257,269 @@ test "note find selects matches and advances" {
   let (prev, _) = @app.update(next, NoteFindPrev, services)
   assert_eq(prev.note_sel_start, 2)
 }
+
+///|
+test "link target click opens notes at headings and reports missing targets" {
+  let root = "/tmp/mospace-app-links-" + @env.now().to_string()
+  @filesystem.create_directory_sync(root, "") catch {
+    _ => fail("cannot create link workspace")
+  }
+  @filesystem.create_directory_sync(root, "notes") catch {
+    _ => fail("cannot create notes directory")
+  }
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "notes/设计.md",
+      "# 设计\n\n## 保存流程\n\n正文。\n",
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed design note")
+    },
+  )
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "notes/引用.md",
+      "参见 [[设计#保存流程]]。\n",
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed quote note")
+    },
+  )
+  let queue : @aqueue.Queue[@app.Job] = @aqueue.Queue::Queue(kind=Unbounded)
+  let model = @app.AppModel::new(root, queue)
+  model.index_workspace()
+  let services = @services.AppServices::unavailable()
+  let (opened, _) = @app.update(
+    model,
+    LinkTargetClicked("notes/引用.md", "设计.md#保存流程"),
+    services,
+  )
+  let group = opened.layout.groups[opened.layout.active_group]
+  assert_eq(group.tabs[group.active].path, "notes/设计.md")
+  match opened.pending_location {
+    Some(location) => {
+      assert_eq(location.path, "notes/设计.md")
+      let record = opened.index.get("notes/设计.md").unwrap()
+      assert_eq(location.offset, record.headings[1].from)
+    }
+    None => fail("heading link should remember the target offset")
+  }
+  let active_before = group.active
+  let (missing, _) = @app.update(
+    opened,
+    LinkTargetClicked("notes/引用.md", "notes/不存在.md"),
+    services,
+  )
+  assert_eq(
+    missing.layout.groups[missing.layout.active_group].active,
+    active_before,
+  )
+  assert_true(missing.status.contains("链接目标不存在"))
+}
+
+///|
+test "editor link click reports ambiguous wiki names without navigating" {
+  let root = "/tmp/mospace-app-ambiguous-" + @env.now().to_string()
+  @filesystem.create_directory_sync(root, "") catch {
+    _ => fail("cannot create ambiguity workspace")
+  }
+  @filesystem.create_directory_sync(root, "notes") catch {
+    _ => fail("cannot create notes directory")
+  }
+  @filesystem.create_directory_sync(root, "a") catch {
+    _ => fail("cannot create first folder")
+  }
+  @filesystem.create_directory_sync(root, "b") catch {
+    _ => fail("cannot create second folder")
+  }
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "notes/多义.md",
+      "参见 [[同名]]。\n",
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed source note")
+    },
+  )
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "a/同名.md",
+      "# A\n",
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed first target")
+    },
+  )
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "b/同名.md",
+      "# B\n",
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed second target")
+    },
+  )
+  let queue : @aqueue.Queue[@app.Job] = @aqueue.Queue::Queue(kind=Unbounded)
+  let model = @app.AppModel::new(root, queue)
+  model.index_workspace()
+  let occurrences = model.index.get("notes/多义.md").unwrap().links
+  assert_eq(occurrences.length(), 1)
+  let occurrence = occurrences[0]
+  let services = @services.AppServices::unavailable()
+  let (ambiguous, _) = @app.update(
+    model,
+    LinkAtOffsetClicked("notes/多义.md", occurrence.span_from),
+    services,
+  )
+  assert_true(ambiguous.status.contains("链接有多个匹配"))
+  let active = ambiguous.layout.groups[ambiguous.layout.active_group].active
+  let (plain, _) = @app.update(
+    ambiguous,
+    LinkAtOffsetClicked("notes/多义.md", occurrence.span_to + 20),
+    services,
+  )
+  assert_eq(plain.layout.groups[plain.layout.active_group].active, active)
+  assert_eq(plain.status, ambiguous.status)
+}
+
+///|
+async test "trash jobs list, restore and empty preserved files" {
+  let root = "/tmp/mospace-app-trash-" + @env.now().to_string()
+  @filesystem.create_directory_sync(root, "") catch {
+    _ => fail("cannot create trash workspace")
+  }
+  @filesystem.create_directory_sync(root, "notes") catch {
+    _ => fail("cannot create notes directory")
+  }
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "notes/草稿.md",
+      "# 草稿\n",
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed trashed note")
+    },
+  )
+  let queue : @aqueue.Queue[@app.Job] = @aqueue.Queue::Queue(kind=Unbounded)
+  let model = @app.AppModel::new(root, queue)
+  model.index_workspace()
+  let services = @services.AppServices::unavailable()
+  ignore(
+    @filesystem.move_to_trash_sync(root, "notes/草稿.md", "20260101-000000") catch {
+      _ => fail("cannot move note to trash")
+    },
+  )
+  let list_msgs : Array[@app.Msg] = []
+  @app.run_job(ListTrash(root~, emit=msg => list_msgs.push(msg)))
+  assert_eq(list_msgs.length(), 1)
+  let (listed, _) = @app.update(model, list_msgs[0], services)
+  assert_eq(listed.trash_entries.length(), 1)
+  let entry = listed.trash_entries[0]
+  assert_eq(entry.path, "notes/草稿.md")
+  assert_eq(entry.stamp, "20260101-000000")
+  let restore_msgs : Array[@app.Msg] = []
+  @app.run_job(RestoreTrash(root~, entry~, emit=msg => restore_msgs.push(msg)))
+  assert_eq(restore_msgs.length(), 1)
+  let (restored, _) = @app.update(listed, restore_msgs[0], services)
+  assert_eq(restored.status, "已恢复：notes/草稿.md")
+  let loaded = @filesystem.load_text_file_sync(root, "notes/草稿.md") catch {
+    _ => fail("restored note should exist")
+  }
+  assert_eq(loaded.text, "# 草稿\n")
+  assert_eq(@index.search(restored.index, "草稿", 10).length(), 1)
+  let empty_list_msgs : Array[@app.Msg] = []
+  @app.run_job(ListTrash(root~, emit=msg => empty_list_msgs.push(msg)))
+  let (after_restore, _) = @app.update(restored, empty_list_msgs[0], services)
+  assert_eq(after_restore.trash_entries.length(), 0)
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "notes/废弃.md",
+      "# 废弃\n",
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed discarded note")
+    },
+  )
+  ignore(
+    @filesystem.move_to_trash_sync(root, "notes/废弃.md", "20260102-000000") catch {
+      _ => fail("cannot move discarded note to trash")
+    },
+  )
+  let pending_msgs : Array[@app.Msg] = []
+  @app.run_job(ListTrash(root~, emit=msg => pending_msgs.push(msg)))
+  let (pending, _) = @app.update(after_restore, pending_msgs[0], services)
+  assert_eq(pending.trash_entries.length(), 1)
+  let empty_msgs : Array[@app.Msg] = []
+  @app.run_job(EmptyTrash(root~, emit=msg => empty_msgs.push(msg)))
+  assert_eq(empty_msgs.length(), 1)
+  let (emptied, _) = @app.update(pending, empty_msgs[0], services)
+  assert_eq(emptied.trash_entries.length(), 0)
+  assert_eq(emptied.status, "已永久删除 1 个回收站文件。")
+}
+
+///|
+test "trash empty requires confirmation before deletion" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  let (empty, _) = @app.update(model, TrashEmptyRequested, services)
+  assert_true(empty.status.contains("回收站已经为空"))
+  model.trash_entries = [
+    { stamp: "20260101-000000", path: "notes/a.md", },
+    { stamp: "20260101-000001", path: "notes/b.md", },
+  ]
+  let (armed, _) = @app.update(empty, TrashEmptyRequested, services)
+  assert_true(armed.trash_confirm_empty)
+  assert_true(armed.status.contains("确认清空"))
+  let (confirmed, _) = @app.update(armed, TrashEmptyRequested, services)
+  assert_false(confirmed.trash_confirm_empty)
+  let (done, _) = @app.update(confirmed, TrashEmptyDone(Ok(2)), services)
+  assert_eq(done.trash_entries.length(), 0)
+  assert_eq(done.status, "已永久删除 2 个回收站文件。")
+}
+
+///|
+test "row hover follows the innermost row" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  let (tree, _) = @app.update(
+    model,
+    RowHover("tree:notes/a.md", true),
+    services,
+  )
+  assert_eq(tree.hover_key, "tree:notes/a.md")
+  let (tab, _) = @app.update(tree, RowHover("tab:notes/a.md", true), services)
+  assert_eq(tab.hover_key, "tab:notes/a.md")
+  let (child_left, _) = @app.update(
+    tab,
+    RowHover("tree:notes/a.md", false),
+    services,
+  )
+  assert_eq(child_left.hover_key, "tab:notes/a.md")
+  let (cleared, _) = @app.update(
+    child_left,
+    RowHover("tab:notes/a.md", false),
+    services,
+  )
+  assert_eq(cleared.hover_key, "")
+}

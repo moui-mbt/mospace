@@ -175,6 +175,7 @@ test "activating a tab in the other split group focuses that pane" {
   let (next, _) = update(model, ActivateTabInGroup(0, "notes/a.md"), services)
   assert_eq(next.layout.active_group, 0)
   assert_eq(next.active_path(), "notes/a.md")
+  assert_eq(next.status, "已打开 notes/a.md")
 }
 
 ///|

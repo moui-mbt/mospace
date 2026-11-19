@@ -4,9 +4,9 @@
 
 ## 环境
 
-- 日期：2026-11-16
+- 日期：2026-11-19
 - 主机：macOS 26.3，arm64
-- MoonBit：`moon 0.1.20261104 (940aa18)`，`moonc v0.10.20+65efd5b93`
+- MoonBit：`moon 0.1.20261117 (eb64713 2026-11-17)`，`moonc v0.10.21+06da1ed44 (2026-11-16)`
 - 依赖基线：MoUI / RichText / renderer 0.6.2，`mizchi/markdown` 0.8.4，`moonbitlang/async` 0.22.5
 - 构建时通过本机代理 `127.0.0.1:7897` 下载 Skia 预编译产物
 
@@ -48,19 +48,19 @@ moon test --target native
 
 结果（最后一次完整运行）：
 
-- 76 项测试通过，0 失败（含 opt-in 的本地 AI HTTP 探针；默认无 env 时跳过）。
+- 127 项测试通过，0 失败（含 opt-in 的本地 AI HTTP 探针；默认无 env 时跳过）。
 - 覆盖：
   - 路径规范化、越界拒绝、相对链接计算、百分号编解码。
   - 资源分类、内容 revision、工作空间忽略规则。
   - UTF-8/BOM/CRLF 解码与编码往返、非法 UTF-8 拒绝。
-  - 原子保存、冲突检测、unchanged 检测、回收站移动、目录列举。
+  - 原子保存、冲突检测、unchanged 检测、回收站移动/列表/恢复冲突后缀/清空、目录列举。
   - 草稿与操作 journal 的 JSON 往返、损坏记录处理。
   - Markdown 标题/标签/别名/链接提取、代码围栏与行内代码排除。
-  - 双链解析、反链、断链、草稿覆盖、中文搜索、过滤器、快速打开。
+  - 双链解析、反链、断链、草稿覆盖、中文搜索、过滤器、快速打开、链接偏移命中与标题锚点。
   - 重命名计划、移动笔记相对链接、引用事务、过期快照拒绝。
   - AI 会话取消/迟到事件、引用校验、上下文预算、provider 请求形状、提案 revision 校验。
   - 工作台文档 Store、标签、分栏、布局 JSON、导航历史。
-  - app 模型选择文件、草稿更新、provider 状态、分栏/AI 开关。
+  - app 模型选择文件、草稿更新、provider 状态、分栏/AI 开关、链接跳转/失效/歧义提示、回收站列表/恢复/清空与两次确认。
 
 ### macOS 真实交互
 
@@ -76,7 +76,7 @@ moon test --target native
 7. 打开 `notes/设计.md`，通过编辑器输入更新内容，点击保存；磁盘文件与状态栏“已保存”一致。
 8. 启动本地 fake OpenAI-compatible endpoint，在 AI 面板配置 endpoint/model/key，提问“保存流程是什么？”；回答完成，点击“插入笔记”并保存后，磁盘笔记包含回答、`[src:S1]` 和“来源”链接附录。
 
-截图保存在 `docs/screenshots/mospace.jpg`。该验证证明最小纵向链路在 macOS 上真实工作，不覆盖 Windows/Linux、IME、拖放或 AI 真实请求。
+截图保存在 `docs/screenshots/mospace.png`。该验证证明最小纵向链路在 macOS 上真实工作，不覆盖 Windows/Linux、IME、拖放或 AI 真实请求。
 
 ### macOS 首帧启动
 
@@ -147,6 +147,124 @@ moon build --target native
 - 新增单测覆盖：`LayoutState::resize_left/right/split` 夹取、`PaneResize` Started/Changed/Ended 状态机、双击重置。
 - 已知缺口：MoUI 未暴露鼠标 cursor 样式，分隔条只能靠 8px 命中区与 hover 高亮提示。
 
+## 2026-11-19 链接导航 / 回收站 / AI worker 复验
+
+自动化检查：
+
+```sh
+moon check --target native --deny-warn
+moon test --target native
+moon build --target native
+MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mospace-smoke-...
+```
+
+结果：
+
+- `moon check --target native --deny-warn`：0 warnings / 0 errors。
+- `moon test --target native`：110 项通过，0 失败。
+- `moon build --target native` 通过。
+- macOS 首帧 smoke 退出码 0，输出 `macOS renderer presented first frame`。
+- 新增自动化覆盖：
+  - 编辑器链接偏移命中：重名 WikiLink 返回歧义提示、普通文本偏移不触发跳转。
+  - 链接点击消息 `LinkTargetClicked`：`#保存流程` 定位到 `HeadingRecord.from`，缺失目标保持活动标签不变。
+  - 回收站 worker job：列表、恢复后文件内容与索引刷新、清空并清空列表。
+  - 清空回收站两次确认状态机：空站提示、首次确认警告、二次执行、完成提示。
+  - 服务层：恢复冲突自动 `-1` 后缀、按批次清空。
+- 尚未人工验证：真实鼠标 ⌘/Ctrl+点击编辑器链接、阅读视图链接点击、回收站页签布局以及恢复/清空按钮的真实窗口交互。上述路径目前由消息/状态机测试覆盖。
+
+## 2026-11-20 Motty × Winc 视觉综合复验
+
+自动化检查：
+
+```sh
+moon check --target native --deny-warn
+moon test --target native
+moon build --target native
+MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mospace-demo
+```
+
+结果：
+
+- `moon check --target native --deny-warn`：0 warnings / 0 errors。
+- `moon test --target native`：113 项通过，0 失败。
+- `moon build --target native`：通过；仅余 linker `input verification failed` 提示，不影响产物。
+- 首帧 smoke：退出码 0，输出 `macOS renderer presented first frame; exiting by request; title=MoSpace`。
+- 新增自动化覆盖：
+  - `app/design_wbtest.mbt`：`app_theme()` 的 palette 与 `ui_background`/`ui_surface`/`ui_text`/`ui_border`/`ui_accent` 一致；`window_background_color()` 与画布同值；关键令牌两两不同；`path_glyph` 对目录、代码、图片和其余类型分别返回 `¶`、`‹›`、`▧`、`·`。
+  - `app/app_test.mbt`：嵌套行的 `RowHover` 只保留最内层 key，离开时仅清空仍匹配的 key。
+  - `app/navigation_wbtest.mbt`：`ActivateTabInGroup` 聚焦另一分栏后，状态栏同步为 `已打开 notes/a.md`。
+- 真机视觉检查（`/tmp/mospace-demo`，1280×800 窗口）：
+  1. 顶栏品牌区不再与 macOS 交通灯重叠，搜索胶囊、⌘P/⌘ 提示与右侧主操作分层清晰。
+  2. 活动栏顶部四个图标固定节奏，AI 入口沉底；窗口缩放时不再被挤压。
+  3. 检查器大纲标题统计不再被截断；页签呈白色活动段 + 发丝描边。
+  4. 状态栏路径 / 状态 / 统计 / 索引四段可读；切换已打开标签时状态文字跟随。
+  5. `docs/screenshots/mospace.png` 与 `docs/screenshots/mospace-files.png` 由本轮界面重新生成。
+- 已知缺口：Markdown 标题仍渲染为粗体无衬线（RichText 仅暴露单一 base font，衬线标题需要自定义 block view）；真实鼠标悬停与链接点击仍以合成事件抽查为主，未做完整人工矩阵。
+
+## 2026-11-20 命令面板重构复验
+
+自动化检查（窗口 1280×800，工作空间 `/Volumes/Data/Code/moon/MoSpace`）：
+
+```sh
+moon fmt
+moon check --target native --deny-warn
+moon test --target native
+moon build --target native
+MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe
+```
+
+结果：
+
+- `moon check --target native --deny-warn`：0 warnings / 0 errors。
+- `moon test --target native`：123 项通过、0 失败（本轮新增 7 项）。
+- `moon build --target native`：通过，仅余 linker `input verification failed` 提示。
+- 首帧 smoke：退出码 0，输出 `macOS renderer presented first frame; exiting by request; title=MoSpace`。
+- 新增自动化覆盖：
+  - `palette snippets drop markdown markers and collapse whitespace`：`# 设计` + 空行 + `保存流程` 收敛为 `设计 保存流程`；反引号与星号被去掉；`#2`、`C#`、`话题#3` 保留。
+  - `palette snippets clip by width, not by character count`：60 个 CJK 字裁到 46 字符（90 宽度单位 + 省略号），120 个 ASCII 裁到 91。
+  - `palette path labels stay inside the detail column`：长路径裁到 72 单位以内并带省略号。
+  - `palette tabs keep the query when the scope changes`：`PaletteModeChanged` 保留输入，只重置选中项。
+  - `palette file names strip the directory`：`notes/2026/设计.md` → `设计.md`。
+  - `search rows name the file behind a repeated heading`：同名标题 `# MoSpace` 的两条结果分别带 `README.md`／`NOTES.md` 标签。
+  - `palette tab hover keys are scoped per mode`：`palette:tab:*` 只点亮对应页签的悬停态。
+- 真机视觉检查：
+  1. 顶栏「命令面板」按钮（`button 4 of group 1 of window 1`）打开命令态：三段范围轨道（文件/命令/搜索）、右侧 `⌘⇧P` 键帽、7 行命令、分组字形 `→`、选中行 2pt 强调条 + `ui_accent_soft`、页脚 `28 项结果 · 第 1 项 · ↑↓ 选择 ↵ 打开 esc 关闭`。截图见 `docs/screenshots/mospace-palette.png`。
+  2. 活动栏「快速打开」按钮（`button 9`）打开文件态：6 行两行式结果、`¶`／`‹›` 字形、`笔记`／`代码` 右列、`⌘P` 键帽、无预留空白。截图见 `docs/screenshots/mospace-quick-open.png`。
+  3. `key code 53`（Esc）能关闭面板，关闭后窗口与打开前逐字节一致。
+  4. 搜索态：临时把 `PaletteOpen` 的查询 seed 为「设计」并让顶栏按钮指向 `Search`，确认片段在 540pt 内不再被截断、右侧显示 `README.mbt.md:11` 形式标签；验收后已回退两处临时补丁并重新构建（`grep` 确认无残留 seed）。
+- 交互限制（本轮实测）：
+  - 面板输入框没有程序化聚焦 API，`keystroke` 与 `⌘⇧P` 等合成按键无法进入输入框，键盘筛选只能靠真实手打；这是 MoUI 0.6.2 的缺口，不是本项目的接线问题。
+  - overlay 子树不在无障碍树里（AX 只暴露侧栏搜索框），页签、行、输入框都无法用辅助功能点击；`click at {x,y}` 与 MoSpace 坐标系不一致（一次点击落到侧栏 `README.md` 行），因此没有用坐标点击验证面板内部。
+
+## 2026-11-20 链接检查器与文本裁剪复验
+
+自动化检查（窗口 1280×800，工作空间 `/tmp/mospace-demo`）：
+
+```sh
+moon fmt
+moon check --target native --deny-warn
+moon test --target native
+moon build --target native
+MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mospace-demo
+```
+
+结果：
+
+- `moon check --target native --deny-warn`：0 warnings / 0 errors。
+- `moon test --target native`：127 项通过、0 失败（本轮新增 4 项）。
+- `moon build --target native`：通过，仅余 linker `input verification failed` 提示。
+- 首帧 smoke：退出码 0，输出 `macOS renderer presented first frame; exiting by request; title=MoSpace`。
+- 新增自动化覆盖：
+  - `inline link spans are absolute offsets into the document`：H1/H2、段落、列表项、引用内的 `[[…]]`，用 span 切片得到的文本等于原文片段，且 `span_from` 等于该片段在文档中的字符下标；修复前只有块内相对偏移，反链上下文会落到文档开头。
+  - `backlink context is centered on the real link offset`：README 前缀超过 60 字时，反链上下文仍以真实链接为中心，带 `…` 前缀并包含链接前的 `入口：`。
+  - `fit_text` 白盒测试：`fit_budget(220, 11) == 200`；`## 标题` 在 48 单位内分别保留标记或去掉标记；10 个 ASCII 字符在 24 单位预算下裁成 `aa…`（修复前省略号会把最后一个字顶出可用宽度）。
+  - 面板裁剪快照随规则更新：50 字 CJK 片段收敛到 49 字符，短 ASCII 标题 71→69。
+- 真机视觉检查（`/tmp/mospace-demo`）：
+  1. 链接页反链卡片：标题 + 右对齐来源标签（`README.md`）+ 围绕 `[[产品设计]]` 截取的上下文，尾部 `…` 完整落在卡片内；hover 时描边转为强调色，整卡点击经 `OpenLocation` 跳转。
+  2. 出链（`研究记录`、`索引与搜索`）、标签与断链共用同一行组件，断链使用 `ui_danger`，行 hover 由 `RowHover` 驱动。
+  3. 截图见 `docs/screenshots/mospace-links.png`。
+- 截图重新采集：本轮把窗口移到 (100, 100) 再截取，避开 macOS 通知横幅对右上角的遮挡；`docs/screenshots/mospace-palette.png`、`docs/screenshots/mospace-quick-open.png` 用临时 `PaletteOpen` seed 重新采集后已回退，`grep` 确认 `app/program.mbt` 与 HEAD 一致。
+
 ## 已实现但未完成全量验收
 
 - **三平台运行时**：Windows/Linux 只在 macOS 上交叉编译，未启动真实系统验证。
@@ -156,9 +274,11 @@ moon build --target native
 - **笔记查找/历史**：已接入 `MarkdownDocumentSession`，查找匹配数/选区/滚动与每文档撤销重做已通过模型测试；真实 UI 的撤销/重做与选区视觉高亮尚未人工逐项复核。
 - **UI 保存路径**：窗口保存已改为同目录临时文件 + 原子 rename，并保留磁盘 revision 冲突检查；单元测试与真实 UI 保存均验证。
 - **布局恢复**：已实现 JSON 序列化与 settings 读写接线；跨重启的实际恢复未做端到端运行验证。
-- **回收站恢复 UI**：已实现移入 `.mospace/trash`，未提供恢复按钮。
+- **链接跳转**：编辑器 ⌘/Ctrl+点击与阅读视图 Markdown 链接点击已接入；阅读视图尚不识别 WikiLink（纯文本），失效/歧义链接仅状态栏提示，无悬浮预览。
+- **表格内链接偏移**：段落、标题、列表项、引用内的内联 span 已重算为文档绝对偏移并有回归测试；`mizchi/markdown` 0.8.4 的表格单元格不携带绝对 span，表格内 WikiLink 的反链上下文仍按表格块起点近似，需要在提取阶段自行扫描单元格文本才能精确到字符。
+- **回收站**：服务层与检查器第 4 页签已完成列表、恢复（冲突自动 `-1`、`-2`）、两次确认清空；真实窗口内点击按钮尚未人工复核。
 - **AI 真实 provider**：已完成 OpenAI-compatible 请求、超时、错误解析和取消状态机；本地 fake endpoint 的真实 HTTP 请求与 UI 插入链路已验证；未使用真实第三方 API key，真实 provider 兼容性未验证。
-- **AI UI 传输**：窗口 update 是同步的，当前 AI 使用同步 curl 桥，请求期间会短暂阻塞 UI；异步 provider 保留给未来 worker 集成。
+- **AI UI 传输**：AI 请求经后台 `Job::Ai` worker 执行，UI 不再同步阻塞；worker 单线程串行处理全部文件、回收站与 AI 任务，队列忙时缺少显式反馈。
 - **AI 流式**：当前是非流式整包响应；未实现 SSE 逐段显示，也不模拟假流式。
 - **性能目标**：1 万篇笔记、5 万路径、1 MB 笔记、10 万行代码的 p95 目标未测量。
 - **SQLite**：未使用；当前索引用内存索引，重建路径已实现但未做大规模持久化验证。

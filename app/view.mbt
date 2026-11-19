@@ -1,71 +1,4 @@
 ///|
-fn rgb(r : Int32, g : Int32, b : Int32) -> @core.Color {
-  @core.Color::rgba(
-    r=r.to_double() / 255.0,
-    g=g.to_double() / 255.0,
-    b=b.to_double() / 255.0,
-    a=1.0,
-  )
-}
-
-///|
-let ui_background : @core.Color = rgb(243, 241, 235)
-
-///|
-let ui_surface : @core.Color = rgb(255, 255, 255)
-
-///|
-let ui_surface_alt : @core.Color = rgb(248, 246, 241)
-
-///|
-
-///|
-let ui_text : @core.Color = rgb(36, 34, 31)
-
-///|
-let ui_muted : @core.Color = rgb(122, 116, 106)
-
-///|
-let ui_faint : @core.Color = rgb(158, 151, 140)
-
-///|
-let ui_accent : @core.Color = rgb(45, 106, 90)
-
-///|
-let ui_accent_soft : @core.Color = rgb(222, 237, 231)
-
-///|
-let ui_border : @core.Color = rgb(224, 218, 208)
-
-///|
-let ui_danger : @core.Color = rgb(176, 64, 55)
-
-///|
-let ui_code_bg : @core.Color = rgb(251, 250, 246)
-
-///|
-/// Window background used by the macOS transparent-titlebar host so the native
-/// titlebar and the app canvas share one color.
-pub fn window_background_color() -> @core.Color {
-  ui_background
-}
-
-///|
-fn ui_font(size : Double) -> @core.FontSpec {
-  @core.FontSpec::new(families=@core.FontFamilyStack::system_ui(), size~)
-}
-
-///|
-fn serif_font(size : Double) -> @core.FontSpec {
-  @core.FontSpec::new(families=@core.FontFamilyStack::serif(), size~)
-}
-
-///|
-fn mono_font(size : Double) -> @core.FontSpec {
-  @core.FontSpec::new(families=@core.FontFamilyStack::monospace(), size~)
-}
-
-///|
 fn label(text : String, size : Double, color : @core.Color) -> @core.View[Msg] {
   let width = (text.length().to_double() * size * 0.62 + 12.0).max(20.0)
   @views.text(text, role=Body, width~, height=size + 6.0, align=TextStart)
@@ -78,17 +11,6 @@ fn section_label(text : String) -> @core.View[Msg] {
   @views.text(text, role=Caption, width=200.0, height=18.0, align=TextStart)
   .font(ui_font(11.0))
   .foreground(ui_muted)
-}
-
-///|
-fn icon_button(glyph : String, message : Msg, active : Bool) -> @core.View[Msg] {
-  @views.button(
-    glyph,
-    on_click=message,
-    variant=if active { Tonal } else { Outline },
-    width=34.0,
-    height=30.0,
-  )
 }
 
 ///|
@@ -118,6 +40,7 @@ fn tree_row_view(
   let indent = 8.0 + row.depth.to_double() * 14.0
   let open = model.expanded.contains(row.path)
   let active = model.active_path() == row.path
+  let key = "tree:" + row.path
   let content = @views.row(
     [
       @views.text(
@@ -141,7 +64,7 @@ fn tree_row_view(
     ],
     spacing=4.0,
     align=Center,
-  ).frame(width=(278.0 - indent * 2.0).max(120.0), height=20.0)
+  ).frame(width=(width - indent * 2.0).max(120.0), height=20.0)
   let action = if row.is_dir {
     ToggleDir(row.path)
   } else {
@@ -151,11 +74,18 @@ fn tree_row_view(
     @views.padding_xy(content, horizontal=indent, vertical=3.0),
     width~,
     height=26.0,
-    background=if active { ui_accent_soft } else { ui_surface },
+    background=if active {
+      ui_accent_soft
+    } else if model.hover_key == key {
+      ui_hover
+    } else {
+      ui_surface
+    },
     corner_radius=5.0,
     padding=0.0,
   )
   .on_tap(action)
+  .on_hover(inside => RowHover(key, inside))
   .on_file_drop((paths, _) => {
     let folder = if row.is_dir { row.path } else { parent_folder_of(row.path) }
     ImportFilesRequested(paths, folder)
@@ -202,6 +132,10 @@ fn search_results(
   height : Double,
 ) -> @core.View[Msg] {
   let rows : Array[@core.View[Msg]] = []
+  // The card is padded by 8 on each side, so text must fit inside what is
+  // left; a fixed 250 overflowed as soon as the rail got narrower.
+  let text_width = (width - 18.0).max(120.0)
+  let budget = fit_budget(text_width, 11.0)
   for hit in model.search_results {
     let subtitle = if hit.line > 0 {
       hit.path + " : " + hit.line.to_string()
@@ -211,28 +145,28 @@ fn search_results(
     let view = @views.column(
       [
         @views.text(
-          hit.title,
+          fit_text(hit.title, budget, clean=false),
           role=Body,
-          width=250.0,
+          width=text_width,
           height=18.0,
           align=TextStart,
         )
         .font(ui_font(13.0))
         .foreground(ui_text),
         @views.text(
-          subtitle,
+          fit_text(subtitle, budget, clean=false),
           role=Caption,
-          width=250.0,
+          width=text_width,
           height=16.0,
           align=TextStart,
         )
         .font(ui_font(11.0))
         .foreground(ui_muted),
         @views.text(
-          hit.snippet,
+          fit_text(hit.snippet, budget, clean=true),
           role=Caption,
-          width=250.0,
-          height=30.0,
+          width=text_width,
+          height=16.0,
           align=TextStart,
         )
         .font(ui_font(11.0))
@@ -346,18 +280,14 @@ fn short_label(text : String, limit : Int32) -> String {
 ///|
 fn file_view_button(mode : FileViewMode, active : Bool) -> @core.View[Msg] {
   let glyph = if mode is List { "☰" } else { "▦" }
-  @views.container(
-    @views.text(glyph, role=Caption, width=24.0, height=20.0, align=TextCenter)
-    .font(ui_font(12.0))
-    .foreground(if active { ui_accent } else { ui_muted }),
+  @views.button(
+    glyph,
+    on_click=SetFileViewMode(mode),
+    variant=if active { Tonal } else { Ghost },
+    style=if active { rail_active_style() } else { quiet_button_style() },
     width=26.0,
     height=26.0,
-    background=if active { ui_accent_soft } else { ui_surface_alt },
-    corner_radius=4.0,
-    padding=0.0,
-  )
-  .on_tap(SetFileViewMode(mode))
-  .accessibility_label(
+  ).accessibility_label(
     if mode is List {
       "文件列表视图"
     } else {
@@ -409,6 +339,7 @@ fn file_grid_panel(
     } else {
       parent_folder_of(entry.path)
     }
+    let key = "grid:" + entry.path
     let card_content = @views.column(
       [
         @views.text(
@@ -446,12 +377,25 @@ fn file_grid_panel(
         card_content,
         width=(width / 2.0 - 4.0).max(60.0),
         height=92.0,
-        background=if active { ui_accent_soft } else { ui_surface_alt },
+        background=if active {
+          ui_accent_soft
+        } else if model.hover_key == key {
+          ui_hover
+        } else {
+          ui_surface_alt
+        },
         corner_radius=8.0,
         border=if active {
           Some(
             @core.BorderStyle::new(
               brush=@core.Brush::solid(ui_accent),
+              width=1.0,
+            ),
+          )
+        } else if model.hover_key == key {
+          Some(
+            @core.BorderStyle::new(
+              brush=@core.Brush::solid(ui_border_soft),
               width=1.0,
             ),
           )
@@ -467,6 +411,7 @@ fn file_grid_panel(
           SelectFile(entry.path)
         },
       )
+      .on_hover(inside => RowHover(key, inside))
       .on_file_drop((paths, _) => ImportFilesRequested(paths, target_folder))
     cards.push(card)
   }
@@ -549,8 +494,22 @@ fn sidebar_tab_button(
     .foreground(if active { ui_accent } else { ui_muted }),
     width~,
     height=26.0,
-    background=if active { ui_accent_soft } else { ui_surface_alt },
+    background=if active {
+      ui_surface
+    } else {
+      @core.Color::rgba(r=0.0, g=0.0, b=0.0, a=0.0)
+    },
     corner_radius=5.0,
+    border=if active {
+      Some(
+        @core.BorderStyle::new(
+          brush=@core.Brush::solid(ui_border_soft),
+          width=1.0,
+        ),
+      )
+    } else {
+      None
+    },
     padding=0.0,
   ).on_tap(SetSidebarTab(tab))
 }
@@ -568,56 +527,89 @@ fn sidebar(
     on_submit=Some(SearchOpenFirst),
     placeholder="搜索…（path: tag: type:）",
     width=inner,
-    height=32.0,
+    height=30.0,
   )
   let header = @views.row(
     [
       @views.text(
         workspace_label(model.root),
         role=Body,
-        width=100.0,
+        width=(inner - 78.0).max(80.0),
         height=22.0,
       )
-      .font(ui_font(13.0))
+      .font(ui_font(12.5))
       .foreground(ui_text),
       @views.spacer(min_length=4.0, weight=1.0),
       @views.button(
         "导入",
         on_click=ImportFileRequested,
-        variant=Tonal,
-        width=48.0,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=40.0,
         height=26.0,
       ),
       @views.button(
-        "刷新",
+        "⟳",
         on_click=RefreshRequested,
-        variant=Outline,
-        width=44.0,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=26.0,
         height=26.0,
-      ),
+      ).accessibility_label("刷新工作空间"),
     ],
-    spacing=4.0,
+    spacing=2.0,
     align=Center,
   ).frame(width=inner, height=26.0)
-  let tab_width = ((inner - 80.0) / 2.0).max(54.0)
-  let tab_items : Array[@core.View[Msg]] = [
-    sidebar_tab_button(SidebarTab::Files, tab_width, model.sidebar_tab is Files),
-    sidebar_tab_button(SidebarTab::Tags, tab_width, model.sidebar_tab is Tags),
-    @views.spacer(min_length=4.0, weight=1.0),
-  ]
+  let track_width = (inner - 66.0).max(112.0)
+  let segment_width = ((track_width - 8.0) / 2.0).max(50.0)
+  let track = @views.container(
+    @views.row(
+      [
+        sidebar_tab_button(
+          SidebarTab::Files,
+          segment_width,
+          model.sidebar_tab is Files,
+        ),
+        sidebar_tab_button(
+          SidebarTab::Tags,
+          segment_width,
+          model.sidebar_tab is Tags,
+        ),
+      ],
+      spacing=2.0,
+      align=Center,
+    ),
+    width=track_width,
+    height=30.0,
+    background=ui_surface_alt,
+    corner_radius=7.0,
+    border=Some(
+      @core.BorderStyle::new(
+        brush=@core.Brush::solid(ui_border_soft),
+        width=1.0,
+      ),
+    ),
+    padding=2.0,
+  )
+  let view_toggles : Array[@core.View[Msg]] = []
   if model.sidebar_tab is Files {
-    tab_items.push(
+    view_toggles.push(
       file_view_button(FileViewMode::List, model.file_view_mode is List),
     )
-    tab_items.push(
+    view_toggles.push(
       file_view_button(FileViewMode::Grid, model.file_view_mode is Grid),
     )
   }
-  let tabs = @views.row(tab_items, spacing=6.0, align=Center).frame(
-    width=262.0,
-    height=26.0,
-  )
-  let body_height = (height - 146.0).max(120.0)
+  let tabs = @views.row(
+    [
+      track,
+      @views.spacer(min_length=4.0, weight=1.0),
+      @views.row(view_toggles, spacing=2.0, align=Center),
+    ],
+    spacing=6.0,
+    align=Center,
+  ).frame(width=inner, height=30.0)
+  let body_height = (height - 154.0).max(120.0)
   let body = if model.search_query != "" {
     search_results(model, inner, body_height)
   } else if model.sidebar_tab is Tags {
@@ -628,20 +620,54 @@ fn sidebar(
     tree_list(model, inner, body_height)
   }
   let section = if model.search_query != "" {
-    "搜索结果 · " + model.search_results.length().to_string()
+    "搜索结果"
   } else if model.sidebar_tab is Files && model.file_view_mode is Grid {
     "图标视图"
   } else {
     model.sidebar_tab.label()
   }
+  let section_count = if model.search_query != "" {
+    model.search_results.length()
+  } else if model.sidebar_tab is Tags {
+    workspace_tags(model.index).length()
+  } else if model.file_view_mode is Grid {
+    model.tree_children.get(model.grid_folder).unwrap_or([]).length()
+  } else {
+    model.tree_rows.length()
+  }
+  let section_row = @views.row(
+    [
+      @views.container(
+        @views.empty(),
+        width=2.0,
+        height=12.0,
+        background=ui_accent,
+        corner_radius=1.0,
+        padding=0.0,
+      ),
+      @views.text(
+        section,
+        role=Caption,
+        width=(inner - 46.0).max(80.0),
+        height=18.0,
+        align=TextStart,
+      )
+      .font(ui_font(10.5))
+      .foreground(ui_faint),
+      @views.spacer(min_length=4.0, weight=1.0),
+      count_pill(section_count.to_string(), false),
+    ],
+    spacing=6.0,
+    align=Center,
+  ).frame(width=inner, height=18.0)
   @views.container(
     @views.column(
       [
         header,
         tabs,
         search,
-        @views.divider(axis=Horizontal, color=ui_border, inset=0.0),
-        section_label(section),
+        @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+        section_row,
         body,
       ],
       spacing=6.0,
@@ -656,54 +682,89 @@ fn sidebar(
 }
 
 ///|
-fn activity_rail(model : AppModel) -> @core.View[Msg] {
+fn rail_item(
+  glyph : String,
+  message : Msg,
+  active : Bool,
+  label : String,
+) -> @core.View[Msg] {
+  @views.row(
+    [
+      @views.container(
+        @views.empty(),
+        width=3.0,
+        height=18.0,
+        background=if active {
+          ui_accent
+        } else {
+          @core.Color::rgba(r=0.0, g=0.0, b=0.0, a=0.0)
+        },
+        corner_radius=2.0,
+        padding=0.0,
+      ),
+      @views.button(
+        glyph,
+        on_click=message,
+        variant=if active { Tonal } else { Ghost },
+        style=if active { rail_active_style() } else { quiet_button_style() },
+        width=33.0,
+        height=30.0,
+      ).accessibility_label(label),
+    ],
+    spacing=0.0,
+    align=Center,
+  )
+}
+
+///|
+fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
   @views.container(
     @views.column(
       [
-        @views.button(
-          "⌂",
-          on_click=OpenFolderRequested,
-          variant=Outline,
-          width=32.0,
-          height=30.0,
-        ).accessibility_label("打开工作空间"),
-        @views.button(
-          "⌕",
-          on_click=PaletteOpen(PaletteMode::Files),
-          variant=Outline,
-          width=32.0,
-          height=30.0,
-        ).accessibility_label("快速打开"),
-        icon_button("≡", ToggleSidebar, model.layout.show_left).accessibility_label(
+        rail_item("⌂", OpenFolderRequested, false, "打开工作空间"),
+        @views.container(
+          @views.empty(),
+          width=1.0,
+          height=8.0,
+          background=ui_transparent,
+          padding=0.0,
+        ),
+        rail_item("⌕", PaletteOpen(PaletteMode::Files), false, "快速打开"),
+        rail_item(
+          "≡",
+          ToggleSidebar,
+          model.layout.show_left,
           "显示或隐藏文件栏",
         ),
-        @views.button(
+        rail_item(
           "◫",
-          on_click=SplitRequested,
-          variant=Outline,
-          width=32.0,
-          height=30.0,
-        ).accessibility_label("拆分编辑区"),
-        @views.button(
-          "⟳",
-          on_click=RefreshRequested,
-          variant=Outline,
-          width=32.0,
-          height=30.0,
-        ).accessibility_label("刷新工作空间"),
-        @views.spacer(min_length=6.0, weight=1.0),
-        icon_button("AI", ToggleAiPanel, model.inspector_tab is Ai).accessibility_label(
-          "AI 助手",
+          SplitRequested,
+          model.layout.groups.length() > 1,
+          "拆分编辑区",
         ),
+        rail_item("⟳", RefreshRequested, false, "刷新工作空间"),
+        @views.spacer(min_length=6.0, weight=1.0),
+        rail_item("AI", ToggleAiPanel, model.inspector_tab is Ai, "AI 助手"),
       ],
-      spacing=6.0,
+      spacing=4.0,
       align=Center,
       justify=@style.Start,
-    ).expanded(),
-    width=46.0,
+    ).frame(width=40.0, height=(height - 8.0).max(120.0)),
+    width=48.0,
+    height~,
     background=ui_surface_alt,
-    padding=6.0,
+    padding=4.0,
   )
+}
+
+///|
+fn path_glyph(path : String) -> String {
+  match @domain.classify_path(path) {
+    @domain.Markdown => "¶"
+    @domain.Code => "‹›"
+    @domain.Image => "▧"
+    _ => "·"
+  }
 }
 
 ///|
@@ -713,47 +774,68 @@ fn tab_strip(
   width : Double,
 ) -> @core.View[Msg] {
   let group = model.layout.groups[group_index]
+  let group_active = group_index == model.layout.active_group
   let tab_count = group.tabs.length()
+  let strip_background = if group_active {
+    ui_surface_alt
+  } else {
+    ui_background
+  }
   if tab_count == 0 {
     return @views.container(
-      @views.empty(),
+      @views.row(
+        [
+          @views.button(
+            "＋ 新建笔记",
+            on_click=NewNoteRequested,
+            variant=Ghost,
+            style=quiet_button_style(),
+            width=104.0,
+            height=28.0,
+          ),
+        ],
+        spacing=0.0,
+        justify=@style.Start,
+      ).frame(width=(width - 8.0).max(40.0), height=32.0),
       width~,
-      height=38.0,
-      background=ui_surface_alt,
+      height=40.0,
+      background=strip_background,
       padding=4.0,
     )
   }
   let active_index = group.active.max(0).min(tab_count - 1)
-  let visible_count = ((width - 8.0) / 88.0).to_int().max(1).min(tab_count)
+  let add_width = 30.0
+  let visible_count = ((width - 44.0 - add_width) / 94.0)
+    .to_int()
+    .max(1)
+    .min(tab_count)
   let start = (active_index - visible_count + 1)
     .max(0)
     .min(tab_count - visible_count)
   let end = start + visible_count
-  let overflow_width = (if start > 0 { 18.0 } else { 0.0 }) +
-    (if end < tab_count { 18.0 } else { 0.0 })
+  let overflow_width = (if start > 0 { 22.0 } else { 0.0 }) +
+    (if end < tab_count { 22.0 } else { 0.0 })
   let tab_width = ((
-      width - 8.0 - overflow_width - (visible_count - 1).to_double() * 4.0
+      width -
+      8.0 -
+      overflow_width -
+      add_width -
+      (visible_count - 1).to_double() * 4.0
     ) /
     visible_count.to_double())
-    .max(64.0)
-    .min(156.0)
+    .max(66.0)
+    .min(160.0)
   let tabs : Array[@core.View[Msg]] = []
   if start > 0 {
     tabs.push(
-      @views.container(
-        @views.text(
-          "‹",
-          role=Caption,
-          width=18.0,
-          height=20.0,
-          align=TextCenter,
-        )
-        .font(ui_font(12.0))
-        .foreground(ui_muted),
-        width=18.0,
-        height=30.0,
-        padding=0.0,
-      ).on_tap(PrevTabRequested),
+      @views.button(
+        "‹",
+        on_click=PrevTabRequested,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=22.0,
+        height=28.0,
+      ).accessibility_label("上一组标签"),
     )
   }
   for offset in 0..<visible_count {
@@ -765,37 +847,95 @@ fn tab_strip(
       Some(doc) => doc.is_dirty()
       None => false
     }
-    let marker = if tab.pinned { "• " } else if dirty { "● " } else { "" }
+    let glyph = path_glyph(tab.path)
+    let key = "tab:" + tab.path
+    let marker = if tab.pinned { "·" } else if dirty { "●" } else { "" }
+    let marker_color = if tab.pinned {
+      ui_warning
+    } else if dirty {
+      ui_danger
+    } else {
+      ui_transparent
+    }
     let content = @views.row(
       [
         @views.text(
-          marker + name,
+          glyph,
           role=Caption,
-          width=(tab_width - 38.0).max(30.0),
+          width=16.0,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(mono_font(10.5))
+        .foreground(if active { ui_accent } else { ui_faint }),
+        @views.text(
+          name,
+          role=Caption,
+          width=(tab_width - 50.0).max(24.0),
           height=20.0,
           align=TextStart,
         )
-        .font(ui_font(12.0))
+        .font(ui_font(11.5))
         .foreground(if active { ui_text } else { ui_muted }),
-        @views.text("×", role=Caption, width=14.0, height=20.0)
-        .font(ui_font(13.0))
-        .foreground(if dirty { ui_danger } else { ui_faint })
+        @views.spacer(min_length=2.0, weight=1.0),
+        @views.text(
+          marker,
+          role=Caption,
+          width=10.0,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(mono_font(8.5))
+        .foreground(marker_color),
+        @views.text(
+          "×",
+          role=Caption,
+          width=14.0,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(ui_font(12.0))
+        .foreground(if active { ui_muted } else { ui_faint })
         .on_tap(CloseTabRequested(tab.path)),
       ],
-      spacing=2.0,
+      spacing=3.0,
       align=Center,
     )
     tabs.push(
       @views.container(
-        @views.padding_xy(content, horizontal=7.0, vertical=2.0),
+        @views.column(
+          [
+            @views.container(
+              @views.empty(),
+              width=(tab_width - 4.0).max(10.0),
+              height=2.0,
+              background=if active && group_active {
+                ui_accent
+              } else {
+                ui_transparent
+              },
+              corner_radius=1.0,
+              padding=0.0,
+            ),
+            @views.padding_xy(content, horizontal=7.0, vertical=3.0),
+          ],
+          spacing=0.0,
+          align=Center,
+        ),
         width=tab_width,
-        height=30.0,
-        background=if active { ui_surface } else { ui_surface_alt },
-        corner_radius=5.0,
+        height=32.0,
+        background=if active {
+          ui_surface
+        } else if model.hover_key == key {
+          ui_hover
+        } else {
+          ui_transparent
+        },
+        corner_radius=6.0,
         border=if active {
           Some(
             @core.BorderStyle::new(
-              brush=@core.Brush::solid(ui_border),
+              brush=@core.Brush::solid(ui_border_soft),
               width=1.0,
             ),
           )
@@ -803,39 +943,41 @@ fn tab_strip(
           None
         },
         padding=0.0,
-      ).on_tap(ActivateTabInGroup(group_index, tab.path)),
+      )
+      .on_tap(ActivateTabInGroup(group_index, tab.path))
+      .on_hover(inside => RowHover(key, inside)),
     )
   }
   if end < tab_count {
     tabs.push(
-      @views.container(
-        @views.text(
-          "›",
-          role=Caption,
-          width=18.0,
-          height=20.0,
-          align=TextCenter,
-        )
-        .font(ui_font(12.0))
-        .foreground(ui_muted),
-        width=18.0,
-        height=30.0,
-        padding=0.0,
-      ).on_tap(NextTabRequested),
+      @views.button(
+        "›",
+        on_click=NextTabRequested,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=22.0,
+        height=28.0,
+      ).accessibility_label("下一组标签"),
     )
   }
+  tabs.push(
+    @views.button(
+      "＋",
+      on_click=NewNoteRequested,
+      variant=Ghost,
+      style=quiet_button_style(),
+      width=add_width,
+      height=28.0,
+    ).accessibility_label("新建笔记"),
+  )
   @views.container(
     @views.row(tabs, spacing=4.0, align=Center).frame(
       width=(width - 8.0).max(40.0),
-      height=30.0,
+      height=32.0,
     ),
     width~,
-    height=38.0,
-    background=if group_index == model.layout.active_group {
-      ui_surface
-    } else {
-      ui_surface_alt
-    },
+    height=40.0,
+    background=strip_background,
     padding=4.0,
   )
 }
@@ -1081,44 +1223,70 @@ fn note_editor(
     model.note_find_offsets.length().to_string()
   }
   let compact = width < 620.0
-  let toolbar_items : Array[@core.View[Msg]] = []
+  let toolbar_items : Array[@core.View[Msg]] = [
+    @views.text(
+      path,
+      role=Caption,
+      width=if compact { 104.0 } else { 138.0 },
+      height=20.0,
+      align=TextStart,
+    )
+    .font(mono_font(9.5))
+    .foreground(ui_faint),
+    if doc.is_dirty() {
+      @views.text(
+        "●",
+        role=Caption,
+        width=10.0,
+        height=20.0,
+        align=TextCenter,
+      )
+      .font(mono_font(8.5))
+      .foreground(ui_danger)
+    } else {
+      @views.empty()
+    },
+    @views.spacer(min_length=4.0, weight=1.0),
+  ]
   if !compact {
     toolbar_items.push(
       @views.text_field(
         model.note_find,
         on_input=value => NoteFindChanged(value),
         placeholder="在笔记中查找",
-        width=150.0,
+        width=126.0,
         height=28.0,
       ),
     )
     toolbar_items.push(
       @views.button(
-        "上",
+        "‹",
         on_click=NoteFindPrev,
-        variant=Outline,
-        width=34.0,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=26.0,
         height=28.0,
-      ),
+      ).accessibility_label("上一个匹配"),
     )
     toolbar_items.push(
       @views.button(
-        "下",
+        "›",
         on_click=NoteFindNext,
-        variant=Outline,
-        width=34.0,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=26.0,
         height=28.0,
-      ),
+      ).accessibility_label("下一个匹配"),
     )
-    toolbar_items.push(label(matches, 11.0, ui_muted))
+    toolbar_items.push(label(matches, 10.5, ui_faint))
   }
-  toolbar_items.push(@views.spacer(min_length=4.0, weight=1.0))
   toolbar_items.push(
     @views.button(
       "撤销",
       on_click=UndoRequested,
-      variant=Outline,
-      width=if compact { 48.0 } else { 54.0 },
+      variant=Ghost,
+      style=quiet_button_style(),
+      width=if compact { 44.0 } else { 46.0 },
       height=28.0,
     ),
   )
@@ -1126,8 +1294,9 @@ fn note_editor(
     @views.button(
       "重做",
       on_click=RedoRequested,
-      variant=Outline,
-      width=if compact { 48.0 } else { 54.0 },
+      variant=Ghost,
+      style=quiet_button_style(),
+      width=if compact { 44.0 } else { 46.0 },
       height=28.0,
     ),
   )
@@ -1139,8 +1308,13 @@ fn note_editor(
         "源码"
       },
       on_click=ToggleSourceMode,
-      variant=Outline,
-      width=if compact { 52.0 } else { 58.0 },
+      variant=if model.note_source_mode { Tonal } else { Ghost },
+      style=if model.note_source_mode {
+        rail_active_style()
+      } else {
+        quiet_button_style()
+      },
+      width=if compact { 48.0 } else { 50.0 },
       height=28.0,
     ),
   )
@@ -1156,6 +1330,7 @@ fn note_editor(
     session~,
     selection~,
     on_transaction=transaction => NoteTransaction(path, transaction),
+    on_command_click=Some(offset => LinkAtOffsetClicked(path, offset)),
     placeholder="开始记录…",
     size=@core.Size::new(width=inner_width, height=editor_height),
     font=ui_font(14.5),
@@ -1395,10 +1570,11 @@ fn inspector(
   height : Double,
 ) -> @core.View[Msg] {
   let inner = (width - 20.0).max(120.0)
-  let body_height = (height - 54.0).max(140.0)
+  let body_height = (height - 69.0).max(140.0)
   let content = match model.inspector_tab {
     Ai => ai_panel(model, inner, body_height)
     Links => links_panel(model, inner, body_height)
+    Trash => trash_panel(model, inner, body_height)
     Outline => outline_panel(model, inner, body_height)
   }
   // A fixed-height column keeps the inspector top-aligned. `container`
@@ -1492,14 +1668,15 @@ fn empty_stage(
   @views.center(
     @views.column(
       [
+        brand_mark(52.0),
         @views.text(
           "MoSpace",
           role=Title,
           width=320.0,
-          height=48.0,
+          height=42.0,
           align=TextCenter,
         )
-        .font(serif_font(34.0))
+        .font(serif_font(30.0))
         .foreground(ui_text),
         @views.text(
           "代码、笔记与知识链接，在同一个本地工作空间里。",
@@ -1513,15 +1690,16 @@ fn empty_stage(
         @views.spacer(min_length=10.0),
         @views.row([open_button, new_button, palette_button], spacing=8.0),
         @views.spacer(min_length=8.0),
-        @views.text(
-          "⌘P 快速打开    ⌘⇧P 命令面板    ⌘⇧F 全库搜索    ⌘S 保存",
-          role=Caption,
-          width=520.0,
-          height=20.0,
-          align=TextCenter,
-        )
-        .font(mono_font(11.0))
-        .foreground(ui_faint),
+        @views.row(
+          [
+            shortcut_hint("⌘P", 26.0, "快速打开"),
+            shortcut_hint("⌘⇧P", 42.0, "命令面板"),
+            shortcut_hint("⌘⇧F", 42.0, "全库搜索"),
+            shortcut_hint("⌘S", 26.0, "保存"),
+          ],
+          spacing=14.0,
+          align=Center,
+        ),
         @views.text(
           "也可以把文件直接拖入窗口导入",
           role=Caption,
@@ -1639,6 +1817,7 @@ fn read_only_pane(
       font=ui_font(14.0),
       foreground=ui_text,
       background=@core.Brush::solid(ui_surface),
+      on_link_click=Some(target => LinkTargetClicked(path, target)),
       key=Some("preview:" + path),
     )
   } else if doc.kind is @domain.Code {
@@ -1766,7 +1945,7 @@ fn editor_workspace(
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
-  let content_height = (height - 38.0 - 24.0).max(200.0)
+  let content_height = (height - 40.0 - 24.0).max(200.0)
   if model.layout.groups.length() < 2 {
     @views.column(
       [
@@ -1860,27 +2039,49 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
   let back = @views.button(
       "‹",
       on_click=BackRequested,
-      variant=Outline,
+      variant=Ghost,
+      style=quiet_button_style(),
       width=30.0,
-      height=30.0,
+      height=28.0,
     )
     .disabled(disabled=!model.history.can_go_back())
     .accessibility_label("后退")
   let forward = @views.button(
       "›",
       on_click=ForwardRequested,
-      variant=Outline,
+      variant=Ghost,
+      style=quiet_button_style(),
       width=30.0,
-      height=30.0,
+      height=28.0,
     )
     .disabled(disabled=!model.history.can_go_forward())
     .accessibility_label("前进")
+  let nav_group = @views.container(
+    @views.row([back, forward], spacing=0.0, align=Center),
+    width=64.0,
+    height=30.0,
+    background=ui_surface_alt,
+    corner_radius=7.0,
+    border=Some(
+      @core.BorderStyle::new(
+        brush=@core.Brush::solid(ui_border_soft),
+        width=1.0,
+      ),
+    ),
+    padding=1.0,
+  )
   let search = @views.container(
     @views.row(
       [
-        @views.text("⌕", role=Caption, width=18.0, height=18.0)
-        .font(ui_font(12.0))
-        .foreground(ui_accent),
+        @views.text(
+          "⌕",
+          role=Caption,
+          width=16.0,
+          height=18.0,
+          align=TextCenter,
+        )
+        .font(ui_font(13.0))
+        .foreground(ui_faint),
         @views.text(
           "搜索或跳转…",
           role=Caption,
@@ -1890,78 +2091,100 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
         .font(ui_font(11.5))
         .foreground(ui_muted),
         @views.spacer(min_length=4.0, weight=1.0),
-        @views.text(
-          "⌘P",
-          role=Caption,
-          width=30.0,
-          height=18.0,
-          align=TextEnd,
-        )
-        .font(mono_font(10.0))
-        .foreground(ui_faint),
+        keycap("⌘P", 30.0),
       ],
-      spacing=4.0,
+      spacing=6.0,
       align=Center,
     ),
-    width=220.0,
+    width=238.0,
     height=30.0,
     background=ui_surface_alt,
-    corner_radius=6.0,
+    corner_radius=7.0,
     border=Some(
-      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
+      @core.BorderStyle::new(
+        brush=@core.Brush::solid(ui_border_soft),
+        width=1.0,
+      ),
     ),
     padding=6.0,
   ).on_tap(PaletteOpen(PaletteMode::Files))
+  let brand = @views.row(
+    [
+      brand_mark(24.0),
+      @views.column(
+        [
+          @views.text("MoSpace", role=Title, width=92.0, height=21.0)
+          .font(serif_font(17.0))
+          .foreground(ui_text),
+          @views.text(
+            workspace_label(model.root),
+            role=Caption,
+            width=150.0,
+            height=15.0,
+            align=TextStart,
+          )
+          .font(ui_font(10.0))
+          .foreground(ui_muted),
+        ],
+        spacing=0.0,
+        align=@style.Start,
+      ),
+    ],
+    spacing=9.0,
+    align=Center,
+  )
   @views.container(
     @views.row(
       [
-        @views.spacer(min_length=72.0, weight=0.0),
-        @views.text("MoSpace", role=Title, width=94.0, height=26.0)
-        .font(serif_font(19.0))
-        .foreground(ui_text),
-        @views.text(
-          workspace_label(model.root),
-          role=Caption,
-          width=140.0,
-          height=20.0,
-          align=TextStart,
-        )
-        .font(ui_font(11.0))
-        .foreground(ui_muted),
+        @views.container(
+          @views.empty(),
+          width=66.0,
+          height=1.0,
+          background=ui_transparent,
+          padding=0.0,
+        ),
+        brand,
         @views.spacer(min_length=10.0, weight=1.0),
-        back,
-        forward,
+        nav_group,
         search,
         @views.button(
           "⌘",
           on_click=PaletteOpen(PaletteMode::Commands),
-          variant=Outline,
+          variant=Ghost,
+          style=quiet_button_style(),
           width=32.0,
           height=30.0,
+        ).accessibility_label("命令面板"),
+        @views.container(
+          @views.empty(),
+          width=1.0,
+          height=18.0,
+          background=ui_border_soft,
+          padding=0.0,
         ),
         @views.button(
           "新建",
           on_click=NewNoteRequested,
           variant=Tonal,
-          width=64.0,
+          width=58.0,
           height=30.0,
         ),
         @views.button(
           "保存",
           on_click=SaveRequested(path),
           variant=Outline,
-          width=58.0,
+          width=56.0,
           height=30.0,
         ).disabled(disabled=path == ""),
         @views.button(
           "打开目录",
           on_click=OpenFolderRequested,
           variant=Primary,
-          width=82.0,
+          width=84.0,
           height=30.0,
         ),
       ],
-      spacing=6.0,
+      spacing=8.0,
       align=Center,
       justify=@style.Start,
     ).frame(width=(width - 20.0).max(400.0), height=32.0),
@@ -1988,9 +2211,62 @@ fn status_bar(model : AppModel, width : Double) -> @core.View[Msg] {
       " 分钟"
     _ => ""
   }
+  let path_width = if width * 0.28 > 320.0 {
+    320.0
+  } else {
+    (width * 0.28).max(110.0)
+  }
+  let status_width = if width - path_width - 300.0 > 140.0 {
+    width - path_width - 300.0
+  } else {
+    140.0
+  }
+  let dot = @views.container(
+    @views.empty(),
+    width=6.0,
+    height=6.0,
+    background=if model.status_error { ui_danger } else { ui_accent },
+    corner_radius=3.0,
+    padding=0.0,
+  )
+  let separator = @views.container(
+    @views.empty(),
+    width=1.0,
+    height=12.0,
+    background=ui_border,
+    padding=0.0,
+  )
+  let dirty_badge = if dirty {
+    @views.text("● 未保存", role=Caption, width=54.0, height=18.0)
+    .font(ui_font(10.0))
+    .foreground(ui_danger)
+  } else {
+    @views.empty()
+  }
+  let stats = if note_stats == "" {
+    @views.empty()
+  } else {
+    @views.row(
+      [
+        @views.text(
+          note_stats,
+          role=Caption,
+          width=104.0,
+          height=18.0,
+          align=TextEnd,
+        )
+        .font(ui_font(10.0))
+        .foreground(ui_faint),
+        separator,
+      ],
+      spacing=8.0,
+      align=Center,
+    )
+  }
   @views.container(
     @views.row(
       [
+        dot,
         @views.text(
           if path == "" {
             "未打开文件"
@@ -1998,59 +2274,55 @@ fn status_bar(model : AppModel, width : Double) -> @core.View[Msg] {
             path
           },
           role=Caption,
-          width=(width * 0.27).max(150.0),
+          width=path_width,
           height=18.0,
           align=TextStart,
         )
-        .font(mono_font(10.5))
+        .font(mono_font(10.0))
         .foreground(ui_muted),
-        if dirty {
-          @views.text("● 未保存", role=Caption, width=64.0, height=18.0)
-          .font(ui_font(10.5))
-          .foreground(ui_danger)
-        } else {
-          @views.empty()
-        },
+        dirty_badge,
+        separator,
         @views.text(
           model.status,
           role=Caption,
-          width=(width * 0.30).max(160.0),
+          width=status_width,
           height=18.0,
           align=TextStart,
         )
         .font(ui_font(10.5))
         .foreground(if model.status_error { ui_danger } else { ui_muted }),
         @views.spacer(min_length=8.0, weight=1.0),
-        @views.text(
-          note_stats,
-          role=Caption,
-          width=112.0,
-          height=18.0,
-          align=TextEnd,
-        )
-        .font(ui_font(10.5))
-        .foreground(ui_muted),
+        stats,
         @views.text(
           "索引 " + model.index.documents().length().to_string(),
           role=Caption,
-          width=64.0,
+          width=52.0,
           height=18.0,
+          align=TextEnd,
         )
-        .font(ui_font(10.5))
-        .foreground(ui_muted),
+        .font(ui_font(10.0))
+        .foreground(ui_faint),
         @views.text(
           "组 " +
           (model.layout.active_group + 1).to_string() +
           "/" +
-          model.layout.groups.length().to_string() +
-          " · 标签 " +
-          group.tabs.length().to_string(),
+          model.layout.groups.length().to_string(),
           role=Caption,
-          width=108.0,
+          width=44.0,
           height=18.0,
+          align=TextEnd,
         )
-        .font(ui_font(10.5))
-        .foreground(ui_muted),
+        .font(ui_font(10.0))
+        .foreground(ui_faint),
+        @views.text(
+          "标签 " + group.tabs.length().to_string(),
+          role=Caption,
+          width=48.0,
+          height=18.0,
+          align=TextEnd,
+        )
+        .font(ui_font(10.0))
+        .foreground(ui_faint),
       ],
       spacing=8.0,
       align=Center,
@@ -2098,7 +2370,7 @@ pub fn root(
   viewport_width : Double,
   viewport_height : Double,
 ) -> @core.View[Msg] {
-  let main_height = (viewport_height - 48.0 - 26.0 - 1.0).max(240.0)
+  let main_height = (viewport_height - 48.0 - 26.0 - 2.0).max(240.0)
   let gutter = 8.0
   let show_left = model.layout.show_left
   let right_panel_width = inspector_width(model)
@@ -2108,7 +2380,7 @@ pub fn root(
   // Keep at least 320pt for the editor. When the window is too narrow for the
   // requested side widths, scale both columns instead of pushing the center
   // off-screen.
-  let side_budget = (viewport_width - 46.0 - left_gutter - right_gutter - 320.0).max(
+  let side_budget = (viewport_width - 48.0 - left_gutter - right_gutter - 320.0).max(
     360.0,
   )
   let side_total = left_desired + right_panel_width
@@ -2120,12 +2392,14 @@ pub fn root(
   let left_width = left_desired * side_scale
   let right_width = right_panel_width * side_scale
   let center_width = (viewport_width -
-  46.0 -
+  48.0 -
   left_width -
   left_gutter -
   right_width -
   right_gutter).max(320.0)
-  let main_children : Array[@core.View[Msg]] = [activity_rail(model)]
+  let main_children : Array[@core.View[Msg]] = [
+    activity_rail(model, main_height),
+  ]
   if show_left {
     main_children.push(sidebar(model, left_width, main_height))
     main_children.push(
@@ -2148,6 +2422,7 @@ pub fn root(
         app_bar(model, viewport_width).frame(height=48.0),
         @views.divider(axis=Horizontal, color=ui_border, inset=0.0),
         main,
+        @views.divider(axis=Horizontal, color=ui_border, inset=0.0),
         status_bar(model, viewport_width).frame(height=26.0),
       ],
       spacing=0.0,
@@ -2168,5 +2443,5 @@ pub fn root(
   // overlay remains fully interactive; global shortcuts still dispatch.
   let base = @views.stack([background, content])
   let base = base.disabled(disabled=model.palette_open)
-  app_overlay_host(base, model).theme(@views.desktop_light_theme())
+  app_overlay_host(base, model).theme(app_theme())
 }

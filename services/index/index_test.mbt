@@ -163,3 +163,101 @@ test "markdown extraction collects inline tags but ignores code and headings" {
   )
   assert_eq(record.tags, ["frontmatter", "知识管理", "设计/流程"])
 }
+
+///|
+fn span_text(text : String, from : Int32, to : Int32) -> String {
+  let chars = text.to_array()
+  String::from_array(chars[from:to])
+}
+
+///|
+fn index_of(text : String, needle : String) -> Int32 {
+  let chars = text.to_array()
+  let pat = needle.to_array()
+  let mut i = 0
+  while i + pat.length() <= chars.length() {
+    let mut matched = true
+    for j = 0; j < pat.length(); j = j + 1 {
+      if chars[i + j] != pat[j] {
+        matched = false
+        break
+      }
+    }
+    if matched {
+      return i
+    }
+    i = i + 1
+  }
+  -1
+}
+
+///|
+test "inline link spans are absolute offsets into the document" {
+  let source =
+    #|# 标题 [[h]]
+    #|
+    #|## 二级 [[h2]]
+    #|
+    #|段落 [[p]]
+    #|
+    #|- 列表 [[l]]
+    #|
+    #|> 引用 [[q]]
+  let record = @index.extract_markdown(
+    "notes/span.md",
+    source,
+    @domain.content_revision(source),
+  )
+  let expected = ["[[h]]", "[[h2]]", "[[p]]", "[[l]]", "[[q]]"]
+  assert_eq(record.links.length(), expected.length())
+  for i, link in record.links {
+    let from = link.span_from.to_int()
+    let to = link.span_to.to_int()
+    assert_eq(span_text(source, from, to), expected[i])
+    assert_eq(from, index_of(source, expected[i]))
+  }
+}
+
+///|
+test "backlink context is centered on the real link offset" {
+  let readme =
+    #|# MoSpace 演示工作区
+    #|
+    #|这是工作区的入口，说明目录结构与常用操作，并记录每日的写作约定与回顾流程。
+    #|
+    #|新增内容请先在收件箱里整理，再归档到对应的笔记。
+    #|
+    #|- 入口：[[产品设计]]
+    #|- 记录：[[研究记录]]
+  let design = "# 产品设计\n\n内容。"
+  let notes = "# 研究记录\n\n内容。"
+  let index = @index.SearchIndex::new()
+  index.upsert(
+    @index.extract_markdown(
+      "README.md",
+      readme,
+      @domain.content_revision(readme),
+    ),
+  )
+  index.upsert(
+    @index.extract_markdown(
+      "notes/产品设计.md",
+      design,
+      @domain.content_revision(design),
+    ),
+  )
+  index.upsert(
+    @index.extract_markdown(
+      "notes/研究记录.md",
+      notes,
+      @domain.content_revision(notes),
+    ),
+  )
+  let backlinks = index.backlinks("notes/产品设计.md")
+  assert_eq(backlinks.length(), 1)
+  let occurrence = backlinks[0].occurrences[0]
+  assert_eq(occurrence.span_from.to_int(), index_of(readme, "[[产品设计]]"))
+  let context = backlinks[0].context(index)
+  assert_true(context.has_prefix("…"))
+  assert_true(context.contains("入口："))
+}

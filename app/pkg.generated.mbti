@@ -18,6 +18,14 @@ import {
 }
 
 // Values
+pub fn active_outline_index(Array[@moui_richtext.MarkdownEditorOutlineItem], Int32) -> Int32
+
+pub fn app_commands(AppModel) -> Array[AppCommand]
+
+pub fn app_overlay_host(@core.View[Msg], AppModel) -> @core.View[Msg]
+
+pub fn app_program_commands(AppModel) -> Array[@core.ProgramCommand[Msg]]
+
 pub fn code_find_lines(String, String) -> Array[Int32]
 
 pub fn code_language(String) -> String
@@ -28,15 +36,53 @@ pub fn code_line_texts(String) -> Array[String]
 
 pub fn code_range_text(String, Int32, Int32) -> String
 
+pub fn filter_app_commands(Array[AppCommand], String) -> Array[AppCommand]
+
+pub fn find_app_command(Array[AppCommand], String) -> AppCommand?
+
+pub fn inspector_width(AppModel) -> Double
+
+pub fn layout_settings_key(String) -> String
+
+pub fn palette_clamp_index(AppModel) -> Unit
+
+pub fn palette_command_results(AppModel) -> Array[AppCommand]
+
+pub fn palette_file_results(AppModel) -> Array[@index.SearchHit]
+
+pub fn palette_result_count(AppModel) -> Int32
+
+pub fn palette_search_results(AppModel) -> Array[@index.SearchHit]
+
+pub fn palette_view(AppModel) -> @core.View[Msg]
+
+pub fn palette_window(AppModel) -> PaletteWindow
+
 pub fn program(@aqueue.Queue[Job], String, @services.AppEnvironment) -> @runtime.AppRuntime
+
+pub fn recent_paths_from_text(String) -> Array[String]
+
+pub fn recent_paths_merge(Array[String], Array[String], Int32) -> Array[String]
+
+pub fn recent_paths_push(Array[String], String, Int32) -> Array[String]
+
+pub fn recent_paths_text(Array[String]) -> String
+
+pub fn recent_settings_key(String) -> String
 
 pub fn root(AppModel, Double, Double) -> @core.View[Msg]
 
 pub async fn run_job(Job) -> Unit
 
+pub fn sort_directory_entries(Array[@filesystem.DirectoryEntry]) -> Array[@filesystem.DirectoryEntry]
+
+pub fn tag_panel(AppModel, Double, Double) -> @core.View[Msg]
+
 pub fn update(AppModel, Msg, @services.AppServices) -> (AppModel, @core.Effect[Msg])
 
 pub fn window_background_color() -> @core.Color
+
+pub fn workspace_tags(@index.SearchIndex) -> Array[TagSummary]
 
 // Errors
 
@@ -67,6 +113,14 @@ pub fn AiTask::not_equal(Self, Self) -> Bool
 pub fn AiTask::to_json(Self) -> @json.Json
 pub fn AiTask::to_repr(Self) -> @debug.Repr
 
+pub(all) struct AppCommand {
+  id : String
+  label : String
+  group : String
+  shortcut : ShortcutSpec?
+  message : Msg
+}
+
 pub(all) struct AppModel {
   mut root : String
   mut store : @workbench.DocumentStore
@@ -78,8 +132,20 @@ pub(all) struct AppModel {
   mut tree_error : String
   mut search_query : String
   mut search_results : Array[@index.SearchHit]
-  mut quick_open : String
-  mut quick_results : Array[@index.SearchHit]
+  mut recent_paths : Array[String]
+  mut palette_open : Bool
+  mut palette_mode : PaletteMode
+  mut palette_query : String
+  mut palette_index : Int32
+  mut inspector_tab : InspectorTab
+  mut sidebar_tab : SidebarTab
+  mut file_view_mode : FileViewMode
+  mut grid_folder : String
+  mut resize_target : ResizeTarget
+  mut resize_base : Double
+  mut resize_reference : Double
+  mut hovered_resize : ResizeTarget
+  mut pending_location : @workbench.Location?
   mut note_source_mode : Bool
   mut code_query : String
   mut code_scroll : Double
@@ -112,6 +178,7 @@ pub fn AppModel::index_workspace(Self) -> Unit
 pub fn AppModel::new(String, @aqueue.Queue[Job]) -> Self
 pub fn AppModel::rebuild_index(Self) -> Unit
 pub fn AppModel::refresh_tree_rows(Self) -> Unit
+pub fn AppModel::remember_recent(Self, String) -> Bool
 pub fn AppModel::set_status(Self, String, Bool) -> Unit
 
 #derive(Eq, @debug.Debug, @json.ToJson)
@@ -125,6 +192,29 @@ pub fn AppViewMode::equal(Self, Self) -> Bool
 pub fn AppViewMode::not_equal(Self, Self) -> Bool
 pub fn AppViewMode::to_json(Self) -> @json.Json
 pub fn AppViewMode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum FileViewMode {
+  List
+  Grid
+}
+pub fn FileViewMode::equal(Self, Self) -> Bool
+pub fn FileViewMode::label(Self) -> String
+pub fn FileViewMode::not_equal(Self, Self) -> Bool
+pub fn FileViewMode::to_json(Self) -> @json.Json
+pub fn FileViewMode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum InspectorTab {
+  Outline
+  Links
+  Ai
+}
+pub fn InspectorTab::equal(Self, Self) -> Bool
+pub fn InspectorTab::label(Self) -> String
+pub fn InspectorTab::not_equal(Self, Self) -> Bool
+pub fn InspectorTab::to_json(Self) -> @json.Json
+pub fn InspectorTab::to_repr(Self) -> @debug.Repr
 
 pub(all) enum Job {
   ListDir(root~ : String, path~ : String, emit~ : (Msg) -> Unit)
@@ -150,8 +240,36 @@ pub(all) enum Msg {
   CloseTabRequested(String)
   SplitRequested
   CloseSplitRequested
+  ToggleSidebar
   SearchChanged(String)
-  QuickOpenChanged(String)
+  SearchOpenFirst
+  SearchTag(String)
+  PaletteOpen(PaletteMode)
+  PaletteClose
+  PaletteModeChanged(PaletteMode)
+  PaletteQueryChanged(String)
+  PaletteMove(Int32)
+  PaletteActivateIndex(Int32)
+  PaletteRunSelected
+  OpenLocation(String, Int32)
+  JumpToOffset(Int32)
+  BackRequested
+  ForwardRequested
+  NextTabRequested
+  PrevTabRequested
+  SetInspectorTab(InspectorTab)
+  SetSidebarTab(SidebarTab)
+  SetFileViewMode(FileViewMode)
+  PaneResize(ResizeTarget, @core.DragGesturePhase, Double, Double)
+  ResetPaneSize(ResizeTarget)
+  PaneHover(ResizeTarget, Bool)
+  GridFolderChanged(String)
+  GridFolderUp
+  ImportFileRequested
+  ImportFilesRequested(Array[String], String)
+  ImportPicked(String, String)
+  FilesImported(String, @filesystem.ImportOutcome)
+  CopyWikiLinkRequested
   AiQuestionChanged(String)
   AiAsk
   AiFinished(UInt64, Result[String, String])
@@ -160,10 +278,11 @@ pub(all) enum Msg {
   ClipboardWriteRequested(String)
   ClipboardWritten(Result[Unit, String])
   NewNoteRequested
-  NewNoteSaved(Result[@filesystem.SaveResult, String])
+  NewNoteSaved(String, Result[@filesystem.SaveResult, String])
   RefreshRequested
   StatusMessage(String)
   ActivateTab(String)
+  ActivateTabInGroup(Int32, String)
   CodeScrolled(Double)
   ToggleSourceMode
   ToggleAiPanel
@@ -177,6 +296,8 @@ pub(all) enum Msg {
   TrashDone(Result[String, String])
   LayoutLoaded(String?)
   LayoutSaved
+  RecentLoaded(String, String?)
+  RecentSaved
   CodeFindChanged(String)
   CodeFindNext
   CodeLineClicked(Int32)
@@ -193,6 +314,66 @@ pub(all) enum Msg {
   UndoRequested
   RedoRequested
 }
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum PaletteMode {
+  Files
+  Commands
+  Search
+}
+pub fn PaletteMode::equal(Self, Self) -> Bool
+pub fn PaletteMode::label(Self) -> String
+pub fn PaletteMode::not_equal(Self, Self) -> Bool
+pub fn PaletteMode::placeholder(Self) -> String
+pub fn PaletteMode::to_json(Self) -> @json.Json
+pub fn PaletteMode::to_repr(Self) -> @debug.Repr
+
+pub(all) struct PaletteWindow {
+  start : Int32
+  count : Int32
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum ResizeTarget {
+  ResizeNone
+  ResizeLeft
+  ResizeRight
+  ResizeSplit
+}
+pub fn ResizeTarget::equal(Self, Self) -> Bool
+pub fn ResizeTarget::not_equal(Self, Self) -> Bool
+pub fn ResizeTarget::to_json(Self) -> @json.Json
+pub fn ResizeTarget::to_repr(Self) -> @debug.Repr
+
+pub(all) struct ShortcutSpec {
+  key : String
+  shift : Bool
+  alt : Bool
+  primary : Bool
+  control_only : Bool
+}
+pub fn ShortcutSpec::display(Self) -> String
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum SidebarTab {
+  Files
+  Tags
+}
+pub fn SidebarTab::equal(Self, Self) -> Bool
+pub fn SidebarTab::label(Self) -> String
+pub fn SidebarTab::not_equal(Self, Self) -> Bool
+pub fn SidebarTab::to_json(Self) -> @json.Json
+pub fn SidebarTab::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct TagSummary {
+  tag : String
+  count : Int32
+}
+pub fn TagSummary::equal(Self, Self) -> Bool
+pub fn TagSummary::not_equal(Self, Self) -> Bool
+pub fn TagSummary::to_json(Self) -> @json.Json
+pub fn TagSummary::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct TreeRow {

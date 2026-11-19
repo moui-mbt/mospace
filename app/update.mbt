@@ -13,8 +13,36 @@ pub(all) enum Msg {
   CloseTabRequested(String)
   SplitRequested
   CloseSplitRequested
+  ToggleSidebar
   SearchChanged(String)
-  QuickOpenChanged(String)
+  SearchOpenFirst
+  SearchTag(String)
+  PaletteOpen(PaletteMode)
+  PaletteClose
+  PaletteModeChanged(PaletteMode)
+  PaletteQueryChanged(String)
+  PaletteMove(Int32)
+  PaletteActivateIndex(Int32)
+  PaletteRunSelected
+  OpenLocation(String, Int32)
+  JumpToOffset(Int32)
+  BackRequested
+  ForwardRequested
+  NextTabRequested
+  PrevTabRequested
+  SetInspectorTab(InspectorTab)
+  SetSidebarTab(SidebarTab)
+  SetFileViewMode(FileViewMode)
+  PaneResize(ResizeTarget, @core.DragGesturePhase, Double, Double)
+  ResetPaneSize(ResizeTarget)
+  PaneHover(ResizeTarget, Bool)
+  GridFolderChanged(String)
+  GridFolderUp
+  ImportFileRequested
+  ImportFilesRequested(Array[String], String)
+  ImportPicked(String, String)
+  FilesImported(String, @filesystem.ImportOutcome)
+  CopyWikiLinkRequested
   AiQuestionChanged(String)
   AiAsk
   AiFinished(UInt64, Result[String, String])
@@ -23,10 +51,11 @@ pub(all) enum Msg {
   ClipboardWriteRequested(String)
   ClipboardWritten(Result[Unit, String])
   NewNoteRequested
-  NewNoteSaved(Result[@filesystem.SaveResult, String])
+  NewNoteSaved(String, Result[@filesystem.SaveResult, String])
   RefreshRequested
   StatusMessage(String)
   ActivateTab(String)
+  ActivateTabInGroup(Int32, String)
   CodeScrolled(Double)
   ToggleSourceMode
   ToggleAiPanel
@@ -40,6 +69,8 @@ pub(all) enum Msg {
   TrashDone(Result[String, String])
   LayoutLoaded(String?)
   LayoutSaved
+  RecentLoaded(String, String?)
+  RecentSaved
   CodeFindChanged(String)
   CodeFindNext
   CodeLineClicked(Int32)
@@ -114,7 +145,7 @@ fn save_file_effect(model : AppModel, path : String) -> @moui.Effect[Msg] {
     match model.store.get(path) {
       Some(doc) => {
         let result = Ok(
-          @filesystem.write_text_sync(
+          @filesystem.write_text_atomic_sync(
             model.root,
             path,
             doc.draft,
@@ -134,6 +165,278 @@ fn save_file_effect(model : AppModel, path : String) -> @moui.Effect[Msg] {
 }
 
 ///|
+fn save_recent_effect(
+  model : AppModel,
+  services : @services.AppServices,
+) -> @moui.Effect[Msg] {
+  services
+  .settings()
+  .write(recent_settings_key(model.root), recent_paths_text(model.recent_paths))
+  .effect(map=_ => RecentSaved)
+}
+
+///|
+/// Reload per-workspace layout and recent files. Both are application settings,
+/// never files inside the workspace.
+fn workspace_settings_effects(
+  model : AppModel,
+  services : @services.AppServices,
+) -> @moui.Effect[Msg] {
+  let settings = services.settings()
+  @moui.Effect::batch([
+    settings
+    .read(layout_settings_key(model.root))
+    .effect(map=result => {
+      match result {
+        Success(value) => LayoutLoaded(value)
+        Failure(_) => LayoutLoaded(None)
+        Cancelled => LayoutLoaded(None)
+      }
+    }),
+    settings
+    .read(recent_settings_key(model.root))
+    .effect(map=result => {
+      let value = match result {
+        Success(value) => value
+        Failure(_) => None
+        Cancelled => None
+      }
+      RecentLoaded(model.root, value)
+    }),
+  ])
+}
+
+///|
+/// Move the caret and viewport to a source offset. Notes use the rich-text
+/// session; code files select the containing line.
+fn jump_to_offset(model : AppModel, path : String, offset : Int32) -> Unit {
+  if offset <= 0 {
+    return
+  }
+  if @domain.is_markdown_path(path) {
+    match model.note_sessions.get(path) {
+      Some(_) => {
+        select_note_range(model, offset, offset)
+        if model.active_path() == path {
+          scroll_note_to(model, offset)
+        }
+      }
+      None => model.pending_location = Some({ path, offset, })
+    }
+  } else if @domain.classify_path(path) is @domain.Code {
+    match model.store.get(path) {
+      Some(doc) => {
+        let line = @domain.line_at_offset(doc.draft, offset)
+        model.code_sel_start = line
+        model.code_sel_end = line
+        model.code_scroll = (line - 4).max(0).to_double() * 20.0
+      }
+      None => ()
+    }
+  }
+}
+
+///|
+/// Open a resource inside the active editor group and record the navigation
+/// location. Already-open documents are activated without rereading disk, so
+/// unsaved drafts are never replaced by a stale on-disk snapshot.
+fn open_location(
+  model : AppModel,
+  path : String,
+  offset : Int32,
+  record_history : Bool,
+  services : @services.AppServices,
+) -> @moui.Effect[Msg] {
+  if path == "" {
+    return @moui.Effect::none()
+  }
+  model.palette_open = false
+  let group = model.layout.groups[model.layout.active_group]
+  group.open(path, note_view(path), false)
+  model.rename_source = path
+  model.rename_target = ""
+  if record_history {
+    model.history.visit({ path, offset, })
+  }
+  let recent_changed = model.remember_recent(path)
+  let layout = layout_effect(model, services)
+  if model.store.is_open(path) {
+    model.pending_location = None
+    if offset > 0 {
+      jump_to_offset(model, path, offset)
+    }
+    if recent_changed {
+      @moui.Effect::batch([layout, save_recent_effect(model, services)])
+    } else {
+      layout
+    }
+  } else {
+    model.pending_location = if offset > 0 {
+      Some({ path, offset, })
+    } else {
+      None
+    }
+    let effects = [load_file_effect(model, path), layout]
+    if recent_changed {
+      effects.push(save_recent_effect(model, services))
+    }
+    @moui.Effect::batch(effects)
+  }
+}
+
+///|
+fn activate_relative_tab(
+  model : AppModel,
+  delta : Int32,
+  services : @services.AppServices,
+) -> @moui.Effect[Msg] {
+  let group = model.layout.groups[model.layout.active_group]
+  let count = group.tabs.length()
+  if count == 0 {
+    return @moui.Effect::none()
+  }
+  let next = (group.active + delta + count) % count
+  group.active = next
+  let path = group.tabs[next].path
+  open_location(model, path, 0, true, services)
+}
+
+///|
+fn copy_wikilink_text(path : String) -> String? {
+  if path == "" || !@domain.is_markdown_path(path) {
+    return None
+  }
+  let stem = @domain.file_stem(path) catch { _ => path }
+  let target = if path.has_suffix(".md") {
+    path[:path.length() - 3].to_owned()
+  } else {
+    path
+  }
+  Some("[[" + target + "|" + stem + "]]")
+}
+
+///|
+fn resize_base_for(model : AppModel, target : ResizeTarget) -> Double {
+  match target {
+    ResizeLeft => model.layout.left_width
+    ResizeRight => model.layout.right_width
+    ResizeSplit => model.layout.split_ratio
+    ResizeNone => 0.0
+  }
+}
+
+///|
+fn apply_pane_resize(
+  model : AppModel,
+  target : ResizeTarget,
+  translation : Double,
+) -> Unit {
+  match target {
+    ResizeLeft =>
+      model.layout = model.layout.resize_left(model.resize_base + translation)
+    ResizeRight =>
+      model.layout = model.layout.resize_right(model.resize_base - translation)
+    ResizeSplit => {
+      let delta = translation / model.resize_reference.max(1.0)
+      model.layout = model.layout.resize_split(model.resize_base + delta)
+    }
+    ResizeNone => ()
+  }
+}
+
+///|
+fn parent_folder_of(path : String) -> String {
+  if path == "" {
+    ""
+  } else {
+    @domain.parent_rel(path) catch {
+      _ => ""
+    }
+  }
+}
+
+///|
+/// Default destination for the import button and for drops on empty chrome:
+/// the current icon-view folder, otherwise the active document's folder.
+fn default_import_folder(model : AppModel) -> String {
+  if model.file_view_mode is Grid {
+    model.grid_folder
+  } else {
+    parent_folder_of(model.active_path())
+  }
+}
+
+///|
+fn expand_folder_with_ancestors(model : AppModel, folder : String) -> Unit {
+  if folder == "" {
+    return
+  }
+  let parts = folder.split("/")
+  let current = StringBuilder()
+  for part in parts {
+    if part == "" {
+      continue
+    }
+    if current.to_string() != "" {
+      current.write_char('/')
+    }
+    current.write_string(part.to_owned())
+    let path = current.to_string()
+    if !model.expanded.contains(path) {
+      model.expanded.push(path)
+    }
+  }
+  model.refresh_tree_rows()
+}
+
+///|
+fn refresh_folder_sync(model : AppModel, folder : String) -> Unit {
+  let entries = @filesystem.list_directory_sync(
+    model.root,
+    folder,
+    @domain.WorkspaceConfig::default(),
+    false,
+  ) catch {
+    _ => return
+  }
+  model.tree_children[folder] = sort_directory_entries(entries)
+}
+
+///|
+fn apply_import_outcome(
+  model : AppModel,
+  folder : String,
+  outcome : @filesystem.ImportOutcome,
+) -> Unit {
+  expand_folder_with_ancestors(model, folder)
+  if model.file_view_mode is Grid {
+    model.grid_folder = folder
+  }
+  // Refresh synchronously before the next frame. An async list_dir task can
+  // race with the just-renamed import target and leave the grid stale.
+  for path in outcome.imported {
+    if @domain.is_markdown_path(path) ||
+      @domain.is_textual(@domain.classify_path(path)) {
+      let loaded = @filesystem.load_text_file_sync(model.root, path) catch {
+        _ => continue
+      }
+      index_text(model, path, loaded.text, loaded.revision)
+    }
+  }
+  refresh_folder_sync(model, "")
+  if folder != "" {
+    refresh_folder_sync(model, folder)
+  }
+  model.refresh_tree_rows()
+  let failed = outcome.failed.length() > 0
+  let mut message = outcome.summary(folder)
+  if failed {
+    message = message + "：" + outcome.failed[0]
+  }
+  model.set_status(message, failed)
+}
+
+///|
 fn reset_workspace(model : AppModel, root : String) -> Unit {
   model.generation = model.generation + 1
   model.root = root
@@ -145,7 +448,18 @@ fn reset_workspace(model : AppModel, root : String) -> Unit {
   model.tree_rows = []
   model.tree_error = ""
   model.search_results = []
-  model.quick_results = []
+  model.recent_paths = []
+  model.palette_open = false
+  model.palette_query = ""
+  model.palette_index = 0
+  model.palette_mode = PaletteMode::Files
+  model.inspector_tab = InspectorTab::Outline
+  model.sidebar_tab = SidebarTab::Files
+  model.file_view_mode = FileViewMode::List
+  model.grid_folder = ""
+  model.resize_target = ResizeTarget::ResizeNone
+  model.hovered_resize = ResizeTarget::ResizeNone
+  model.pending_location = None
   model.history = @workbench.NavigationHistory::new()
   model.ai = AiPanelState::new()
   model.set_status("正在读取目录：" + root, false)
@@ -529,16 +843,28 @@ pub fn update(
         (model, @moui.Effect::none())
       } else {
         reset_workspace(model, path)
-        (model, list_dir_effect(model, ""))
+        (
+          model,
+          @moui.Effect::batch([
+            list_dir_effect(model, ""),
+            workspace_settings_effects(model, services),
+          ]),
+        )
       }
     WorkspaceOpened(path) => {
       reset_workspace(model, path)
-      (model, list_dir_effect(model, ""))
+      (
+        model,
+        @moui.Effect::batch([
+          list_dir_effect(model, ""),
+          workspace_settings_effects(model, services),
+        ]),
+      )
     }
     DirLoaded(path, result) => {
       match result {
         Ok(entries) => {
-          model.tree_children[path] = entries
+          model.tree_children[path] = sort_directory_entries(entries)
           model.tree_error = ""
           model.refresh_tree_rows()
           if path == "" {
@@ -563,27 +889,35 @@ pub fn update(
         model.refresh_tree_rows()
         (model, list_dir_effect(model, path))
       }
-    SelectFile(path) => {
-      let group = model.layout.groups[model.layout.active_group]
-      group.open(path, note_view(path), false)
-      model.rename_source = path
-      model.rename_target = ""
-      model.history.visit({ path, offset: 0, })
-      (
-        model,
-        @moui.Effect::batch([
-          load_file_effect(model, path),
-          layout_effect(model, services),
-        ]),
-      )
-    }
+    SelectFile(path) => (model, open_location(model, path, 0, true, services))
     FileLoaded(path, result) => {
       match result {
         Ok(loaded) => {
-          if model.store.is_open(path) {
-            ignore(
-              model.store.replace_saved(path, loaded.text, loaded.revision),
-            )
+          let was_open = model.store.is_open(path)
+          let mut kept_dirty = false
+          let mut reset_document = true
+          if was_open {
+            match model.store.get(path) {
+              Some(doc) =>
+                if doc.is_dirty() {
+                  kept_dirty = true
+                  reset_document = false
+                  index_text(model, path, doc.draft, doc.revision)
+                } else {
+                  let unchanged = doc.saved == loaded.text &&
+                    doc.revision == loaded.revision
+                  ignore(
+                    model.store.replace_saved(
+                      path,
+                      loaded.text,
+                      loaded.revision,
+                    ),
+                  )
+                  reset_document = !unchanged
+                  index_text(model, path, loaded.text, loaded.revision)
+                }
+              None => ()
+            }
           } else {
             ignore(
               model.store.open(
@@ -593,22 +927,39 @@ pub fn update(
                 note_view(path),
               ),
             )
+            index_text(model, path, loaded.text, loaded.revision)
           }
-          index_text(model, path, loaded.text, loaded.revision)
-          if @domain.is_markdown_path(path) {
-            model.note_sessions[path] = @moui_richtext.MarkdownDocumentSession::new(
-              loaded.text,
-            )
-            model.histories[path] = @workbench.DocHistory::new()
-            model.note_find = ""
-            model.note_find_offsets = []
-            model.note_find_index = 0
+          if reset_document {
+            if @domain.is_markdown_path(path) {
+              model.note_sessions[path] = @moui_richtext.MarkdownDocumentSession::new(
+                loaded.text,
+              )
+              model.histories[path] = @workbench.DocHistory::new()
+              model.note_find = ""
+              model.note_find_offsets = []
+              model.note_find_index = 0
+            }
+            model.code_sel_start = -1
+            model.code_sel_end = -1
+            model.note_sel_start = -1
+            model.note_sel_end = -1
           }
-          model.code_sel_start = -1
-          model.code_sel_end = -1
-          model.note_sel_start = -1
-          model.note_sel_end = -1
-          model.set_status("已打开 " + path, false)
+          match model.pending_location {
+            Some(location) =>
+              if location.path == path {
+                model.pending_location = None
+                jump_to_offset(model, path, location.offset)
+              }
+            None => ()
+          }
+          model.set_status(
+            if kept_dirty {
+              "已打开 " + path + "（保留未保存修改）"
+            } else {
+              "已打开 " + path
+            },
+            false,
+          )
         }
         Err(message) =>
           model.set_status("无法打开 " + path + "：" + message, true)
@@ -663,17 +1014,321 @@ pub fn update(
       model.layout = model.layout.close_split()
       (model, layout_effect(model, services))
     }
+    ToggleSidebar => {
+      model.layout.show_left = !model.layout.show_left
+      (model, layout_effect(model, services))
+    }
     SearchChanged(query) => {
       model.search_query = query
       model.search_results = @index.search(model.index, query, 100)
-      model.quick_results = @index.quick_open(model.index, query, [], 30)
       (model, @moui.Effect::none())
     }
-    QuickOpenChanged(query) => {
-      model.quick_open = query
-      model.quick_results = @index.quick_open(model.index, query, [], 30)
+    SearchOpenFirst =>
+      if model.search_results.length() == 0 {
+        model.set_status(
+          if model.search_query == "" {
+            "请输入搜索关键词。"
+          } else {
+            "没有匹配结果。"
+          },
+          true,
+        )
+        (model, @moui.Effect::none())
+      } else {
+        let hit = model.search_results[0]
+        (model, open_location(model, hit.path, hit.offset, true, services))
+      }
+    SearchTag(tag) => {
+      model.search_query = "tag:" + tag
+      model.search_results = @index.search(model.index, model.search_query, 100)
+      model.sidebar_tab = SidebarTab::Files
+      model.set_status(
+        "#" + tag + " · " + model.search_results.length().to_string() + " 篇",
+        false,
+      )
       (model, @moui.Effect::none())
     }
+    PaletteOpen(mode) => {
+      model.palette_open = true
+      model.palette_mode = mode
+      model.palette_query = ""
+      model.palette_index = 0
+      (model, @moui.Effect::none())
+    }
+    PaletteClose => {
+      model.palette_open = false
+      (model, @moui.Effect::none())
+    }
+    PaletteModeChanged(mode) => {
+      model.palette_mode = mode
+      model.palette_query = ""
+      model.palette_index = 0
+      (model, @moui.Effect::none())
+    }
+    PaletteQueryChanged(query) => {
+      model.palette_query = query
+      model.palette_index = 0
+      palette_clamp_index(model)
+      (model, @moui.Effect::none())
+    }
+    PaletteMove(delta) => {
+      if model.palette_open {
+        let count = palette_result_count(model)
+        if count > 0 {
+          model.palette_index = (model.palette_index + delta)
+            .max(0)
+            .min(count - 1)
+        }
+      }
+      (model, @moui.Effect::none())
+    }
+    PaletteRunSelected => {
+      let index = model.palette_index
+      update(model, PaletteActivateIndex(index), services)
+    }
+    PaletteActivateIndex(index) =>
+      if !model.palette_open {
+        (model, @moui.Effect::none())
+      } else {
+        let count = palette_result_count(model)
+        if index < 0 || index >= count {
+          (model, @moui.Effect::none())
+        } else {
+          match model.palette_mode {
+            Files => {
+              let hit = palette_file_results(model)[index]
+              (
+                model,
+                open_location(model, hit.path, hit.offset, true, services),
+              )
+            }
+            Search => {
+              let hit = palette_search_results(model)[index]
+              (
+                model,
+                open_location(model, hit.path, hit.offset, true, services),
+              )
+            }
+            Commands => {
+              let commands = palette_command_results(model)
+              if index < commands.length() {
+                let command = commands[index]
+                model.palette_open = false
+                update(model, command.message, services)
+              } else {
+                (model, @moui.Effect::none())
+              }
+            }
+          }
+        }
+      }
+    OpenLocation(path, offset) =>
+      (model, open_location(model, path, offset, true, services))
+    JumpToOffset(offset) => {
+      let path = model.active_path()
+      if path == "" {
+        model.set_status("请先打开一篇笔记。", true)
+      } else {
+        model.history.visit({ path, offset, })
+        jump_to_offset(model, path, offset)
+      }
+      (model, @moui.Effect::none())
+    }
+    BackRequested =>
+      match model.history.go_back() {
+        Some(location) =>
+          (
+            model,
+            open_location(
+              model,
+              location.path,
+              location.offset,
+              false,
+              services,
+            ),
+          )
+        None => {
+          model.set_status("没有可返回的位置。", false)
+          (model, @moui.Effect::none())
+        }
+      }
+    ForwardRequested =>
+      match model.history.go_forward() {
+        Some(location) =>
+          (
+            model,
+            open_location(
+              model,
+              location.path,
+              location.offset,
+              false,
+              services,
+            ),
+          )
+        None => {
+          model.set_status("没有可前进的位置。", false)
+          (model, @moui.Effect::none())
+        }
+      }
+    NextTabRequested => (model, activate_relative_tab(model, 1, services))
+    PrevTabRequested => (model, activate_relative_tab(model, -1, services))
+    SetInspectorTab(tab) => {
+      model.inspector_tab = tab
+      model.layout.show_ai = tab is Ai
+      if tab is Ai && model.layout.right_width < 360.0 {
+        model.layout = model.layout.resize_right(380.0)
+      }
+      (model, layout_effect(model, services))
+    }
+    SetSidebarTab(tab) => {
+      model.sidebar_tab = tab
+      model.search_query = ""
+      model.search_results = []
+      (model, @moui.Effect::none())
+    }
+    SetFileViewMode(mode) => {
+      let initial_folder = if model.grid_folder == "" {
+        parent_folder_of(model.active_path())
+      } else {
+        model.grid_folder
+      }
+      model.file_view_mode = mode
+      if mode is Grid {
+        model.sidebar_tab = SidebarTab::Files
+        model.grid_folder = initial_folder
+        if model.tree_children.contains(model.grid_folder) {
+          (model, @moui.Effect::none())
+        } else {
+          (model, list_dir_effect(model, model.grid_folder))
+        }
+      } else {
+        (model, @moui.Effect::none())
+      }
+    }
+    PaneResize(target, phase, translation, reference) =>
+      match phase {
+        @core.DragGesturePhase::Started => {
+          model.resize_target = target
+          model.resize_base = resize_base_for(model, target)
+          model.resize_reference = reference
+          model.hovered_resize = target
+          (model, @moui.Effect::none())
+        }
+        @core.DragGesturePhase::Changed => {
+          if model.resize_target == target {
+            apply_pane_resize(model, target, translation)
+          }
+          (model, @moui.Effect::none())
+        }
+        @core.DragGesturePhase::Ended =>
+          if model.resize_target == target {
+            apply_pane_resize(model, target, translation)
+            model.resize_target = ResizeTarget::ResizeNone
+            model.hovered_resize = ResizeTarget::ResizeNone
+            (model, layout_effect(model, services))
+          } else {
+            (model, @moui.Effect::none())
+          }
+        @core.DragGesturePhase::Cancelled => {
+          model.resize_target = ResizeTarget::ResizeNone
+          model.hovered_resize = ResizeTarget::ResizeNone
+          (model, @moui.Effect::none())
+        }
+        _ => (model, @moui.Effect::none())
+      }
+    ResetPaneSize(target) => {
+      match target {
+        ResizeLeft => model.layout = model.layout.resize_left(260.0)
+        ResizeRight => model.layout = model.layout.resize_right(320.0)
+        ResizeSplit => model.layout = model.layout.resize_split(0.5)
+        ResizeNone => ()
+      }
+      (model, layout_effect(model, services))
+    }
+    PaneHover(target, inside) => {
+      model.hovered_resize = if inside {
+        target
+      } else if model.hovered_resize == target {
+        ResizeTarget::ResizeNone
+      } else {
+        model.hovered_resize
+      }
+      (model, @moui.Effect::none())
+    }
+    GridFolderChanged(path) => {
+      model.grid_folder = path
+      if model.tree_children.contains(path) {
+        (model, @moui.Effect::none())
+      } else {
+        (model, list_dir_effect(model, path))
+      }
+    }
+    GridFolderUp => {
+      let parent = parent_folder_of(model.grid_folder)
+      model.grid_folder = parent
+      if model.tree_children.contains(parent) {
+        (model, @moui.Effect::none())
+      } else {
+        (model, list_dir_effect(model, parent))
+      }
+    }
+    ImportFileRequested => {
+      let folder = default_import_folder(model)
+      let effect = services
+        .files()
+        .open_file(
+          options=@services.FileDialogOptions::new(
+            title="导入文件到 " +
+              (if folder == "" { "工作空间" } else { folder }),
+          ),
+        )
+        .effect(map=result => {
+          match result {
+            Success(path) => ImportPicked(path, folder)
+            Failure(error) =>
+              StatusMessage("无法选择文件：" + error.message)
+            Cancelled => StatusMessage("已取消导入。")
+          }
+        })
+      (model, effect)
+    }
+    ImportPicked(path, folder) =>
+      if path == "" {
+        (model, @moui.Effect::none())
+      } else {
+        let outcome = @filesystem.import_external_files_sync(
+          model.root,
+          folder,
+          [path],
+        )
+        apply_import_outcome(model, folder, outcome)
+        (model, @moui.Effect::none())
+      }
+    ImportFilesRequested(sources, folder) => {
+      if sources.length() == 0 {
+        model.set_status("没有可导入的文件。", true)
+      } else {
+        let outcome = @filesystem.import_external_files_sync(
+          model.root,
+          folder,
+          sources,
+        )
+        apply_import_outcome(model, folder, outcome)
+      }
+      (model, @moui.Effect::none())
+    }
+    FilesImported(folder, outcome) => {
+      apply_import_outcome(model, folder, outcome)
+      (model, @moui.Effect::none())
+    }
+    CopyWikiLinkRequested =>
+      match copy_wikilink_text(model.active_path()) {
+        Some(link) => (model, @moui.Effect::send(ClipboardWriteRequested(link)))
+        None => {
+          model.set_status("请先打开一篇 Markdown 笔记。", true)
+          (model, @moui.Effect::none())
+        }
+      }
     AiQuestionChanged(question) => {
       model.ai.question = question
       (model, @moui.Effect::none())
@@ -763,7 +1418,7 @@ pub fn update(
       let root = model.root
       let effect = @moui.Effect::task(key="new-note", start=emit => {
         let result = Ok(
-          @filesystem.write_text_sync(
+          @filesystem.write_text_atomic_sync(
             root,
             candidate,
             text,
@@ -774,32 +1429,50 @@ pub fn update(
         ) catch {
           err => Err(err.to_string())
         }
-        emit(NewNoteSaved(result))
+        emit(NewNoteSaved(candidate, result))
         None
       })
       (model, effect)
     }
-    NewNoteSaved(result) =>
+    NewNoteSaved(path, result) =>
       match result {
         Ok(_) => {
-          model.set_status("已创建新笔记。", false)
-          (model, list_dir_effect(model, ""))
+          model.set_status("已创建新笔记：" + path, false)
+          let open = open_location(model, path, 0, true, services)
+          (model, @moui.Effect::batch([open, list_dir_effect(model, "")]))
         }
         Err(message) => {
           model.set_status("新建笔记失败：" + message, true)
           (model, @moui.Effect::none())
         }
       }
-    RefreshRequested => (model, list_dir_effect(model, ""))
+    RefreshRequested => {
+      let effects = [list_dir_effect(model, "")]
+      if model.file_view_mode is Grid && model.grid_folder != "" {
+        effects.push(list_dir_effect(model, model.grid_folder))
+      }
+      (model, @moui.Effect::batch(effects))
+    }
     ActivateTab(path) => {
       let group = model.layout.groups[model.layout.active_group]
       let index = group.find(path)
       if index >= 0 {
         group.active = index
-        model.history.visit({ path, offset: 0, })
       }
-      (model, layout_effect(model, services))
+      (model, open_location(model, path, 0, true, services))
     }
+    ActivateTabInGroup(group_index, path) =>
+      if group_index < 0 || group_index >= model.layout.groups.length() {
+        (model, @moui.Effect::none())
+      } else {
+        model.layout = model.layout.activate_group(group_index)
+        let group = model.layout.groups[group_index]
+        let index = group.find(path)
+        if index >= 0 {
+          group.active = index
+        }
+        (model, open_location(model, path, 0, true, services))
+      }
     CodeScrolled(offset) => {
       model.code_scroll = offset
       (model, @moui.Effect::none())
@@ -809,7 +1482,16 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     ToggleAiPanel => {
-      model.layout.show_ai = !model.layout.show_ai
+      let next = if model.inspector_tab is Ai {
+        InspectorTab::Links
+      } else {
+        InspectorTab::Ai
+      }
+      model.inspector_tab = next
+      model.layout.show_ai = next is Ai
+      if next is Ai && model.layout.right_width < 360.0 {
+        model.layout = model.layout.resize_right(380.0)
+      }
       (model, layout_effect(model, services))
     }
     ProviderEndpointChanged(value) => {
@@ -841,6 +1523,29 @@ pub fn update(
           let source = model.rename_source
           ignore(model.store.rename(source, target))
           ignore(model.layout.rename_path(source, target))
+          match model.note_sessions.get(source) {
+            Some(session) => {
+              model.note_sessions[target] = session
+              model.note_sessions.remove(source)
+            }
+            None => ()
+          }
+          match model.histories.get(source) {
+            Some(history) => {
+              model.histories[target] = history
+              model.histories.remove(source)
+            }
+            None => ()
+          }
+          if model.recent_paths.contains(source) {
+            model.recent_paths = model.recent_paths.map(path => {
+              if path == source {
+                target
+              } else {
+                path
+              }
+            })
+          }
           model.rename_source = target
           model.rename_target = ""
           rebuild_open_documents(model)
@@ -873,6 +1578,9 @@ pub fn update(
         Ok(path) => {
           ignore(model.store.close(path, true))
           ignore(model.layout.forget_path(path))
+          model.note_sessions.remove(path)
+          model.histories.remove(path)
+          model.recent_paths = model.recent_paths.filter(item => item != path)
           model.set_status("已移入回收站：" + path, false)
           (model, list_dir_effect(model, ""))
         }
@@ -1140,14 +1848,56 @@ pub fn update(
       match value {
         Some(text) =>
           match @workbench.layout_from_json_string(text) {
-            Some(layout) => model.layout = layout
+            Some(layout) => {
+              model.layout = layout
+              model.inspector_tab = if layout.show_ai {
+                InspectorTab::Ai
+              } else {
+                InspectorTab::Outline
+              }
+              if model.inspector_tab is Ai && model.layout.right_width < 360.0 {
+                model.layout = model.layout.resize_right(380.0)
+              }
+            }
             None => ()
           }
         None => ()
       }
-      (model, @moui.Effect::none())
+      // Restored tabs reference paths, not document contents. Load every
+      // group's active tab so a cold start does not leave a pane stuck on
+      // "reading" (split panes restore two documents).
+      let loads : Array[@moui.Effect[Msg]] = []
+      for group in model.layout.groups {
+        match group.active_tab() {
+          Some(tab) =>
+            if !model.store.is_open(tab.path) {
+              loads.push(load_file_effect(model, tab.path))
+            }
+          None => ()
+        }
+      }
+      if loads.length() == 0 {
+        (model, @moui.Effect::none())
+      } else {
+        (model, @moui.Effect::batch(loads))
+      }
     }
     LayoutSaved => (model, @moui.Effect::none())
+    RecentLoaded(root, value) => {
+      if root == model.root {
+        match value {
+          Some(text) =>
+            model.recent_paths = recent_paths_merge(
+              model.recent_paths,
+              recent_paths_from_text(text),
+              12,
+            )
+          None => ()
+        }
+      }
+      (model, @moui.Effect::none())
+    }
+    RecentSaved => (model, @moui.Effect::none())
     StatusMessage(message) => {
       model.set_status(message, false)
       (model, @moui.Effect::none())

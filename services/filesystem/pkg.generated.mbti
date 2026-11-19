@@ -34,6 +34,8 @@ pub fn file_exists_sync(String, String) -> Bool
 
 pub fn has_utf8_bom(BytesView) -> Bool
 
+pub fn import_external_files_sync(String, String, Array[String]) -> ImportOutcome
+
 pub async fn list_directory(String, String, @domain.WorkspaceConfig, Bool) -> Array[DirectoryEntry] raise FsError
 
 pub fn list_directory_sync(String, String, @domain.WorkspaceConfig, Bool) -> Array[DirectoryEntry] raise FsError
@@ -110,6 +112,18 @@ pub fn DirectoryEntry::equal(Self, Self) -> Bool
 pub fn DirectoryEntry::not_equal(Self, Self) -> Bool
 pub fn DirectoryEntry::to_json(Self) -> @json.Json
 pub fn DirectoryEntry::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct ImportOutcome {
+  imported : Array[String]
+  skipped : Array[String]
+  failed : Array[String]
+}
+pub fn ImportOutcome::equal(Self, Self) -> Bool
+pub fn ImportOutcome::not_equal(Self, Self) -> Bool
+pub fn ImportOutcome::summary(Self, String) -> String
+pub fn ImportOutcome::to_json(Self) -> @json.Json
+pub fn ImportOutcome::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) enum LineEnding {

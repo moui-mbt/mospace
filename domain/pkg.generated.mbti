@@ -9,6 +9,8 @@ import {
 // Values
 pub fn classify_path(String) -> ResourceKind
 
+pub fn compare_text(String, String) -> Int32
+
 pub fn content_revision(String) -> Revision
 
 pub fn file_extension(String) -> String raise PathError

@@ -1,0 +1,493 @@
+///|
+/// A platform-neutral shortcut declaration. `primary` binds both Meta (macOS)
+/// and Control (Windows/Linux) so one catalog serves every host.
+pub(all) struct ShortcutSpec {
+  key : String
+  shift : Bool
+  alt : Bool
+  primary : Bool
+  control_only : Bool
+}
+
+///|
+fn primary_shortcut(key : String, shift~ : Bool = false) -> ShortcutSpec {
+  { key, shift, alt: false, primary: true, control_only: false, }
+}
+
+///|
+fn control_shortcut(key : String, shift~ : Bool = false) -> ShortcutSpec {
+  { key, shift, alt: false, primary: false, control_only: true, }
+}
+
+///|
+fn alt_shortcut(key : String) -> ShortcutSpec {
+  { key, shift: false, alt: true, primary: false, control_only: false, }
+}
+
+///|
+fn key_display(key : String) -> String {
+  match key {
+    "ArrowLeft" => "←"
+    "ArrowRight" => "→"
+    "ArrowUp" => "↑"
+    "ArrowDown" => "↓"
+    "\\" => "\\"
+    _ => key
+  }
+}
+
+///|
+pub fn ShortcutSpec::display(self : ShortcutSpec) -> String {
+  let key = key_display(self.key)
+  if self.primary {
+    "⌘" + (if self.shift { "⇧" } else { "" }) + key.to_upper()
+  } else if self.control_only {
+    "Ctrl+" + (if self.shift { "Shift+" } else { "" }) + key
+  } else if self.alt {
+    "Alt+" + key
+  } else {
+    key
+  }
+}
+
+///|
+/// One discoverable action. The catalog feeds both the command palette and the
+/// global shortcut table, so labels, keys and behavior cannot drift apart.
+pub(all) struct AppCommand {
+  id : String
+  label : String
+  group : String
+  shortcut : ShortcutSpec?
+  message : Msg
+}
+
+///|
+/// The single command catalog. Dynamic messages (save, close, copy link) are
+/// derived from the current model at catalog-build time.
+pub fn app_commands(model : AppModel) -> Array[AppCommand] {
+  [
+    {
+      id: "quick-open",
+      label: "快速打开文件",
+      group: "导航",
+      shortcut: Some(primary_shortcut("p")),
+      message: PaletteOpen(PaletteMode::Files),
+    },
+    {
+      id: "command-palette",
+      label: "命令面板",
+      group: "导航",
+      shortcut: Some(primary_shortcut("p", shift=true)),
+      message: PaletteOpen(PaletteMode::Commands),
+    },
+    {
+      id: "search-workspace",
+      label: "搜索工作空间",
+      group: "导航",
+      shortcut: Some(primary_shortcut("f", shift=true)),
+      message: PaletteOpen(PaletteMode::Search),
+    },
+    {
+      id: "back",
+      label: "后退",
+      group: "导航",
+      shortcut: Some(alt_shortcut("ArrowLeft")),
+      message: BackRequested,
+    },
+    {
+      id: "forward",
+      label: "前进",
+      group: "导航",
+      shortcut: Some(alt_shortcut("ArrowRight")),
+      message: ForwardRequested,
+    },
+    {
+      id: "next-tab",
+      label: "下一个标签",
+      group: "导航",
+      shortcut: Some(control_shortcut("Tab")),
+      message: NextTabRequested,
+    },
+    {
+      id: "previous-tab",
+      label: "上一个标签",
+      group: "导航",
+      shortcut: Some(control_shortcut("Tab", shift=true)),
+      message: PrevTabRequested,
+    },
+    {
+      id: "save",
+      label: "保存当前文件",
+      group: "文件",
+      shortcut: Some(primary_shortcut("s")),
+      message: SaveRequested(model.active_path()),
+    },
+    {
+      id: "new-note",
+      label: "新建笔记",
+      group: "文件",
+      shortcut: Some(primary_shortcut("n")),
+      message: NewNoteRequested,
+    },
+    {
+      id: "import-file",
+      label: "导入文件…",
+      group: "文件",
+      shortcut: Some(primary_shortcut("i")),
+      message: ImportFileRequested,
+    },
+    {
+      id: "open-folder",
+      label: "打开工作空间目录",
+      group: "文件",
+      shortcut: Some(primary_shortcut("o")),
+      message: OpenFolderRequested,
+    },
+    {
+      id: "close-tab",
+      label: "关闭当前标签",
+      group: "文件",
+      shortcut: Some(primary_shortcut("w")),
+      message: CloseTabRequested(model.active_path()),
+    },
+    {
+      id: "refresh",
+      label: "刷新工作空间",
+      group: "文件",
+      shortcut: Some(primary_shortcut("r")),
+      message: RefreshRequested,
+    },
+    {
+      id: "toggle-sidebar",
+      label: "显示 / 隐藏文件栏",
+      group: "视图",
+      shortcut: Some(primary_shortcut("b")),
+      message: ToggleSidebar,
+    },
+    {
+      id: "toggle-source",
+      label: "切换源码 / 预览",
+      group: "视图",
+      shortcut: Some(primary_shortcut("/")),
+      message: ToggleSourceMode,
+    },
+    {
+      id: "split",
+      label: if model.layout.groups.length() > 1 {
+        "关闭分栏"
+      } else {
+        "拆分编辑区"
+      },
+      group: "视图",
+      shortcut: Some(primary_shortcut("\\")),
+      message: if model.layout.groups.length() > 1 {
+        CloseSplitRequested
+      } else {
+        SplitRequested
+      },
+    },
+    {
+      id: "inspector-outline",
+      label: "显示大纲",
+      group: "视图",
+      shortcut: None,
+      message: SetInspectorTab(InspectorTab::Outline),
+    },
+    {
+      id: "inspector-links",
+      label: "显示链接与标签",
+      group: "视图",
+      shortcut: None,
+      message: SetInspectorTab(InspectorTab::Links),
+    },
+    {
+      id: "inspector-ai",
+      label: "切换 AI 助手",
+      group: "AI",
+      shortcut: Some(primary_shortcut("a", shift=true)),
+      message: ToggleAiPanel,
+    },
+    {
+      id: "sidebar-files",
+      label: "浏览文件",
+      group: "视图",
+      shortcut: None,
+      message: SetSidebarTab(SidebarTab::Files),
+    },
+    {
+      id: "sidebar-tags",
+      label: "浏览标签",
+      group: "视图",
+      shortcut: None,
+      message: SetSidebarTab(SidebarTab::Tags),
+    },
+    {
+      id: "file-view-toggle",
+      label: if model.file_view_mode is Grid {
+        "切换文件列表视图"
+      } else {
+        "切换文件图标视图"
+      },
+      group: "视图",
+      shortcut: None,
+      message: SetFileViewMode(
+        if model.file_view_mode is Grid {
+          FileViewMode::List
+        } else {
+          FileViewMode::Grid
+        },
+      ),
+    },
+    {
+      id: "copy-wikilink",
+      label: "复制当前笔记的双链",
+      group: "编辑",
+      shortcut: None,
+      message: CopyWikiLinkRequested,
+    },
+    {
+      id: "copy-code-selection",
+      label: "复制选中的代码行",
+      group: "编辑",
+      shortcut: None,
+      message: CodeCopySelectionRequested,
+    },
+    {
+      id: "explain-code",
+      label: "解释选中的代码",
+      group: "AI",
+      shortcut: None,
+      message: CodeExplainRequested,
+    },
+    {
+      id: "undo",
+      label: "撤销笔记编辑",
+      group: "编辑",
+      shortcut: None,
+      message: UndoRequested,
+    },
+    {
+      id: "redo",
+      label: "重做笔记编辑",
+      group: "编辑",
+      shortcut: None,
+      message: RedoRequested,
+    },
+  ]
+}
+
+///|
+fn fuzzy_command_score(query : String, target : String) -> Int32? {
+  if query == "" {
+    return Some(0)
+  }
+  let q = query.to_lower()
+  let lower = target.to_lower()
+  if lower.has_prefix(q) {
+    return Some(60 + q.length())
+  }
+  let q_chars = q.to_array()
+  let t_chars = lower.to_array()
+  let mut qi = 0
+  let mut ti = 0
+  let mut score = 0
+  let mut last = -2
+  while qi < q_chars.length() && ti < t_chars.length() {
+    if q_chars[qi] == t_chars[ti] {
+      score = score + 2
+      if ti == last + 1 {
+        score = score + 3
+      }
+      last = ti
+      qi = qi + 1
+    }
+    ti = ti + 1
+  }
+  if qi < q_chars.length() {
+    None
+  } else {
+    Some(score)
+  }
+}
+
+///|
+priv struct ScoredCommand {
+  score : Int32
+  command : AppCommand
+}
+
+///|
+/// Fuzzy-filter the command catalog by label and group. Empty queries keep the
+/// catalog order; non-empty queries rank label matches above group matches.
+pub fn filter_app_commands(
+  commands : Array[AppCommand],
+  query : String,
+) -> Array[AppCommand] {
+  let trimmed = query.trim().to_owned()
+  if trimmed == "" {
+    return commands.copy()
+  }
+  let scored : Array[ScoredCommand] = []
+  for command in commands {
+    let label_score = fuzzy_command_score(trimmed, command.label)
+    let group_score = fuzzy_command_score(trimmed, command.group)
+    match (label_score, group_score) {
+      (Some(label), Some(group)) =>
+        scored.push({ score: label * 2 + group, command, })
+      (Some(label), None) => scored.push({ score: label * 2, command, })
+      (None, Some(group)) => scored.push({ score: group, command, })
+      (None, None) => ()
+    }
+  }
+  scored.sort_by((a, b) => {
+    if a.score != b.score {
+      b.score.compare(a.score)
+    } else {
+      @domain.compare_text(a.command.label, b.command.label)
+    }
+  })
+  scored.map(item => item.command)
+}
+
+///|
+pub fn find_app_command(
+  commands : Array[AppCommand],
+  id : String,
+) -> AppCommand? {
+  for command in commands {
+    if command.id == id {
+      return Some(command)
+    }
+  }
+  None
+}
+
+///|
+fn app_program_command(
+  command : AppCommand,
+  key : String,
+  meta~ : Bool,
+  control~ : Bool,
+  shift~ : Bool,
+  alt~ : Bool,
+) -> @moui.ProgramCommand[Msg] {
+  @moui.ProgramCommand::new(
+    command=@views.ActionCommand::new(
+      intent=@views.CommandIntent::Activate,
+      label=command.label,
+      shortcut=Some(
+        @views.KeyboardShortcut::new(
+          key~,
+          modifiers=@views.KeyModifiers::new(shift~, control~, alt~, meta~),
+        ),
+      ),
+      group=command.group,
+      context_menu=false,
+    ),
+    message=command.message,
+  )
+}
+
+///|
+/// Host-visible command table. Primary shortcuts register both Meta and
+/// Control variants; arrow commands exist only while the palette is open so
+/// they cannot shadow editor navigation.
+pub fn app_program_commands(
+  model : AppModel,
+) -> Array[@moui.ProgramCommand[Msg]] {
+  let commands : Array[@moui.ProgramCommand[Msg]] = []
+  // The palette is modal: keep only its own mode switches while open, so
+  // ⌘W/⌘S/⌘N cannot mutate the workspace behind the overlay.
+  let catalog = if model.palette_open {
+    app_commands(model).filter(command => {
+      command.id == "quick-open" ||
+      command.id == "command-palette" ||
+      command.id == "search-workspace"
+    })
+  } else {
+    app_commands(model)
+  }
+  for command in catalog {
+    match command.shortcut {
+      Some(shortcut) =>
+        if shortcut.primary {
+          commands.push(
+            app_program_command(
+              command,
+              shortcut.key,
+              meta=true,
+              control=false,
+              shift=shortcut.shift,
+              alt=shortcut.alt,
+            ),
+          )
+          commands.push(
+            app_program_command(
+              command,
+              shortcut.key,
+              meta=false,
+              control=true,
+              shift=shortcut.shift,
+              alt=shortcut.alt,
+            ),
+          )
+        } else if shortcut.control_only {
+          commands.push(
+            app_program_command(
+              command,
+              shortcut.key,
+              meta=false,
+              control=true,
+              shift=shortcut.shift,
+              alt=false,
+            ),
+          )
+        } else {
+          commands.push(
+            app_program_command(
+              command,
+              shortcut.key,
+              meta=false,
+              control=false,
+              shift=shortcut.shift,
+              alt=shortcut.alt,
+            ),
+          )
+        }
+      None => ()
+    }
+  }
+  if model.palette_open {
+    commands.push(
+      @moui.ProgramCommand::new(
+        command=@views.ActionCommand::new(
+          intent=@views.CommandIntent::Activate,
+          label="",
+          shortcut=Some(@views.KeyboardShortcut::new(key="ArrowUp")),
+        ),
+        message=PaletteMove(-1),
+      ),
+    )
+    commands.push(
+      @moui.ProgramCommand::new(
+        command=@views.ActionCommand::new(
+          intent=@views.CommandIntent::Activate,
+          label="",
+          shortcut=Some(@views.KeyboardShortcut::new(key="ArrowDown")),
+        ),
+        message=PaletteMove(1),
+      ),
+    )
+    commands.push(
+      @moui.ProgramCommand::new(
+        command=@views.ActionCommand::new(
+          intent=@views.CommandIntent::Activate,
+          label="",
+          shortcut=Some(@views.KeyboardShortcut::new(key="Enter")),
+        ),
+        message=PaletteRunSelected,
+      ),
+    )
+  }
+  commands
+}

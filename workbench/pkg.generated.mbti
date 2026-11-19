@@ -113,6 +113,7 @@ pub(all) struct LayoutState {
   groups : Array[EditorGroupState]
   active_group : Int32
 }
+pub fn LayoutState::activate_group(Self, Int32) -> Self
 pub fn LayoutState::clamp(Self) -> Self
 pub fn LayoutState::close_split(Self) -> Self
 pub fn LayoutState::default() -> Self
@@ -120,6 +121,9 @@ pub fn LayoutState::equal(Self, Self) -> Bool
 pub fn LayoutState::forget_path(Self, String) -> Self
 pub fn LayoutState::not_equal(Self, Self) -> Bool
 pub fn LayoutState::rename_path(Self, String, String) -> Self
+pub fn LayoutState::resize_left(Self, Double) -> Self
+pub fn LayoutState::resize_right(Self, Double) -> Self
+pub fn LayoutState::resize_split(Self, Double) -> Self
 pub fn LayoutState::split(Self) -> Self
 pub fn LayoutState::to_json(Self) -> @json.Json
 pub fn LayoutState::to_repr(Self) -> @debug.Repr

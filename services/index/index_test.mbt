@@ -138,3 +138,28 @@ test "quick open ranks by fuzzy path" {
   let none = @index.quick_open(index, "zzz", [], 10)
   assert_eq(none.length(), 0)
 }
+
+///|
+test "markdown extraction collects inline tags but ignores code and headings" {
+  let source =
+    #|---
+    #|tags: [frontmatter]
+    #|---
+    #|# 标题不是标签
+    #|
+    #|正文 #知识管理 与 #设计/流程。
+    #|
+    #|行内 `#不是标签` 和链接 [锚点](https://example.com#fragment)。
+    #|
+    #|```md
+    #|#代码块内也不是
+    #|```
+    #|
+    #|C# 与 #2024 保持原样。
+  let record = @index.extract_markdown(
+    "notes/tags.md",
+    source,
+    @domain.content_revision(source),
+  )
+  assert_eq(record.tags, ["frontmatter", "知识管理", "设计/流程"])
+}

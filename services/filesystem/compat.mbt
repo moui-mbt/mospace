@@ -114,3 +114,12 @@ pub extend WriteDecision with @moonbitlang/core/json.ToJson::{to_json}
 
 ///|
 pub extend WriteDecision with Eq::{not_equal, equal}
+
+///|
+pub extend ImportOutcome with @moonbitlang/core/debug.Debug::{to_repr}
+
+///|
+pub extend ImportOutcome with @moonbitlang/core/json.ToJson::{to_json}
+
+///|
+pub extend ImportOutcome with Eq::{not_equal, equal}

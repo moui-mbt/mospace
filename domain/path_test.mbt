@@ -74,3 +74,11 @@ test "case keys detect collisions without changing paths" {
   )
   assert_eq(@domain.normalize_rel("Notes/API.md"), "Notes/API.md")
 }
+
+///|
+test "text comparison is lexicographic rather than length-first" {
+  assert_true(@domain.compare_text("assets", "notes") < 0)
+  assert_true(@domain.compare_text("notes", "assets") > 0)
+  assert_eq(@domain.compare_text("a", "a"), 0)
+  assert_true(@domain.compare_text("a", "aa") < 0)
+}

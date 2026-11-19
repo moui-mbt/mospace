@@ -303,3 +303,28 @@ pub fn percent_encode_path(input : String) -> String {
 pub fn path_case_key(path : String) -> String {
   path.to_lower()
 }
+
+///|
+/// Deterministic lexicographic comparison over UTF-16 code units. The core
+/// string comparison is not used for user-visible ordering because its
+/// ordering is not the byte-wise/alphabetical order a file manager expects.
+pub fn compare_text(a : String, b : String) -> Int32 {
+  let ac = a.to_array()
+  let bc = b.to_array()
+  let limit = ac.length().min(bc.length())
+  for i in 0..<limit {
+    if ac[i] < bc[i] {
+      return -1
+    }
+    if ac[i] > bc[i] {
+      return 1
+    }
+  }
+  if ac.length() < bc.length() {
+    -1
+  } else if ac.length() > bc.length() {
+    1
+  } else {
+    0
+  }
+}

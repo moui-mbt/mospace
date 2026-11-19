@@ -406,11 +406,68 @@ pub fn LayoutState::split(self : LayoutState) -> LayoutState {
 }
 
 ///|
+/// Resize the left explorer column. Widths are clamped so the center editor
+/// always retains usable space.
+pub fn LayoutState::resize_left(
+  self : LayoutState,
+  width : Double,
+) -> LayoutState {
+  { ..self, left_width: width.max(220.0).min(420.0), }
+}
+
+///|
+pub fn LayoutState::resize_right(
+  self : LayoutState,
+  width : Double,
+) -> LayoutState {
+  { ..self, right_width: width.max(280.0).min(560.0), }
+}
+
+///|
+pub fn LayoutState::resize_split(
+  self : LayoutState,
+  ratio : Double,
+) -> LayoutState {
+  { ..self, split_ratio: ratio.max(0.30).min(0.70), }
+}
+
+///|
+/// Focus one editor group without changing its tabs.
+pub fn LayoutState::activate_group(
+  self : LayoutState,
+  index : Int32,
+) -> LayoutState {
+  if self.groups.length() == 0 {
+    return self
+  }
+  let clamped = index.max(0).min(self.groups.length() - 1)
+  { ..self, active_group: clamped, }
+}
+
+///|
 pub fn LayoutState::close_split(self : LayoutState) -> LayoutState {
   if self.groups.length() < 2 {
     return self
   }
-  { ..self, groups: [self.groups[0]], active_group: 0, }
+  // Merge the second group's tabs into the first instead of dropping them.
+  // A document opened only in the right pane must not become unreachable.
+  let primary = self.groups[0]
+  let active_path = match primary.active_tab() {
+    Some(tab) => Some(tab.path)
+    None => None
+  }
+  for tab in self.groups[1].tabs {
+    primary.open(tab.path, tab.view, tab.pinned)
+  }
+  match active_path {
+    Some(path) =>
+      match primary.find(path) {
+        index if index >= 0 => primary.active = index
+        _ => ()
+      }
+    None => ()
+  }
+  { ..self, groups: [primary], active_group: 0, }
 }
 
 ///|

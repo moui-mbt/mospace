@@ -97,7 +97,7 @@ pub async fn run_job(job : Job) -> Unit {
       ) catch {
         err => Err(err.to_string())
       }
-      emit(NewNoteSaved(result))
+      emit(NewNoteSaved(path, result))
     }
     Ai(config~, messages~, request_id~, emit~) => {
       let result = @ai.complete(config, messages, false, () => false)

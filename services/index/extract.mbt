@@ -249,6 +249,133 @@ fn frontmatter_entry(
 }
 
 ///|
+fn tag_punctuation(ch : Char) -> Bool {
+  ch == '。' ||
+  ch == '，' ||
+  ch == '、' ||
+  ch == '；' ||
+  ch == '：' ||
+  ch == '！' ||
+  ch == '？' ||
+  ch == '（' ||
+  ch == '）' ||
+  ch == '【' ||
+  ch == '】' ||
+  ch == '「' ||
+  ch == '」' ||
+  ch == '『' ||
+  ch == '』' ||
+  ch == '《' ||
+  ch == '》' ||
+  ch == '〈' ||
+  ch == '〉' ||
+  ch == '…' ||
+  ch == '—' ||
+  ch == '·' ||
+  ch == '～'
+}
+
+///|
+fn tag_char(ch : Char) -> Bool {
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= 'A' && ch <= 'Z') ||
+  (ch >= '0' && ch <= '9') ||
+  ch == '_' ||
+  ch == '-' ||
+  ch == '/' ||
+  (ch.to_int() >= 0x80 && !tag_punctuation(ch))
+}
+
+///|
+fn tag_start_boundary(ch : Char) -> Bool {
+  ch == ' ' ||
+  ch == '\t' ||
+  ch == '(' ||
+  ch == '[' ||
+  ch == '{' ||
+  ch == '<' ||
+  ch == ',' ||
+  ch == ';' ||
+  ch == ':' ||
+  ch == '>' ||
+  ch == '，' ||
+  ch == '；' ||
+  ch == '：' ||
+  ch == '。'
+}
+
+///|
+fn all_digits(text : String) -> Bool {
+  if text == "" {
+    return false
+  }
+  for ch in text {
+    if ch < '0' || ch > '9' {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Extract inline `#tag` occurrences while ignoring headings, fenced code,
+/// inline code and URL fragments. Tags are returned without the leading `#`.
+fn inline_tags(text : String) -> Array[String] {
+  let tags : Array[String] = []
+  let mut in_fence = false
+  for line in text.split("\n") {
+    let trimmed = line.trim_start()
+    if trimmed.has_prefix("```") || trimmed.has_prefix("~~~") {
+      in_fence = !in_fence
+      continue
+    }
+    if in_fence {
+      continue
+    }
+    let chars = line.to_array()
+    let mut i = 0
+    let mut in_code = false
+    while i < chars.length() {
+      let ch = chars[i]
+      if ch == '`' {
+        while i < chars.length() && chars[i] == '`' {
+          i = i + 1
+        }
+        in_code = !in_code
+        continue
+      }
+      if ch == '#' && !in_code {
+        let boundary = i == 0 || tag_start_boundary(chars[i - 1])
+        if boundary {
+          let mut end = i + 1
+          while end < chars.length() && tag_char(chars[end]) {
+            end = end + 1
+          }
+          if end > i + 1 {
+            let tag = String::from_array(chars[i + 1:end])
+            if !all_digits(tag) {
+              tags.push(tag)
+            }
+            i = end
+            continue
+          }
+        }
+      }
+      i = i + 1
+    }
+  }
+  tags
+}
+
+///|
+fn merge_tag(tags : Array[String], tag : String) -> Unit {
+  let key = tag.to_lower()
+  if !tags.any(existing => existing.to_lower() == key) {
+    tags.push(tag)
+  }
+}
+
+///|
 /// Parse one Markdown document into a searchable, linkable record.
 ///
 /// The parser is invoked with `wikilinks=true`; the editor's display adapter
@@ -319,6 +446,9 @@ pub fn extract_markdown(
         break
       }
     }
+  }
+  for tag in inline_tags(text) {
+    merge_tag(tags, tag)
   }
   {
     path,

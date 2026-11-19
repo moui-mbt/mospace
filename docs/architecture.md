@@ -7,8 +7,11 @@ MoSpace 是一个本地优先的知识工作台：一个工作空间对应一个
 首版范围：
 
 - 笔记编辑、阅读、查找与可靠保存。
-- 代码只读查看、MoonBit 词法高亮、行号与全文复制。
-- 文件树、搜索、标签、双链与反向链接。
+- 代码只读查看、MoonBit 词法高亮、行号、全文/选中行复制。
+- 命令中心：快速打开、命令面板、全库搜索、最近文件与跨文件导航历史。
+- 文件树、文件/标签双页签、文件管理器式图标视图、大纲、反链/出链/断链、双链与引用更新。
+- 外部文件拖放导入：按投放目标选择目录，同名自动改名，导入后同步刷新树/网格/索引。
+- 双栏分屏：聚焦栏可编辑，非聚焦栏只读预览。
 - 基于本地检索的 AI 问答、选区整理与预览后插入笔记。
 - macOS、Windows、Linux 的原生入口。
 
@@ -18,13 +21,13 @@ MoSpace 是一个本地优先的知识工作台：一个工作空间对应一个
 
 ```text
 domain/                路径、资源、revision、链接与解析契约
-services/filesystem/   编码、原子写、冲突检测、目录、回收站、watch 合并
+services/filesystem/   编码、原子写、冲突检测、目录、回收站、外部导入、watch 合并
 services/recovery/     草稿与文件操作日志
 services/index/        Markdown CST 提取、搜索、反链、草稿覆盖
 services/refactor/     重命名/移动的引用补丁计划与事务
 services/ai/           会话生命周期、上下文、引用校验、provider、提案
 workbench/             文档 Store、标签、编辑组、导航、布局
-app/                   MoUI 模型、更新、视图与 Program
+app/                   MoUI 模型、命令目录、面板/检查器视图与 Program
 cmd/macos|windows|linux/ 三平台宿主入口
 ```
 
@@ -73,9 +76,16 @@ cmd/macos|windows|linux/ 三平台宿主入口
 
 ### app
 
-- `AppModel` 持有工作空间、文档 Store、索引、树、搜索、AI 会话和 provider 配置。
+- `AppModel` 持有工作空间、文档 Store、索引、树、搜索、最近文件、命令面板、检查器页签、AI 会话和 provider 配置。
+- `commands.mbt` 是唯一命令目录：同一份 `AppCommand` 同时驱动命令面板、全局快捷键和视图入口，避免四套快捷键/标签漂移。
+- `palette.mbt` 复用同一个模态宿主承载文件、命令、搜索三种模式；后台视图在面板打开时 `.disabled()`，防止 Enter 误触背景按钮。
+- `inspector.mbt` 提供大纲、标签聚合和链接页；右侧检查器固定高度、顶部对齐，避免 `container` 对短内容垂直居中。
+- 分屏时两个编辑组共用 `DocumentStore` 与按路径的 `MarkdownDocumentSession`；只有活动组接收编辑事务和选择状态，非活动组使用 `markdown_viewer` 只读渲染。
+- 布局宽度不是装饰字段：`left_width`、`right_width`、`split_ratio` 由 8px 分隔条的 `on_drag` 驱动，双击恢复默认；窄窗口会按比例收缩两侧列，保证中心编辑区至少 320pt。
+- 文件视图有列表/图标两种：列表复用惰性树，图标视图维护独立的当前目录 `grid_folder`；两者共享 `tree_children`、排序和投放目标。
+- 外部导入由 `services/filesystem/import.mbt` 完成：普通文件原子复制、同名 `-1` 后缀、工作空间内文件跳过；导入消息在 UI 线程同步应用，避免后台回调丢失导致网格不刷新。
 - `update` 是纯状态迁移；磁盘、索引和网络工作通过 `Effect::task` 投递到 async 队列。
-- `view` 构造三栏工作台：文件/搜索、编辑区、反链/AI。
+- `view` 构造三栏工作台：文件/标签、单栏或双栏编辑区、大纲/链接/AI 检查器。
 - 平台入口创建 `aqueue.Queue`，在 `with_task_group` 中运行 worker 与窗口泵。
 
 ## 界面设计
@@ -92,9 +102,20 @@ MoSpace 采用暖白背景、白色编辑卡片、细边框与单一青绿色强
 ### 打开与保存
 
 ```text
-SelectFile → load_text_file → FileLoaded → DocumentStore.open / replace_saved
+SelectFile / OpenLocation / palette → open_location
+  → 已打开：激活标签，不重读磁盘（保留草稿）
+  → 未打开：load_text_file → FileLoaded → DocumentStore.open
 DraftChanged → DocumentStore.set_draft → SearchIndex.set_draft
-SaveRequested → write_text_atomic(expected=revision) → FileSaved → mark_saved
+SaveRequested → write_text_atomic_sync(expected=revision) → FileSaved → mark_saved
+```
+
+### 命令与导航
+
+```text
+app_commands(model) → 命令面板 / ProgramCommand(meta+control) / 视图按钮
+PaletteOpen(Files|Commands|Search) → palette_view → Enter → open_location / 命令消息
+BackRequested/ForwardRequested → NavigationHistory → open_location(offset)
+搜索命中 / 反链 → OpenLocation(path, offset) → 光标与滚动定位
 ```
 
 ### 双链
@@ -104,6 +125,22 @@ Markdown CST → LinkOccurrence(source, target, fragment, span)
 SearchIndex.resolve_context → resolve_link
 SearchIndex.backlinks(target) → Backlink(source, occurrences)
 RenameApplyRequested → plan_rename → apply_rename → journal + file writes
+```
+
+### 可拖拽布局
+
+```text
+分隔条 on_drag(Started) → 记录 resize_base / reference
+Changed → LayoutState::resize_left/right/split（夹取范围）
+Ended → 保存 layout 设置；双击 → ResetPaneSize
+```
+
+### 文件导入与图标视图
+
+```text
+拖放 / 导入按钮 → ImportFilesRequested(sources, folder)
+→ import_external_files_sync：普通文件检查 → 唯一命名 → 临时文件 + rename
+→ 逐文件写入索引 → 刷新 tree_children / 图标网格 / 状态栏
 ```
 
 ### AI
@@ -120,8 +157,13 @@ question → SearchIndex.search → collect_sources → build_context
 2. **索引可重建**：索引损坏可以删除重建；恢复草稿与操作日志不能当缓存清理。
 3. **源文本保真**：普通保存写当前源文本，不用 AST 序列化重写用户文件。
 4. **引用最小补丁**：只改 destination 区间，保留标签、标题和未知语法。
-5. **AI 受控**：有限检索、来源校验、无答案反馈、提案预览、revision 校验；模型不持有文件写入或 shell 工具。
-6. **诚实的能力边界**：未验证的平台、性能、无障碍和 provider 行为在 `docs/verification.md` 中明确列出。
+5. **命令单源**：所有动作先进入 `AppCommand` 目录，再投影为快捷键、命令面板和按钮；新增动作只改一处。
+6. **导航可解释**：打开/反链/搜索/大纲都落到 `OpenLocation(path, offset)`，历史记录 offset 而不是只记文件名。
+7. **草稿优先**：已打开文档再次打开时绝不从磁盘覆盖 draft；外部变更通过 revision 冲突检测暴露。
+8. **分屏只读优先**：非活动组使用只读预览，避免两套选择/撤销状态互相污染；点击标签显式聚焦。
+9. **导入不改引用**：拖入外部文件是复制，不移动工作空间内已有文件；工作空间内移动必须走引用事务，避免双链失效。
+10. **AI 受控**：有限检索、来源校验、无答案反馈、提案预览、revision 校验；模型不持有文件写入或 shell 工具。
+11. **诚实的能力边界**：未验证的平台、性能、无障碍和 provider 行为在 `docs/verification.md` 中明确列出。
 
 ## 平台事实
 

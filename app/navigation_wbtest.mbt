@@ -1,0 +1,191 @@
+///|
+fn navigation_test_model() -> AppModel {
+  let queue : @aqueue.Queue[Job] = @aqueue.Queue::Queue(kind=Unbounded)
+  AppModel::new("/tmp/mospace-navigation-test", queue)
+}
+
+///|
+test "recent paths push, merge and parse defensively" {
+  let pushed = recent_paths_push(["notes/b.md", "notes/c.md"], "notes/a.md", 2)
+  assert_eq(pushed, ["notes/a.md", "notes/b.md"])
+  let bumped = recent_paths_push(pushed, "notes/b.md", 2)
+  assert_eq(bumped, ["notes/b.md", "notes/a.md"])
+  let merged = recent_paths_merge(
+    ["notes/b.md", "notes/c.md"],
+    ["notes/a.md"],
+    3,
+  )
+  assert_eq(merged, ["notes/a.md", "notes/b.md", "notes/c.md"])
+  let parsed = recent_paths_from_text(
+    "/absolute.md\nnotes/a.md\n../escape.md\n\nnotes/a.md",
+  )
+  assert_eq(parsed, ["notes/a.md"])
+}
+
+///|
+test "wiki link text uses a path target and readable alias" {
+  assert_eq(
+    copy_wikilink_text("notes/设计.md").unwrap(),
+    "[[notes/设计|设计]]",
+  )
+  assert_true(copy_wikilink_text("src/save.mbt") is None)
+  assert_true(copy_wikilink_text("") is None)
+}
+
+///|
+test "loading an open dirty document keeps the local draft" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  ignore(
+    model.store.open(
+      "notes/a.md",
+      "# 磁盘",
+      @domain.content_revision("# 磁盘"),
+      @workbench.NoteEdit,
+    ),
+  )
+  ignore(model.store.set_draft("notes/a.md", "# 本地草稿"))
+  let loaded : @filesystem.LoadedFile = {
+    path: "notes/a.md",
+    text: "# 磁盘",
+    encoding: @filesystem.Utf8,
+    line_ending: @filesystem.Lf,
+    revision: @domain.content_revision("# 磁盘"),
+    size: 3L,
+    had_lone_cr: false,
+  }
+  let (next, _) = update(model, FileLoaded("notes/a.md", Ok(loaded)), services)
+  assert_eq(next.store.get("notes/a.md").unwrap().draft, "# 本地草稿")
+  assert_true(next.status.contains("保留未保存修改"))
+}
+
+///|
+test "history back and forward activate the previous document" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  for path in ["notes/a.md", "notes/b.md"] {
+    let text = "# " + path
+    ignore(
+      model.store.open(
+        path,
+        text,
+        @domain.content_revision(text),
+        @workbench.NoteEdit,
+      ),
+    )
+    model.layout.groups[0].open(path, @workbench.NoteEdit, false)
+  }
+  model.history.visit({ path: "notes/a.md", offset: 0, })
+  model.history.visit({ path: "notes/b.md", offset: 0, })
+  model.layout.groups[0].active = 1
+  let (back, _) = update(model, BackRequested, services)
+  assert_eq(back.active_path(), "notes/a.md")
+  let (forward, _) = update(back, ForwardRequested, services)
+  assert_eq(forward.active_path(), "notes/b.md")
+}
+
+///|
+test "tab navigation wraps within the active group" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  for path in ["notes/a.md", "notes/b.md"] {
+    let text = "# " + path
+    ignore(
+      model.store.open(
+        path,
+        text,
+        @domain.content_revision(text),
+        @workbench.NoteEdit,
+      ),
+    )
+    model.layout.groups[0].open(path, @workbench.NoteEdit, false)
+  }
+  model.layout.groups[0].active = 0
+  let (next, _) = update(model, NextTabRequested, services)
+  assert_eq(next.active_path(), "notes/b.md")
+  let (wrapped, _) = update(next, NextTabRequested, services)
+  assert_eq(wrapped.active_path(), "notes/a.md")
+  let (previous, _) = update(wrapped, PrevTabRequested, services)
+  assert_eq(previous.active_path(), "notes/b.md")
+}
+
+///|
+test "palette selection opens a file and runs a command" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  let text = "# A"
+  model.index.upsert(
+    @index.extract_markdown("notes/a.md", text, @domain.content_revision(text)),
+  )
+  ignore(
+    model.store.open(
+      "notes/a.md",
+      text,
+      @domain.content_revision(text),
+      @workbench.NoteEdit,
+    ),
+  )
+  model.layout.groups[0].open("notes/a.md", @workbench.NoteEdit, false)
+  model.palette_open = true
+  model.palette_mode = PaletteMode::Files
+  let (opened, _) = update(model, PaletteRunSelected, services)
+  assert_false(opened.palette_open)
+  assert_eq(opened.active_path(), "notes/a.md")
+  let command_model = navigation_test_model()
+  command_model.palette_open = true
+  command_model.palette_mode = PaletteMode::Commands
+  command_model.palette_query = "切换源码"
+  let (ran, _) = update(command_model, PaletteRunSelected, services)
+  assert_true(ran.note_source_mode)
+  assert_false(ran.palette_open)
+}
+
+///|
+test "search tag fills the query and filters the index" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  let text = "---\ntags: [架构]\n---\n# A\n\n#架构"
+  model.index.upsert(
+    @index.extract_markdown("notes/a.md", text, @domain.content_revision(text)),
+  )
+  let (next, _) = update(model, SearchTag("架构"), services)
+  assert_eq(next.search_query, "tag:架构")
+  assert_eq(next.search_results.length(), 1)
+}
+
+///|
+test "activating a tab in the other split group focuses that pane" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  for path in ["notes/a.md", "notes/b.md"] {
+    let text = "# " + path
+    ignore(
+      model.store.open(
+        path,
+        text,
+        @domain.content_revision(text),
+        @workbench.NoteEdit,
+      ),
+    )
+  }
+  model.layout.groups[0].open("notes/a.md", @workbench.NoteEdit, true)
+  model.layout = model.layout.split()
+  model.layout.groups[1].open("notes/b.md", @workbench.NoteEdit, false)
+  assert_eq(model.layout.active_group, 1)
+  let (next, _) = update(model, ActivateTabInGroup(0, "notes/a.md"), services)
+  assert_eq(next.layout.active_group, 0)
+  assert_eq(next.active_path(), "notes/a.md")
+}
+
+///|
+test "closing a split merges both groups' tabs" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  model.layout.groups[0].open("notes/a.md", @workbench.NoteEdit, true)
+  model.layout = model.layout.split()
+  model.layout.groups[1].open("notes/b.md", @workbench.NoteEdit, false)
+  let (next, _) = update(model, CloseSplitRequested, services)
+  assert_eq(next.layout.groups.length(), 1)
+  assert_eq(next.layout.groups[0].tabs.length(), 2)
+  assert_eq(next.active_path(), "notes/a.md")
+}

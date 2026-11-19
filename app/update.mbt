@@ -59,6 +59,7 @@ pub(all) enum Msg {
   ActivateTabInGroup(Int32, String)
   CodeScrolled(Double)
   ToggleSourceMode
+  ToggleReadMode
   ToggleAiPanel
   ProviderEndpointChanged(String)
   ProviderModelChanged(String)
@@ -1278,21 +1279,29 @@ pub fn update(
           )
         None => (model, @moui.Effect::none())
       }
-    LinkTargetClicked(source, target) => {
-      let (dest, fragment) = @domain.split_fragment(target)
-      let kind = if dest == "" { @domain.Anchor } else { @domain.Markdown }
-      (
-        model,
-        navigate_link(
-          model,
-          source,
-          kind,
-          dest.trim().to_owned(),
-          fragment,
-          services,
-        ),
-      )
-    }
+    LinkTargetClicked(source, target) =>
+      match parse_wiki_link_url(target) {
+        Some((dest, fragment)) =>
+          (
+            model,
+            navigate_link(model, source, @domain.Wiki, dest, fragment, services),
+          )
+        None => {
+          let (dest, fragment) = @domain.split_fragment(target)
+          let kind = if dest == "" { @domain.Anchor } else { @domain.Markdown }
+          (
+            model,
+            navigate_link(
+              model,
+              source,
+              kind,
+              dest.trim().to_owned(),
+              fragment,
+              services,
+            ),
+          )
+        }
+      }
     BackRequested =>
       match model.history.go_back() {
         Some(location) =>
@@ -1664,6 +1673,14 @@ pub fn update(
     }
     ToggleSourceMode => {
       model.note_source_mode = !model.note_source_mode
+      model.note_read_mode = false
+      (model, @moui.Effect::none())
+    }
+    ToggleReadMode => {
+      model.note_read_mode = !model.note_read_mode
+      if model.note_read_mode {
+        model.note_source_mode = false
+      }
       (model, @moui.Effect::none())
     }
     ToggleAiPanel => {

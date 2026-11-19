@@ -142,3 +142,15 @@
 | 截图 | completed | `docs/screenshots/mospace-links.png` 实机采集；命令面板/快速打开截图在避开系统通知遮挡后重新采集 |
 | 表格内链接偏移 | pending | `mizchi/markdown` 0.8.4 的表格单元格不带绝对 span，反链上下文按表格块起点近似 |
 | 真实鼠标悬停/点击 | pending | 仍以合成事件与模型测试抽查，未做完整人工矩阵 |
+
+## 2026-11-20 阅读模式与 WikiLink 渲染
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 阅读模式 | completed | 编辑工具条新增「阅读 / 编辑」按钮，并由 `commands.mbt` 增加 ⌘⇧R 命令；只读视图渲染 Markdown，编辑态仍用 RichText 会话编辑器 |
+| 模式互斥 | completed | `ToggleReadMode` 打开时关闭源码态，`ToggleSourceMode` 关闭阅读态；`navigation_wbtest` 覆盖三态往返 |
+| WikiLink 渲染 | completed | `app/wiki_link.mbt` 把 `[[目标#片段|别名]]` 改写为内部 `mospace-wiki:` 链接，片段分隔符编码为 `%23`；行内代码、围栏代码块、`![[…]]` 保持原样；4 项白盒测试 |
+| WikiLink 点击 | completed | `LinkTargetClicked` 先按前缀识别 scheme，再 `percent_decode` + `split_fragment`，按 `@domain.Wiki` 解析；`app_test` 覆盖点击打开 `notes/设计.md#保存流程` |
+| 分栏只读滚动 | completed | 只读栏改走 `markdown_pane`（`scroll_view` + `markdown_viewer`），长文不再被固定高度裁切 |
+| 编辑预览内 WikiLink | pending | RichText 会话编辑器解析器不产出 WikiLink 节点，预览态仍按纯文本渲染；需要上游支持或自绘 block |
+| 截图 | pending | 本轮宿主显示器休眠/锁屏，`screencapture` 仅得桌面壁纸（无菜单栏/Dock），`caffeinate -u` 未唤醒；不伪造截图，待显示器可用后补采阅读模式截图 |

@@ -81,13 +81,14 @@ cmd/macos|windows|linux/ 三平台宿主入口
 - `commands.mbt` 是唯一命令目录：同一份 `AppCommand` 同时驱动命令面板、全局快捷键和视图入口，避免四套快捷键/标签漂移。
 - `palette.mbt` 复用同一个模态宿主承载文件、命令、搜索三种模式；后台视图在面板打开时 `.disabled()`，防止 Enter 误触背景按钮。三个模式共用一条查询（切范围只重置选中项），列表高度由 `palette_list_height`/`palette_visible_rows` 从可见行推导，空结果收敛成 104pt 空态；`palette_snippet` 去掉 markdown 标记，再交给 `fit_text`/`fit_budget` 按估算宽度裁剪，因为 MoUI 文本不支持换行和省略号。
 - `text_fit.mbt` 是全应用唯一的文本裁剪实现：`fit_budget(width_pt, size_pt)` 把 pt 换算成 1/10 em 宽度单位，`fit_text` 以 ASCII 7、CJK 10、紧凑空格 3 估算字宽，裁剪时预留 10 单位给 `…`，确保省略号一定落在可用宽度内；命令面板、搜索结果和检查器共用同一套规则。
+- `wiki_link.mbt` 负责阅读侧的 WikiLink 渲染：`[[目标#片段|别名]]` 在交给 `markdown_viewer` 之前改写成 `[别名](mospace-wiki:<百分号编码的目标[#片段]>)`，行内代码、围栏代码块和 `![[…]]` 嵌入保持原样；点击回到 `LinkTargetClicked` 时按前缀识别、解码、拆分片段，再走与编辑区相同的 `@domain.Wiki` 解析，因此歧义/缺失仍只在状态栏说明。之所以不在视图层直接解析，是因为 RichText 会话编辑器不产出 WikiLink 节点，而只读 viewer 只回报标准 Markdown 链接。
 - `inspector.mbt` 提供大纲、标签聚合、链接和回收站页；右侧检查器固定高度、顶部对齐，避免 `container` 对短内容垂直居中。回收站页的恢复/清空按钮经消息进入 worker。链接页的反链是卡片：标题、来源文件右对齐标签、围绕真实链接偏移截取的上下文（`…` 截断），整卡可点击跳转；出链、标签和断链复用同一行组件，断链带 `ui_danger` 颜色，行 hover 由 `RowHover` 驱动。
-- 分屏时两个编辑组共用 `DocumentStore` 与按路径的 `MarkdownDocumentSession`；只有活动组接收编辑事务和选择状态，非活动组使用 `markdown_viewer` 只读渲染。
+- 分屏时两个编辑组共用 `DocumentStore` 与按路径的 `MarkdownDocumentSession`；只有活动组接收编辑事务和选择状态，非活动组使用 `markdown_pane`（`scroll_view` + `markdown_viewer` + WikiLink 改写）只读渲染，长笔记可滚动。
 - 布局宽度不是装饰字段：`left_width`、`right_width`、`split_ratio` 由 8px 分隔条的 `on_drag` 驱动，双击恢复默认；窄窗口会按比例收缩两侧列，保证中心编辑区至少 320pt。
 - 文件视图有列表/图标两种：列表复用惰性树，图标视图维护独立的当前目录 `grid_folder`；两者共享 `tree_children`、排序和投放目标。
 - 外部导入由 `services/filesystem/import.mbt` 完成：普通文件原子复制、同名 `-1` 后缀、工作空间内文件跳过；导入消息在 UI 线程同步应用，避免后台回调丢失导致网格不刷新。
 - `update` 是纯状态迁移；磁盘、索引和网络工作通过 `Effect::task` 投递到 async 队列。AI provider 请求也进入同一 worker（`Job::Ai`），`AiFinished` 按 request id 丢弃迟到或已取消的结果。
-- `view` 构造三栏工作台：文件/标签、单栏或双栏编辑区、大纲/链接/AI/回收站检查器；编辑区把 ⌘/Ctrl+点击映射为 `LinkAtOffsetClicked`，阅读视图把 Markdown 链接点击映射为 `LinkTargetClicked`。
+- `view` 构造三栏工作台：文件/标签、单栏或双栏编辑区、大纲/链接/AI/回收站检查器；编辑区把 ⌘/Ctrl+点击映射为 `LinkAtOffsetClicked`；`note_read_mode` 打开时编辑区换成只读 `markdown_viewer` 面板，点击链接（含改写后的 WikiLink）映射为 `LinkTargetClicked`。
 - 平台入口创建 `aqueue.Queue`，在 `with_task_group` 中运行 worker 与窗口泵；worker 串行消费文件、回收站和 AI 任务。
 
 ## 界面设计

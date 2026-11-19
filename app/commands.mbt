@@ -172,6 +172,13 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: ToggleSourceMode,
     },
     {
+      id: "reading-mode",
+      label: "切换阅读模式",
+      group: "视图",
+      shortcut: Some(primary_shortcut("r", shift=true)),
+      message: ToggleReadMode,
+    },
+    {
       id: "split",
       label: if model.layout.groups.length() > 1 {
         "关闭分栏"

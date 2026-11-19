@@ -137,6 +137,16 @@ test "palette selection opens a file and runs a command" {
   command_model.palette_query = "切换源码"
   let (ran, _) = update(command_model, PaletteRunSelected, services)
   assert_true(ran.note_source_mode)
+  let reading_model = navigation_test_model()
+  let (reading, _) = update(reading_model, ToggleReadMode, services)
+  assert_true(reading.note_read_mode)
+  assert_false(reading.note_source_mode)
+  let (source_again, _) = update(reading, ToggleSourceMode, services)
+  assert_false(source_again.note_read_mode)
+  assert_true(source_again.note_source_mode)
+  let (reading_again, _) = update(source_again, ToggleReadMode, services)
+  assert_true(reading_again.note_read_mode)
+  assert_false(reading_again.note_source_mode)
   assert_false(ran.palette_open)
 }
 

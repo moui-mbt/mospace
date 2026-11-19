@@ -265,6 +265,36 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
   3. 截图见 `docs/screenshots/mospace-links.png`。
 - 截图重新采集：本轮把窗口移到 (100, 100) 再截取，避开 macOS 通知横幅对右上角的遮挡；`docs/screenshots/mospace-palette.png`、`docs/screenshots/mospace-quick-open.png` 用临时 `PaletteOpen` seed 重新采集后已回退，`grep` 确认 `app/program.mbt` 与 HEAD 一致。
 
+## 2026-11-20 阅读模式与 WikiLink 渲染
+
+命令：
+
+```sh
+moon fmt
+moon info
+moon check --target native --deny-warn
+moon test --target native
+moon build --target native
+MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mospace-demo
+```
+
+结果：
+
+- `moon check --target native --deny-warn`：0 warnings / 0 errors。
+- `moon test --target native`：131 项通过、0 失败（本轮新增 4 项白盒测试，另在 2 项既有测试中补充断言）。
+- `moon build --target native`：通过，仅余 linker `input verification failed` 提示。
+- 首帧 smoke：退出码 0，输出 `macOS renderer presented first frame; exiting by request; title=MoSpace`。
+- 新增自动化覆盖：
+  - `wiki links become viewer links with encoded targets`：`[[产品设计]]`、`[[notes/queue|队列]]`、`[[notes/queue#目标]]` 改写成 `[label](mospace-wiki:…)`，片段分隔符 `#` 编码为 `%23` 后随目标一起保留。
+  - `wiki target round trips through the viewer scheme`：含空格、括号的目标与标题片段经 `wiki_link_url` → `parse_wiki_link_url` 往返不变；普通 Markdown 目标返回 `None`。
+  - `code spans keep wiki markup literal`：行内代码与围栏代码块中的 `[[x]]` 不改写，正文中的仍改写。
+  - `embeds and empty targets stay untouched`：`![[pic.png]]` 与 `[[#目标]]` 保持原样。
+  - 既有测试补断言：`ToggleReadMode` 与 `ToggleSourceMode` 互斥；`LinkTargetClicked` 收到 `wiki_link_url("设计","保存流程")` 时打开 `notes/设计.md` 并记住标题偏移。
+- 设计说明：RichText 的 `markdown_viewer` 只通过标准 Markdown 链接回报点击（`markdown_editor_link_context_at_caret` 要求 `](` 边界），且其解析器不产出 WikiLink 节点。阅读模式与分栏只读栏在渲染前把 `[[目标#片段|别名]]` 改写为 `[别名](mospace-wiki:<百分号编码的目标[#片段]>)`，点击回到 `LinkTargetClicked` 后按前缀识别、`percent_decode` 解码、`split_fragment` 拆分，再走与编辑区一致的 `@domain.Wiki` 解析路径；歧义与缺失仍在状态栏说明，不误跳转。
+- 分栏只读栏同时补上滚动容器：长笔记此前会被固定高度裁掉，现在可滚动阅读。
+- 真机视觉检查（`/tmp/mospace-demo`）：**本轮未取得新截图**。采集时宿主显示器处于休眠/锁屏状态，`screencapture` 只得到桌面壁纸（无菜单栏、无 Dock），`caffeinate -u` 与 `NSRunningApplication.activate` 均未唤醒；不以此伪造视觉证据。窗口 chrome、按钮态与链接颜色由视图代码审阅 + 首帧 smoke 确认，真实截图待显示器可用时补采。
+- 截图资产保持上一轮：`docs/screenshots/mospace.png`、`mospace-files.png`、`mospace-palette.png`、`mospace-quick-open.png`、`mospace-links.png`（本轮未重新生成）。
+
 ## 已实现但未完成全量验收
 
 - **三平台运行时**：Windows/Linux 只在 macOS 上交叉编译，未启动真实系统验证。
@@ -274,7 +304,7 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - **笔记查找/历史**：已接入 `MarkdownDocumentSession`，查找匹配数/选区/滚动与每文档撤销重做已通过模型测试；真实 UI 的撤销/重做与选区视觉高亮尚未人工逐项复核。
 - **UI 保存路径**：窗口保存已改为同目录临时文件 + 原子 rename，并保留磁盘 revision 冲突检查；单元测试与真实 UI 保存均验证。
 - **布局恢复**：已实现 JSON 序列化与 settings 读写接线；跨重启的实际恢复未做端到端运行验证。
-- **链接跳转**：编辑器 ⌘/Ctrl+点击与阅读视图 Markdown 链接点击已接入；阅读视图尚不识别 WikiLink（纯文本），失效/歧义链接仅状态栏提示，无悬浮预览。
+- **链接跳转**：编辑器 ⌘/Ctrl+点击、阅读模式与分栏只读栏的 WikiLink / Markdown 点击已接入；编辑预览态仍由 RichText 会话编辑器承载，WikiLink 在其中按纯文本渲染（依赖的解析器不产出 WikiLink 节点），失效/歧义链接仅状态栏提示，无悬浮预览。
 - **表格内链接偏移**：段落、标题、列表项、引用内的内联 span 已重算为文档绝对偏移并有回归测试；`mizchi/markdown` 0.8.4 的表格单元格不携带绝对 span，表格内 WikiLink 的反链上下文仍按表格块起点近似，需要在提取阶段自行扫描单元格文本才能精确到字符。
 - **回收站**：服务层与检查器第 4 页签已完成列表、恢复（冲突自动 `-1`、`-2`）、两次确认清空；真实窗口内点击按钮尚未人工复核。
 - **AI 真实 provider**：已完成 OpenAI-compatible 请求、超时、错误解析和取消状态机；本地 fake endpoint 的真实 HTTP 请求与 UI 插入链路已验证；未使用真实第三方 API key，真实 provider 兼容性未验证。

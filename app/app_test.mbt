@@ -321,6 +321,20 @@ test "link target click opens notes at headings and reports missing targets" {
     active_before,
   )
   assert_true(missing.status.contains("链接目标不存在"))
+  let (wiki_opened, _) = @app.update(
+    opened,
+    LinkTargetClicked(
+      "notes/引用.md",
+      @app.wiki_link_url("设计", "保存流程"),
+    ),
+    services,
+  )
+  let wiki_group = wiki_opened.layout.groups[wiki_opened.layout.active_group]
+  assert_eq(wiki_group.tabs[wiki_group.active].path, "notes/设计.md")
+  match wiki_opened.pending_location {
+    Some(location) => assert_eq(location.path, "notes/设计.md")
+    None => fail("wiki scheme link should resolve to a location")
+  }
 }
 
 ///|

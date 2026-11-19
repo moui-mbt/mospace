@@ -1248,7 +1248,7 @@ fn note_editor(
     },
     @views.spacer(min_length=4.0, weight=1.0),
   ]
-  if !compact {
+  if !compact && !model.note_read_mode {
     toolbar_items.push(
       @views.text_field(
         model.note_find,
@@ -1288,7 +1288,7 @@ fn note_editor(
       style=quiet_button_style(),
       width=if compact { 44.0 } else { 46.0 },
       height=28.0,
-    ),
+    ).disabled(disabled=model.note_read_mode),
   )
   toolbar_items.push(
     @views.button(
@@ -1297,6 +1297,24 @@ fn note_editor(
       variant=Ghost,
       style=quiet_button_style(),
       width=if compact { 44.0 } else { 46.0 },
+      height=28.0,
+    ).disabled(disabled=model.note_read_mode),
+  )
+  toolbar_items.push(
+    @views.button(
+      if model.note_read_mode {
+        "编辑"
+      } else {
+        "阅读"
+      },
+      on_click=ToggleReadMode,
+      variant=if model.note_read_mode { Tonal } else { Ghost },
+      style=if model.note_read_mode {
+        rail_active_style()
+      } else {
+        quiet_button_style()
+      },
+      width=if compact { 48.0 } else { 50.0 },
       height=28.0,
     ),
   )
@@ -1326,31 +1344,35 @@ fn note_editor(
   )
   let inner_width = (width - 72.0).max(240.0)
   let editor_height = (height - 58.0).max(160.0)
-  let editor = @moui_richtext.controlled_markdown_session_editor(
-    session~,
-    selection~,
-    on_transaction=transaction => NoteTransaction(path, transaction),
-    on_command_click=Some(offset => LinkAtOffsetClicked(path, offset)),
-    placeholder="开始记录…",
-    size=@core.Size::new(width=inner_width, height=editor_height),
-    font=ui_font(14.5),
-    foreground=ui_text,
-    placeholder_color=ui_faint,
-    background=@core.Brush::solid(ui_surface),
-    cursor_color=ui_accent,
-    corner_radius=0.0,
-    source_mode=model.note_source_mode,
-    on_selection_change=Some((caret, range) => {
-      match range {
-        Some(value) => NoteSelectionChanged(value.start, value.end)
-        None => NoteSelectionChanged(caret, caret)
-      }
-    }),
-    scroll_request=model.note_scroll_request,
-    visible_viewport_height=editor_height,
-    visible_overscan=320.0,
-    key=Some("note:" + path),
-  )
+  let body = if model.note_read_mode {
+    markdown_pane(path, doc.draft, inner_width, editor_height, "read:")
+  } else {
+    @moui_richtext.controlled_markdown_session_editor(
+      session~,
+      selection~,
+      on_transaction=transaction => NoteTransaction(path, transaction),
+      on_command_click=Some(offset => LinkAtOffsetClicked(path, offset)),
+      placeholder="开始记录…",
+      size=@core.Size::new(width=inner_width, height=editor_height),
+      font=ui_font(14.5),
+      foreground=ui_text,
+      placeholder_color=ui_faint,
+      background=@core.Brush::solid(ui_surface),
+      cursor_color=ui_accent,
+      corner_radius=0.0,
+      source_mode=model.note_source_mode,
+      on_selection_change=Some((caret, range) => {
+        match range {
+          Some(value) => NoteSelectionChanged(value.start, value.end)
+          None => NoteSelectionChanged(caret, caret)
+        }
+      }),
+      scroll_request=model.note_scroll_request,
+      visible_viewport_height=editor_height,
+      visible_overscan=320.0,
+      key=Some("note:" + path),
+    )
+  }
   @views.container(
     @views.column(
       [
@@ -1359,7 +1381,7 @@ fn note_editor(
         @views.row(
           [
             @views.spacer(min_length=0.0, weight=1.0),
-            editor.frame(width=inner_width, height=editor_height),
+            body.frame(width=inner_width, height=editor_height),
             @views.spacer(min_length=0.0, weight=1.0),
           ],
           spacing=0.0,
@@ -1793,6 +1815,34 @@ fn preview_header(path : String, width : Double) -> @core.View[Msg] {
 ///|
 /// Inactive split panes are read-only: the active pane owns selection, edit
 /// transactions and undo history. Clicking a pane's tab makes it active.
+
+///|
+/// Read-only Markdown surface shared by the split reading pane and reading
+/// mode. Wiki links are rewritten into viewer-clickable Markdown links, and the
+/// document sits inside a scroll view so long notes stay readable.
+fn markdown_pane(
+  path : String,
+  source : String,
+  width : Double,
+  height : Double,
+  key_prefix : String,
+) -> @core.View[Msg] {
+  @views.scroll_view(
+    @moui_richtext.markdown_viewer(
+      source=display_source_with_wikilinks(source),
+      size=@core.Size::new(width~, height=0.0),
+      font=ui_font(14.5),
+      foreground=ui_text,
+      background=@core.Brush::solid(ui_surface),
+      on_link_click=Some(target => LinkTargetClicked(path, target)),
+      key=Some(key_prefix + path),
+    ),
+    width~,
+    height~,
+  )
+}
+
+///|
 fn read_only_pane(
   model : AppModel,
   path : String,
@@ -1811,15 +1861,7 @@ fn read_only_pane(
   let inner_width = (width - 24.0).max(160.0)
   let inner_height = (height - 58.0).max(120.0)
   let body = if doc.kind is @domain.Markdown {
-    @moui_richtext.markdown_viewer(
-      source=doc.draft,
-      size=@core.Size::new(width=inner_width, height=inner_height),
-      font=ui_font(14.0),
-      foreground=ui_text,
-      background=@core.Brush::solid(ui_surface),
-      on_link_click=Some(target => LinkTargetClicked(path, target)),
-      key=Some("preview:" + path),
-    )
+    markdown_pane(path, doc.draft, inner_width, inner_height, "preview:")
   } else if doc.kind is @domain.Code {
     let lines = code_lines(path, doc.draft)
     @views.virtual_list(

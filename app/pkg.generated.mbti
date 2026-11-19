@@ -80,6 +80,8 @@ pub fn tag_panel(AppModel, Double, Double) -> @core.View[Msg]
 
 pub fn update(AppModel, Msg, @services.AppServices) -> (AppModel, @core.Effect[Msg])
 
+pub fn wiki_link_url(String, String) -> String
+
 pub fn window_background_color() -> @core.Color
 
 pub fn workspace_tags(@index.SearchIndex) -> Array[TagSummary]
@@ -148,6 +150,7 @@ pub(all) struct AppModel {
   mut hover_key : String
   mut pending_location : @workbench.Location?
   mut note_source_mode : Bool
+  mut note_read_mode : Bool
   mut code_query : String
   mut code_scroll : Double
   mut code_sel_start : Int32
@@ -293,6 +296,7 @@ pub(all) enum Msg {
   ActivateTabInGroup(Int32, String)
   CodeScrolled(Double)
   ToggleSourceMode
+  ToggleReadMode
   ToggleAiPanel
   ProviderEndpointChanged(String)
   ProviderModelChanged(String)

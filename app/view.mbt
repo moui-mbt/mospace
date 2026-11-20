@@ -797,9 +797,12 @@ fn tab_strip(
     ui_background
   }
   // Folding the inspector costs no layout space any more: the toggle lives
-  // at the right end of the tab strip instead of in a separate rail.
+  // at the right end of the tab strip instead of in a separate rail. In a
+  // narrow pane the tab strip gives the slot back to tabs; the activity rail
+  // keeps the same toggle, so no entry point is lost.
   let show_toggle = !model.focus_mode &&
-    group_index == model.layout.groups.length() - 1
+    group_index == model.layout.groups.length() - 1 &&
+    width >= 420.0
   let toggle_label = if model.layout.show_right {
     "隐藏检查器"
   } else {
@@ -855,7 +858,7 @@ fn tab_strip(
     let gaps = (visible_count + 3).to_double() * 4.0
     let slot = (row_width - add_width - toggle_width - 44.0 - gaps) /
       visible_count.to_double()
-    if slot >= 118.0 {
+    if slot >= 104.0 {
       break
     }
     visible_count = visible_count - 1
@@ -929,14 +932,14 @@ fn tab_strip(
     // the close button and the next tab. An empty state marker costs no slot,
     // which gives the title back the eight points it would waste.
     let marker_width = if marker == "" { 0.0 } else { 12.0 }
-    let name_width = (tab_width - 52.0 - marker_width).max(8.0)
+    let name_width = (tab_width - 41.0 - marker_width).max(8.0)
     let label = fit_text(name, fit_budget(name_width - 2.0, 11.5), clean=false)
     let content = @views.row(
       [
         @views.text(
           glyph,
           role=Caption,
-          width=14.0,
+          width=13.0,
           height=20.0,
           align=TextCenter,
         )
@@ -964,7 +967,7 @@ fn tab_strip(
         @views.text(
           "×",
           role=Caption,
-          width=16.0,
+          width=14.0,
           height=20.0,
           align=TextCenter,
         )
@@ -972,9 +975,9 @@ fn tab_strip(
         .foreground(if active { ui_muted } else { ui_faint })
         .on_tap(CloseTabRequested(tab.path)),
       ],
-      spacing=2.0,
+      spacing=1.5,
       align=Center,
-    ).frame(width=(tab_width - 12.0).max(20.0))
+    ).frame(width=(tab_width - 8.0).max(20.0))
     tabs.push(
       @views.container(
         @views.column(
@@ -991,7 +994,7 @@ fn tab_strip(
               corner_radius=1.0,
               padding=0.0,
             ),
-            @views.padding_xy(content, horizontal=6.0, vertical=3.0),
+            @views.padding_xy(content, horizontal=4.0, vertical=3.0),
           ],
           spacing=0.0,
           align=Center,
@@ -1310,16 +1313,24 @@ fn note_editor(
     model.note_find_offsets.length().to_string()
   }
   let compact = width < 620.0
-  // A narrow split pane hides the path and collapses undo/redo into glyphs,
-  // so the rightmost mode button is never clipped by the card edge.
+  // A narrow split pane collapses undo/redo into glyphs so the rightmost mode
+  // button is never clipped. Editing keeps the widest toolbar (basename, two
+  // glyph buttons, two mode buttons), so its threshold stays at 290pt; reading
+  // drops the glyph pair and still has room for the name in a 250pt pane.
   let dense = width < 430.0
+  let dense_path = dense && width >= (if read_mode { 216.0 } else { 290.0 })
   let toolbar_items : Array[@core.View[Msg]] = []
-  if !dense {
+  if !dense || dense_path {
+    let label = if dense {
+      fit_text(file_name_of(path), fit_budget(66.0, 9.5), clean=false)
+    } else {
+      path
+    }
     toolbar_items.push(
       @views.text(
-        path,
+        label,
         role=Caption,
-        width=if compact { 104.0 } else { 138.0 },
+        width=if dense { 72.0 } else if compact { 104.0 } else { 138.0 },
         height=20.0,
         align=TextStart,
       )
@@ -2119,16 +2130,22 @@ fn editor_card(
 ) -> @core.View[Msg] {
   let inner_width = (width - 2.0).max(160.0)
   let pane_height = (height - 41.0).max(160.0)
+  // The strip and the sheet are opaque, so they would paint over the card's
+  // rounded corners. Clip the island's content to the inner radius instead of
+  // shrinking the panes, which keeps the split geometry exact.
   @views.container(
-    @views.column(
-      [
-        tab_strip(model, group_index, inner_width),
-        @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
-        pane_view(model, group_index, inner_width, pane_height).expanded(),
-      ],
-      spacing=0.0,
-      justify=@style.Start,
-    ).frame(width=inner_width, height=(height - 2.0).max(160.0)),
+    @views.rounded_clip(
+      @views.column(
+        [
+          tab_strip(model, group_index, inner_width),
+          @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+          pane_view(model, group_index, inner_width, pane_height).expanded(),
+        ],
+        spacing=0.0,
+        justify=@style.Start,
+      ).frame(width=inner_width, height=(height - 2.0).max(160.0)),
+      radius=9.0,
+    ),
     width~,
     height~,
     background=ui_surface,

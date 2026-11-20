@@ -207,3 +207,18 @@
 | 回归测试 | completed | `moon check --target native --deny-warn` 0/0；`moon test --target native` 142/142；`moon build --target native` 成功；`MOUI_FIRST_FRAME_EXIT=1` 首帧退出 0 |
 | 截图 | completed | 9 张 2560×1600 实机窗口截图重新生成：工作台、文件图标、链接检查器、收起检查器、专注、命令面板、快速打开、阅读、阅读入口 |
 | 待复核 | pending | 链接 hover 光标形状、触控板双指手势、Windows/Linux 未验收；vendor 分叉升级上游时需重新对齐补丁 |
+
+## 2026-11-20 窄窗口密度与编辑岛圆角
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 编辑岛圆角 | completed | `editor_card` 在 10pt 外框内套 `@views.rounded_clip(radius=9.0)`，把 40pt 标签条 + 分隔线 + 正文一起裁进圆角；`container` 只画背景/边框、不裁剪子节点，此前标签条与正文的纯色背景把四角盖成方角；960×760 实机截取四个角均为平滑四分之一圆 |
+| 标签条密度 | completed | 标签最小槽宽 118→104pt（低于下限就收起一个标签）；字形 14→13pt、关闭 `×` 16→14pt、名字预算改为 `tab_width - 41pt`、行距 1.5pt、内边距 4pt；250pt 栏内 `研究记录.md` 仍完整可读 |
+| 标签条 `▤` 让位 | completed | 栏宽 <420pt 时不渲染标签条右端 `▤`，槽位还给标签；960pt 分栏（单栏 ≈250pt）截图无 `▤`，活动栏的 `▤` 仍在 |
+| 编辑工具条三档 | completed | 620pt 以下 `compact` 去查找；430pt 以下 `dense` 只留基名 + `↶ ↷` 字形 + 阅读/源码；`dense_path` 编辑 ≥290pt、阅读 ≥216pt 才显示基名（`fit_text(file_name_of(path))`，72pt 宽）；250pt 编辑栏实测无基名、最右按钮不裁切 |
+| 窄窗口实机复核 | completed | 960×760、位置 (320,78)、侧栏收起、分栏两栏 ≈250pt：非活动栏 `README.md` +「只读预览」，活动栏为 dense 工具条；检查器停在「链接」页 |
+| 阅读 / WYSIWYG 一致 | completed | 窄栏仍为 15pt + 680pt measure；阅读态直接点击 WikiLink 跳转的结论沿用上一节的真机复验 |
+| 回归测试 | completed | `moon fmt` / `moon info` 退出 0；`moon check --target native --deny-warn` 0/0；`moon test --target native` 142/142；`moon build --target native` 退出 0；`git diff --check` 退出 0 |
+| 截图 | completed | `docs/screenshots/mospace-narrow.png`：960×760 窗口、2× 采集，1920×1520 |
+| 最小窗口 | completed | macOS 标题栏把窗口宽度钳在 960pt：请求 860/800/700/600 均得到 960；未宣称更窄布局 |
+| 待复核 | pending | 小于 960pt 的窗口由系统钳制、无法实机取证；极窄 `‹ ›` 翻页未逐张点击；Windows/Linux 未验收 |

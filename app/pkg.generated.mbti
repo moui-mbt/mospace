@@ -251,6 +251,7 @@ pub(all) enum Msg {
   SplitRequested
   CloseSplitRequested
   ToggleSidebar
+  ToggleInspector
   ToggleFocusMode
   SearchChanged(String)
   SearchOpenFirst

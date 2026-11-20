@@ -33,6 +33,7 @@ test "shortcut labels cover primary, control and alt bindings" {
   assert_eq(primary_shortcut("p", shift=true).display(), "⌘⇧P")
   assert_eq(control_shortcut("Tab", shift=true).display(), "Ctrl+Shift+Tab")
   assert_eq(alt_shortcut("ArrowLeft").display(), "Alt+←")
+  assert_eq(primary_alt_shortcut("i").display(), "⌘⌥I")
 }
 
 ///|

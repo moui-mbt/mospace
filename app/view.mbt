@@ -742,6 +742,12 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           model.layout.groups.length() > 1,
           "拆分编辑区",
         ),
+        rail_item(
+          "▤",
+          ToggleInspector,
+          model.layout.show_right,
+          "显示或隐藏检查器",
+        ),
         rail_item("⟳", RefreshRequested, false, "刷新工作空间"),
         @views.spacer(min_length=6.0, weight=1.0),
         rail_item("AI", ToggleAiPanel, model.inspector_tab is Ai, "AI 助手"),

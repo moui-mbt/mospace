@@ -48,7 +48,7 @@ moon test --target native
 
 结果（最后一次完整运行）：
 
-- 135 项测试通过，0 失败（含 opt-in 的本地 AI HTTP 探针；默认无 env 时跳过）。
+- 136 项测试通过，0 失败（含 opt-in 的本地 AI HTTP 探针；默认无 env 时跳过）。
 - 覆盖：
   - 路径规范化、越界拒绝、相对链接计算、百分号编解码。
   - 资源分类、内容 revision、工作空间忽略规则。
@@ -60,7 +60,7 @@ moon test --target native
   - 重命名计划、移动笔记相对链接、引用事务、过期快照拒绝。
   - AI 会话取消/迟到事件、引用校验、上下文预算、provider 请求形状、提案 revision 校验。
   - 工作台文档 Store、标签、每标签编辑/阅读视图、分栏、布局 JSON、导航历史。
-  - app 模型选择文件、草稿更新、provider 状态、分栏/AI 开关、链接跳转/失效/歧义提示、回收站列表/恢复/清空与两次确认。
+  - app 模型选择文件、草稿更新、provider 状态、分栏/AI 开关、链接跳转/失效/歧义提示、回收站列表/恢复/清空与两次确认、检查器显隐与自动展开。
 
 ### macOS 真实交互
 
@@ -358,7 +358,40 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
   3. `⌘⇧P` 打开命令面板（此前后合成按键无法打开），面板列出 30 项命令，「快速打开文件」显示 `⌘P`、「命令面板」显示 `⌘⇧P`。
   4. `⌘⇧R` 切换阅读模式：标签条出现 `阅`，工具栏收敛为「编辑 / 源码」，正文按 680pt 行宽重排，状态栏显示阅读模式说明；再次按下回到编辑态。
 - 截图：`docs/screenshots/mospace-focus.png` 由实机专注模式窗口截取（不进入其他应用前台）。
-- 已知缺口：专注模式是进程内临时状态，重启后回到上次保存的布局（有意设计）；仍无程序化焦点 API；真实鼠标矩阵未覆盖。
+- 已知缺口：专注模式是进程内临时状态，重启后回到上次保存的布局（有意设计）；检查器显隐已独立持久化，见下一节。仍无程序化焦点 API；真实鼠标矩阵未覆盖。
+
+## 2026-11-20 检查器显隐与重启恢复
+
+目标：给检查器一个可持久化的收起/展开入口，并借一次跨进程重启验证布局字段恢复。
+
+命令（窗口 1280×800，工作空间 `/tmp/mospace-demo`）：
+
+```sh
+moon fmt
+moon info
+moon check --target native --deny-warn
+moon test --target native
+moon build --target native
+MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mospace-demo
+```
+
+结果：
+
+- `moon check --target native --deny-warn`：0 warnings / 0 errors。
+- `moon test --target native`：136 项通过、0 失败（本轮新增 1 项，另补既有快捷键断言）。
+- `moon build --target native`：通过，仅余 linker `input verification failed` 提示。
+- 首帧 smoke：退出码 0，输出 `macOS renderer presented first frame; exiting by request; title=MoSpace`。
+- 新增自动化覆盖：
+  - `inspector visibility toggles and reopens from inspector commands`：默认 `show_right=true`；`ToggleInspector` 收起后为 false、状态「检查器已隐藏，⌘⌥I 恢复。」；再次切换为 true、状态「已显示检查器。」；隐藏时 `SetInspectorTab(Trash)` 先展开再切页；隐藏时 `ToggleAiPanel` 打开 AI 而不是误切到链接页。
+  - 既有快捷键标签测试补 `primary_alt_shortcut("i").display() == "⌘⌥I"`，确认 primary+alt 组合会显示修饰键。
+- 真机交互（窗口捕获用 `screencapture -x -o -l <window-id>`，不抢焦点）：
+  1. 在 MoSpace 窗口内合成 `⌘⌥I`：检查器整栏收起，编辑区占满整宽，状态栏显示「检查器已隐藏，⌘⌥I 恢复。」，活动栏 `▤` 取消激活态。
+  2. `defaults read macos.exe 'mospace:layout:/tmp/mospace-demo'` 中 `show_right` 为 `false`；截图 `docs/screenshots/mospace-inspector-hidden.png`。
+  3. 结束进程后重新启动同一工作空间：检查器仍保持收起，活动标签恢复为 `研究记录.md`，`产品设计.md` 标签仍显示 `阅` 阅读标记。这是布局 JSON 跨进程恢复的首次端到端证据。
+  4. 用 AX 点击活动栏「显示或隐藏检查器」（`button 13 of group 1 of window 1`）：检查器重新出现，状态「已显示检查器。」。
+  5. 再次收起后，用 AX 点击「AI 助手」（`button 15`）：检查器展开并停在 AI 页，状态同为「已显示检查器。」，不会把 AI 入口误切到链接页；`defaults` 中 `show_right` 回到 `true`。
+- 截图：`docs/screenshots/mospace-inspector-hidden.png` 由实机窗口截取。
+- 已知缺口：真实鼠标点击活动栏 `▤` 未单独复核（本轮用 AX 点击）；分栏比例、窗口尺寸和滚动位置未随重启逐一验证；检查器按钮没有可见 tooltip，入口可发现性仍依赖图标语义与命令面板。
 
 ## 已实现但未完成全量验收
 
@@ -368,7 +401,7 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - **文件监视**：已实现事件合并状态机，但未接平台 watcher；当前依赖手动刷新和重新打开目录。
 - **笔记查找/历史**：已接入 `MarkdownDocumentSession`，查找匹配数/选区/滚动与每文档撤销重做已通过模型测试；真实 UI 的撤销/重做与选区视觉高亮尚未人工逐项复核。
 - **UI 保存路径**：窗口保存已改为同目录临时文件 + 原子 rename，并保留磁盘 revision 冲突检查；单元测试与真实 UI 保存均验证。
-- **布局恢复**：已实现 JSON 序列化与 settings 读写接线，标签的编辑/阅读视图也随布局保存；跨进程重启的整窗恢复仍未做端到端运行验证（视图状态仅有 JSON 往返与重开测试）。
+- **布局恢复**：已实现 JSON 序列化与 settings 读写接线，标签的编辑/阅读视图也随布局保存；2026-11-20 已做一次跨进程重启验证：`show_right=false`、活动标签 `研究记录.md` 与 `产品设计.md` 的 `note-read` 均恢复（见「检查器显隐与重启恢复」）。分栏比例、窗口尺寸与滚动位置仍未逐一复核。
 - **阅读模式**：按标签保存编辑/阅读视图，阅读行宽 680pt、字号 15pt；阅读切换先后用 AX 点击与 ⌘⇧R 实机验证；`⌘⇧R` 此前不触发的原因是 Shift 键位注册缺陷，已在「专注模式与 Shift 快捷键」一节修复；阅读内链接点击未做真实鼠标复核。
 - **链接跳转**：编辑器 ⌘/Ctrl+点击、阅读模式与分栏只读栏的 WikiLink / Markdown 点击已接入；编辑预览态仍由 RichText 会话编辑器承载，WikiLink 在其中按纯文本渲染（依赖的解析器不产出 WikiLink 节点），失效/歧义链接仅状态栏提示，无悬浮预览。
 - **表格内链接偏移**：段落、标题、列表项、引用内的内联 span 已重算为文档绝对偏移并有回归测试；`mizchi/markdown` 0.8.4 的表格单元格不携带绝对 span，表格内 WikiLink 的反链上下文仍按表格块起点近似，需要在提取阶段自行扫描单元格文本才能精确到字符。

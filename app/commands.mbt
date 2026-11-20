@@ -20,6 +20,11 @@ fn control_shortcut(key : String, shift~ : Bool = false) -> ShortcutSpec {
 }
 
 ///|
+fn primary_alt_shortcut(key : String) -> ShortcutSpec {
+  { key, shift: false, alt: true, primary: true, control_only: false, }
+}
+
+///|
 fn alt_shortcut(key : String) -> ShortcutSpec {
   { key, shift: false, alt: true, primary: false, control_only: false, }
 }
@@ -40,7 +45,10 @@ fn key_display(key : String) -> String {
 pub fn ShortcutSpec::display(self : ShortcutSpec) -> String {
   let key = key_display(self.key)
   if self.primary {
-    "⌘" + (if self.shift { "⇧" } else { "" }) + key.to_upper()
+    "⌘" +
+    (if self.shift { "⇧" } else { "" }) +
+    (if self.alt { "⌥" } else { "" }) +
+    key.to_upper()
   } else if self.control_only {
     "Ctrl+" + (if self.shift { "Shift+" } else { "" }) + key
   } else if self.alt {
@@ -163,6 +171,13 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       group: "视图",
       shortcut: Some(primary_shortcut("b")),
       message: ToggleSidebar,
+    },
+    {
+      id: "toggle-inspector",
+      label: "显示 / 隐藏检查器",
+      group: "视图",
+      shortcut: Some(primary_alt_shortcut("i")),
+      message: ToggleInspector,
     },
     {
       id: "toggle-source",

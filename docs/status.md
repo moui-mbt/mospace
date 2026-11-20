@@ -7,7 +7,7 @@
 | A00 基础验证 | partial | 依赖锁定 MoUI 0.6.2、RichText 0.6.2、`mizchi/markdown` 0.8.4；`moon check/build` 通过；macOS 首帧与真实交互通过；许可清单见 `NOTICE.md` | Windows/Linux 按用户决定暂不测试；SQLite 未验证；模型传输仅完成请求形状测试，未真实请求；三端 IME/无障碍矩阵未建立 |
 | A01 领域与交互契约 | completed | `domain/` 路径、资源、revision、链接、标题 slug、工作空间策略；相关测试通过 | — |
 | A02 文件与恢复 | partial | 严格 UTF-8/BOM/CRLF、冲突判定、原子写（异步与同步路径均测试通过）、目录策略、回收站列表/恢复/清空（冲突自动改名）、草稿/操作 journal、watch 合并状态机；真实 UI 保存已验证原子替换 | 平台 watcher 未接线；真实窗口内点击恢复/清空按钮尚未人工复核 |
-| A03 工作台 | partial | 文档 Store、单资源唯一缓冲、标签、两个编辑组、每标签视图状态、树、导航历史、布局 JSON 与 settings 读写 | 布局跨重启恢复只做了 JSON 往返与视图状态恢复测试，未做整窗端到端运行验证；标签条视觉已完成，鼠标切换标签未人工复核 |
+| A03 工作台 | partial | 文档 Store、单资源唯一缓冲、标签、两个编辑组、每标签视图状态、树、导航历史、布局 JSON 与 settings 读写；2026-11-20 实测重启恢复检查器收起状态、活动标签与每标签阅读视图 | 分栏比例、窗口尺寸与滚动位置等整窗几何未逐一复核；标签条视觉已完成，鼠标切换标签未人工复核 |
 | A04 笔记与代码 Viewer | partial | Markdown 编辑/阅读、`MarkdownDocumentSession` 事务、每文档历史、笔记查找与选择定位、代码只读查看、按扩展名选择高亮、行号；macOS 真实验证：代码查找/选择复制、笔记查找“保存”得到 1/1、笔记编辑后原子保存 | 大文件/长文窗口化、IME/emoji、性能未验收；笔记查找的选区视觉高亮未人工复核 |
 | A05 索引与搜索 | partial | CST 提取（wikilinks、span、frontmatter）、全库启动索引、草稿覆盖、中文子串搜索、路径/类型/标签过滤、快速打开、反链/断链；测试通过 | 搜索在 UI 线程同步执行；查询取消与旧 revision 丢弃未实现；SQLite/FTS5 未验证 |
 | A06 双链与引用事务 | partial | 链接解析/歧义/断链、反链/出链 UI、编辑区 ⌘/Ctrl+点击与阅读视图 WikiLink/Markdown 链接跳转、标题锚点定位、rename/move 计划、最小 destination 补丁、预检、journal、失败回滚；核心与 app 测试通过；重命名 UI 已接线 | `[[` 自动补全未实现；失效/歧义仅状态栏提示；真实鼠标链接跳转未人工复核；rename UI 未做端到端人工验证；外部 rename 识别未实现 |
@@ -177,4 +177,17 @@
 | 回归测试 | completed | 新增「focus mode hides columns without rewriting the saved layout」「shifted shortcuts also register the uppercase key macOS reports」；`moon test --target native` 135 项通过 |
 | 截图 | completed | `docs/screenshots/mospace-focus.png` 由窗口级实机截取 |
 | 专注持久化 | deferred | 有意不写布局设置；重启后回到上次保存的三栏布局 |
-| 检查器显隐入口 | pending | 视图已尊重 `show_right`，但界面尚无独立按钮切换检查器显隐 |
+| 检查器显隐入口 | completed | 活动栏 `▤`、⌘⌥I 与命令面板「显示 / 隐藏检查器」接线；`ToggleInspector` 写 `show_right`；命令面板页签命令/打开 AI 自动展开（本轮完成） |
+
+## 2026-11-20 检查器显隐与重启恢复
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 检查器折叠 | completed | `ToggleInspector` 翻转 `layout.show_right`；活动栏 `▤`、`⌘⌥I`、命令面板三个入口共用同一消息 |
+| 状态文案 | completed | 收起显示「检查器已隐藏，⌘⌥I 恢复。」；展开显示「已显示检查器。」 |
+| 自动展开 | completed | 命令面板页签命令（`SetInspectorTab`）在隐藏时先展开再切页；`ToggleAiPanel` 隐藏时直接打开 AI，不会误切到链接页 |
+| 快捷键 | completed | `primary_alt_shortcut("i")` 注册 `⌘⌥I`；`ShortcutSpec::display` 支持 primary+alt；单测断言 `⌘⌥I` |
+| 布局持久化 | completed | `defaults read macos.exe 'mospace:layout:/tmp/mospace-demo'` 得到 `show_right=false`；重启后检查器仍收起、活动标签 `研究记录.md` 与 `产品设计.md` 的阅读视图均恢复 |
+| 回归测试 | completed | `moon check --target native --deny-warn` 0/0；`moon test --target native` 136 项通过 |
+| 截图 | completed | `docs/screenshots/mospace-inspector-hidden.png` 由实机窗口截取 |
+| 整窗几何恢复 | pending | 分栏比例、窗口尺寸与滚动位置未逐一复核 |

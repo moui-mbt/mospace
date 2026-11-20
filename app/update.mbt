@@ -14,6 +14,7 @@ pub(all) enum Msg {
   SplitRequested
   CloseSplitRequested
   ToggleSidebar
+  ToggleInspector
   ToggleFocusMode
   SearchChanged(String)
   SearchOpenFirst
@@ -1147,6 +1148,18 @@ pub fn update(
       model.layout.show_left = !model.layout.show_left
       (model, layout_effect(model, services))
     }
+    ToggleInspector => {
+      model.layout.show_right = !model.layout.show_right
+      model.set_status(
+        if model.layout.show_right {
+          "已显示检查器。"
+        } else {
+          "检查器已隐藏，⌘⌥I 恢复。"
+        },
+        false,
+      )
+      (model, layout_effect(model, services))
+    }
     ToggleFocusMode => {
       // Focus mode is a transient view state: it hides the rail and both
       // columns without rewriting the saved layout, so relaunching returns
@@ -1358,6 +1371,12 @@ pub fn update(
     PrevTabRequested => (model, activate_relative_tab(model, -1, services))
     SetInspectorTab(tab) => {
       model.inspector_tab = tab
+      // Picking an inspector page is also a request to see it: palette
+      // commands such as 「显示回收站」 must reveal a hidden inspector.
+      if !model.layout.show_right {
+        model.layout.show_right = true
+        model.set_status("已显示检查器。", false)
+      }
       model.layout.show_ai = tab is Ai
       model.trash_confirm_empty = false
       if tab is Ai && model.layout.right_width < 360.0 {
@@ -1731,13 +1750,20 @@ pub fn update(
       }
     }
     ToggleAiPanel => {
-      let next = if model.inspector_tab is Ai {
+      // A hidden inspector cannot be toggled off, so the first press always
+      // opens the AI page instead of flipping it back to Links.
+      let hidden = !model.layout.show_right
+      let next = if model.inspector_tab is Ai && !hidden {
         InspectorTab::Links
       } else {
         InspectorTab::Ai
       }
       model.inspector_tab = next
       model.layout.show_ai = next is Ai
+      if hidden {
+        model.layout.show_right = true
+        model.set_status("已显示检查器。", false)
+      }
       if next is Ai && model.layout.right_width < 360.0 {
         model.layout = model.layout.resize_right(380.0)
       }

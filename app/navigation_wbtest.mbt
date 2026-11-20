@@ -272,6 +272,40 @@ test "focus mode hides columns without rewriting the saved layout" {
 }
 
 ///|
+test "inspector visibility toggles and reopens from inspector commands" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  assert_true(model.layout.show_right)
+  let command = find_app_command(app_commands(model), "toggle-inspector")
+  match command {
+    Some(command) => assert_eq(command.shortcut.unwrap().display(), "⌘⌥I")
+    None => assert_true(false)
+  }
+  let (hidden, _) = update(model, ToggleInspector, services)
+  assert_false(hidden.layout.show_right)
+  assert_eq(hidden.status, "检查器已隐藏，⌘⌥I 恢复。")
+  let (shown, _) = update(hidden, ToggleInspector, services)
+  assert_true(shown.layout.show_right)
+  assert_eq(shown.status, "已显示检查器。")
+  let (hidden_again, _) = update(shown, ToggleInspector, services)
+  assert_false(hidden_again.layout.show_right)
+  // A palette command that selects an inspector page must reveal the panel.
+  let (revealed, _) = update(
+    hidden_again,
+    SetInspectorTab(InspectorTab::Trash),
+    services,
+  )
+  assert_true(revealed.layout.show_right)
+  assert_true(revealed.inspector_tab is Trash)
+  assert_eq(revealed.status, "已显示检查器。")
+  // The AI rail button is a second path back to a hidden inspector.
+  let (ai_revealed, _) = update(hidden_again, ToggleAiPanel, services)
+  assert_true(ai_revealed.layout.show_right)
+  assert_true(ai_revealed.inspector_tab is Ai)
+  assert_eq(ai_revealed.status, "已显示检查器。")
+}
+
+///|
 test "closing a split merges both groups' tabs" {
   let model = navigation_test_model()
   let services = @services.AppServices::unavailable()

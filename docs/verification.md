@@ -48,7 +48,7 @@ moon test --target native
 
 结果（最后一次完整运行）：
 
-- 133 项测试通过，0 失败（含 opt-in 的本地 AI HTTP 探针；默认无 env 时跳过）。
+- 135 项测试通过，0 失败（含 opt-in 的本地 AI HTTP 探针；默认无 env 时跳过）。
 - 覆盖：
   - 路径规范化、越界拒绝、相对链接计算、百分号编解码。
   - 资源分类、内容 revision、工作空间忽略规则。
@@ -324,8 +324,41 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
   2. 阅读面板：工具栏收敛为「编辑 / 源码」，撤销/重做与查找隐藏；标签条右侧出现强调色 `阅` 标记；状态栏显示「阅读模式：正文按阅读行宽排版，链接可跳转。」。
   3. 正文按 680pt 行宽、15pt 字号排版；滚动到底部时 `参见 研究记录 与 索引与搜索。` 以强调色链接呈现，可直接点击。
   4. 截图：`docs/screenshots/mospace-reading.png`（阅读行宽与链接）、`docs/screenshots/mospace-reading-top.png`（「编辑」入口与 `阅` 标记）。
-- 快捷键说明：本轮用合成 `⌘⇧R` keystroke 未能触发切换，改用 AX 点击完成实机切换；快捷键仍在 `commands.mbt` 命令目录与单测中覆盖，真实键盘尚未复核。
+- 快捷键说明：本轮用合成 `⌘⇧R` keystroke 未能触发切换，改用 AX 点击完成实机切换；快捷键仍在 `commands.mbt` 命令目录与单测中覆盖，真实键盘尚未复核。根因与修复见下一节「专注模式与 Shift 快捷键」。
 - 未覆盖：阅读模式内的真实鼠标链接点击、布局跨进程重启的整窗恢复、Windows/Linux。
+
+## 2026-11-20 专注模式与 Shift 快捷键
+
+目标：补一个不写入布局的临时专注视图，并修复所有 ⌘⇧ 组合静默失效的问题。
+
+命令（窗口 1280×800，工作空间 `/tmp/mospace-demo`）：
+
+```sh
+moon fmt
+moon info
+moon check --target native --deny-warn
+moon test --target native
+moon build --target native
+MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mospace-demo
+```
+
+结果：
+
+- `moon check --target native --deny-warn`：0 warnings / 0 errors。
+- `moon test --target native`：135 项通过、0 失败（本轮新增 2 项）。
+- `moon build --target native`：通过，仅余 linker `input verification failed` 提示。
+- 首帧 smoke：退出码 0，输出 `macOS renderer presented first frame; exiting by request; title=MoSpace`。
+- 新增自动化覆盖：
+  - `focus mode hides columns without rewriting the saved layout`：默认 `focus_mode=false`、左右栏均为 true；`ToggleFocusMode` 隐藏两栏、状态栏与命令标签改为退出文案，但 `layout.show_left/show_right` 不变；再次切换恢复「已退出专注模式。」，布局仍未改写。
+  - `shifted shortcuts also register the uppercase key macOS reports`：命令目录中「专注模式」同时有 `d`/`D`，「切换阅读模式」同时有 `r`/`R`；`shifted_key_variant("d") == Some("D")`，`"/"` 与 `"Tab"` 返回 `None`。
+- Shift 快捷键根因：MoUI 的 `KeyboardShortcut::matches` 对按键文本做精确比较，而 macOS `charactersIgnoringModifiers` 对 Shift+字母返回大写（`D`/`R`/`P`）。命令目录此前只注册小写键，导致 ⌘⇧P、⌘⇧R、⌘⇧D 全部静默失效。修复方式是在 `app_program_commands` 中为单个小写字母补注册大写变体，标点与功能键不重复注册。
+- 真机交互（`/tmp/mospace-demo`，窗口捕获用 `screencapture -x -o -l <window-id>`，不抢焦点）：
+  1. `⌘⇧D` 进入专注模式：48pt 活动栏、文件栏和检查器同时收起，编辑纸面在窗口内居中（约 1008pt），顶栏按钮变为带描边的「退出专注」，状态栏显示「专注模式：文件栏与检查器已隐藏，⌘⇧D 退出。」。
+  2. 再次 `⌘⇧D` 退出：三栏恢复，状态栏显示「已退出专注模式。」；布局设置没有被专注切换改写。
+  3. `⌘⇧P` 打开命令面板（此前后合成按键无法打开），面板列出 30 项命令，「快速打开文件」显示 `⌘P`、「命令面板」显示 `⌘⇧P`。
+  4. `⌘⇧R` 切换阅读模式：标签条出现 `阅`，工具栏收敛为「编辑 / 源码」，正文按 680pt 行宽重排，状态栏显示阅读模式说明；再次按下回到编辑态。
+- 截图：`docs/screenshots/mospace-focus.png` 由实机专注模式窗口截取（不进入其他应用前台）。
+- 已知缺口：专注模式是进程内临时状态，重启后回到上次保存的布局（有意设计）；仍无程序化焦点 API；真实鼠标矩阵未覆盖。
 
 ## 已实现但未完成全量验收
 
@@ -336,7 +369,7 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - **笔记查找/历史**：已接入 `MarkdownDocumentSession`，查找匹配数/选区/滚动与每文档撤销重做已通过模型测试；真实 UI 的撤销/重做与选区视觉高亮尚未人工逐项复核。
 - **UI 保存路径**：窗口保存已改为同目录临时文件 + 原子 rename，并保留磁盘 revision 冲突检查；单元测试与真实 UI 保存均验证。
 - **布局恢复**：已实现 JSON 序列化与 settings 读写接线，标签的编辑/阅读视图也随布局保存；跨进程重启的整窗恢复仍未做端到端运行验证（视图状态仅有 JSON 往返与重开测试）。
-- **阅读模式**：按标签保存编辑/阅读视图，阅读行宽 680pt、字号 15pt；阅读切换已用 AX 点击实机验证，但 ⌘⇧R 合成按键未触发、阅读内链接点击未做真实鼠标复核。
+- **阅读模式**：按标签保存编辑/阅读视图，阅读行宽 680pt、字号 15pt；阅读切换先后用 AX 点击与 ⌘⇧R 实机验证；`⌘⇧R` 此前不触发的原因是 Shift 键位注册缺陷，已在「专注模式与 Shift 快捷键」一节修复；阅读内链接点击未做真实鼠标复核。
 - **链接跳转**：编辑器 ⌘/Ctrl+点击、阅读模式与分栏只读栏的 WikiLink / Markdown 点击已接入；编辑预览态仍由 RichText 会话编辑器承载，WikiLink 在其中按纯文本渲染（依赖的解析器不产出 WikiLink 节点），失效/歧义链接仅状态栏提示，无悬浮预览。
 - **表格内链接偏移**：段落、标题、列表项、引用内的内联 span 已重算为文档绝对偏移并有回归测试；`mizchi/markdown` 0.8.4 的表格单元格不携带绝对 span，表格内 WikiLink 的反链上下文仍按表格块起点近似，需要在提取阶段自行扫描单元格文本才能精确到字符。
 - **回收站**：服务层与检查器第 4 页签已完成列表、恢复（冲突自动 `-1`、`-2`）、两次确认清空；真实窗口内点击按钮尚未人工复核。

@@ -36,6 +36,24 @@ test "shortcut labels cover primary, control and alt bindings" {
 }
 
 ///|
+test "shifted shortcuts also register the uppercase key macOS reports" {
+  let commands = app_program_commands(command_test_model())
+  let focus_keys = commands
+    .filter(entry => entry.command().label == "专注模式")
+    .map(entry => entry.command().shortcut.unwrap().key)
+  let reading_keys = commands
+    .filter(entry => entry.command().label == "切换阅读模式")
+    .map(entry => entry.command().shortcut.unwrap().key)
+  assert_true(focus_keys.contains("d"))
+  assert_true(focus_keys.contains("D"))
+  assert_true(reading_keys.contains("r"))
+  assert_true(reading_keys.contains("R"))
+  assert_eq(shifted_key_variant("d"), Some("D"))
+  assert_eq(shifted_key_variant("/"), None)
+  assert_eq(shifted_key_variant("Tab"), None)
+}
+
+///|
 test "program commands keep only palette navigation while it is open" {
   let model = command_test_model()
   let closed = app_program_commands(model).length()

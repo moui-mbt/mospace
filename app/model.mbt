@@ -228,6 +228,9 @@ pub(all) struct AppModel {
   mut trash_entries : Array[@filesystem.TrashEntry]
   mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
+  /// Transient distraction-free view. Not persisted: leaving the desktop
+  /// session always returns to the workspace layout saved on disk.
+  mut focus_mode : Bool
 }
 
 ///|
@@ -291,6 +294,7 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     trash_entries: [],
     trash_confirm_empty: false,
     layout_loaded: false,
+    focus_mode: false,
   }
 }
 

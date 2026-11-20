@@ -1370,9 +1370,17 @@ fn note_editor(
   let editor_height = (height - 58.0).max(160.0)
   // Motty-like reading measure: a wide window keeps the text column near a
   // comfortable line length instead of stretching lines across the pane.
-  let read_width = if read_mode { inner_width.min(680.0) } else { inner_width }
+  // Focus mode applies the same idea to editing so a distraction-free window
+  // does not turn every paragraph into a 1000pt line.
+  let body_width = if read_mode {
+    inner_width.min(680.0)
+  } else if model.focus_mode {
+    inner_width.min(760.0)
+  } else {
+    inner_width
+  }
   let body = if read_mode {
-    markdown_pane(path, doc.draft, read_width, editor_height, "read:", 15.0)
+    markdown_pane(path, doc.draft, body_width, editor_height, "read:", 15.0)
   } else {
     @moui_richtext.controlled_markdown_session_editor(
       session~,
@@ -1408,7 +1416,7 @@ fn note_editor(
         @views.row(
           [
             @views.spacer(min_length=0.0, weight=1.0),
-            body.frame(width=read_width, height=editor_height),
+            body.frame(width=body_width, height=editor_height),
             @views.spacer(min_length=0.0, weight=1.0),
           ],
           spacing=0.0,
@@ -2233,6 +2241,24 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           padding=0.0,
         ),
         @views.button(
+          if model.focus_mode {
+            "退出专注"
+          } else {
+            "专注"
+          },
+          on_click=ToggleFocusMode,
+          variant=if model.focus_mode { Outline } else { Ghost },
+          style=quiet_button_style(),
+          width=72.0,
+          height=30.0,
+        ).accessibility_label(
+          if model.focus_mode {
+            "退出专注模式"
+          } else {
+            "进入专注模式"
+          },
+        ),
+        @views.button(
           "新建",
           on_click=NewNoteRequested,
           variant=Tonal,
@@ -2442,17 +2468,23 @@ pub fn root(
 ) -> @core.View[Msg] {
   let main_height = (viewport_height - 48.0 - 26.0 - 2.0).max(240.0)
   let gutter = 8.0
-  let show_left = model.layout.show_left
-  let right_panel_width = inspector_width(model)
+  let focus = model.focus_mode
+  let show_rail = !focus
+  let show_left = model.layout.show_left && !focus
+  let show_right = model.layout.show_right && !focus
+  let rail_width = if show_rail { 48.0 } else { 0.0 }
+  let right_panel_width = if show_right { inspector_width(model) } else { 0.0 }
   let left_desired = if show_left { model.layout.left_width } else { 0.0 }
   let left_gutter = if show_left { gutter } else { 0.0 }
-  let right_gutter = gutter
+  let right_gutter = if show_right { gutter } else { 0.0 }
   // Keep at least 320pt for the editor. When the window is too narrow for the
   // requested side widths, scale both columns instead of pushing the center
   // off-screen.
-  let side_budget = (viewport_width - 48.0 - left_gutter - right_gutter - 320.0).max(
-    360.0,
-  )
+  let side_budget = (viewport_width -
+  rail_width -
+  left_gutter -
+  right_gutter -
+  320.0).max(360.0)
   let side_total = left_desired + right_panel_width
   let side_scale = if side_total > side_budget {
     side_budget / side_total
@@ -2462,27 +2494,42 @@ pub fn root(
   let left_width = left_desired * side_scale
   let right_width = right_panel_width * side_scale
   let center_width = (viewport_width -
-  48.0 -
+  rail_width -
   left_width -
   left_gutter -
   right_width -
   right_gutter).max(320.0)
-  let main_children : Array[@core.View[Msg]] = [
-    activity_rail(model, main_height),
-  ]
+  // Focus mode drops the rail and both columns, then centres a single sheet
+  // capped at a comfortable measure so text does not run edge to edge.
+  let focus_width = (viewport_width - 48.0).min(1040.0).max(320.0)
+  let main_children : Array[@core.View[Msg]] = []
+  if show_rail {
+    main_children.push(activity_rail(model, main_height))
+  }
   if show_left {
     main_children.push(sidebar(model, left_width, main_height))
     main_children.push(
       resize_handle(model, ResizeTarget::ResizeLeft, 0.0, main_height),
     )
   }
-  main_children.push(editor_workspace(model, center_width, main_height))
-  if right_gutter > 0.0 {
+  if focus {
+    main_children.push(@views.spacer(min_length=0.0, weight=1.0))
+    main_children.push(
+      editor_workspace(model, focus_width, main_height).frame(
+        width=focus_width,
+        height=main_height,
+      ),
+    )
+    main_children.push(@views.spacer(min_length=0.0, weight=1.0))
+  } else {
+    main_children.push(editor_workspace(model, center_width, main_height))
+  }
+  if show_right {
     main_children.push(
       resize_handle(model, ResizeTarget::ResizeRight, 0.0, main_height),
     )
+    main_children.push(inspector(model, right_width, main_height))
   }
-  main_children.push(inspector(model, right_width, main_height))
   let main = @views.row(main_children, spacing=0.0, align=@style.Stretch).frame(
     width=viewport_width,
     height=main_height,

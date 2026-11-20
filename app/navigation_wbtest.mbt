@@ -242,6 +242,36 @@ test "reading mode is per pane and survives reopening and restart" {
 }
 
 ///|
+test "focus mode hides columns without rewriting the saved layout" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  assert_false(model.focus_mode)
+  assert_true(model.layout.show_left)
+  assert_true(model.layout.show_right)
+  let (focused, _) = update(model, ToggleFocusMode, services)
+  assert_true(focused.focus_mode)
+  // Transient: the saved layout keeps the user's column choices, so the next
+  // launch still opens the workspace they configured.
+  assert_true(focused.layout.show_left)
+  assert_true(focused.layout.show_right)
+  assert_eq(
+    focused.status,
+    "专注模式：文件栏与检查器已隐藏，⌘⇧D 退出。",
+  )
+  let mut focus_label = ""
+  for command in app_commands(focused) {
+    if command.id == "focus-mode" {
+      focus_label = command.label
+    }
+  }
+  assert_eq(focus_label, "退出专注模式")
+  let (restored, _) = update(focused, ToggleFocusMode, services)
+  assert_false(restored.focus_mode)
+  assert_eq(restored.status, "已退出专注模式。")
+  assert_true(restored.layout.show_left)
+}
+
+///|
 test "closing a split merges both groups' tabs" {
   let model = navigation_test_model()
   let services = @services.AppServices::unavailable()

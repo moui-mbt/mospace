@@ -176,6 +176,7 @@ pub(all) struct AppModel {
   mut trash_entries : Array[@filesystem.TrashEntry]
   mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
+  mut focus_mode : Bool
 }
 pub fn AppModel::active_document(Self) -> @workbench.OpenDocument?
 pub fn AppModel::active_path(Self) -> String
@@ -250,6 +251,7 @@ pub(all) enum Msg {
   SplitRequested
   CloseSplitRequested
   ToggleSidebar
+  ToggleFocusMode
   SearchChanged(String)
   SearchOpenFirst
   SearchTag(String)

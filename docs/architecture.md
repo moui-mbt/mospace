@@ -78,13 +78,13 @@ cmd/macos|windows|linux/ 三平台宿主入口
 ### app
 
 - `AppModel` 持有工作空间、文档 Store、索引、树、搜索、最近文件、命令面板、检查器页签、AI 会话和 provider 配置。
-- `commands.mbt` 是唯一命令目录：同一份 `AppCommand` 同时驱动命令面板、全局快捷键和视图入口，避免四套快捷键/标签漂移。
+- `commands.mbt` 是唯一命令目录：同一份 `AppCommand` 同时驱动命令面板、全局快捷键和视图入口，避免四套快捷键/标签漂移。快捷键注册会为 Shift+字母同时生成大写变体：macOS 的 `charactersIgnoringModifiers` 对 ⌘⇧D 返回 `D`，而 `KeyboardShortcut::matches` 是按键文本精确比较，只注册 `d` 会让所有 ⌘⇧ 组合静默失效。`shifted_key_variant` 因此对单字母键补注册 `D`/`R`/`P` 等，标点与功能键不重复注册。
 - `palette.mbt` 复用同一个模态宿主承载文件、命令、搜索三种模式；后台视图在面板打开时 `.disabled()`，防止 Enter 误触背景按钮。三个模式共用一条查询（切范围只重置选中项），列表高度由 `palette_list_height`/`palette_visible_rows` 从可见行推导，空结果收敛成 104pt 空态；`palette_snippet` 去掉 markdown 标记，再交给 `fit_text`/`fit_budget` 按估算宽度裁剪，因为 MoUI 文本不支持换行和省略号。
 - `text_fit.mbt` 是全应用唯一的文本裁剪实现：`fit_budget(width_pt, size_pt)` 把 pt 换算成 1/10 em 宽度单位，`fit_text` 以 ASCII 7、CJK 10、紧凑空格 3 估算字宽，裁剪时预留 10 单位给 `…`，确保省略号一定落在可用宽度内；命令面板、搜索结果和检查器共用同一套规则。
 - `wiki_link.mbt` 负责阅读侧的 WikiLink 渲染：`[[目标#片段|别名]]` 在交给 `markdown_viewer` 之前改写成 `[别名](mospace-wiki:<百分号编码的目标[#片段]>)`，行内代码、围栏代码块和 `![[…]]` 嵌入保持原样；点击回到 `LinkTargetClicked` 时按前缀识别、解码、拆分片段，再走与编辑区相同的 `@domain.Wiki` 解析，因此歧义/缺失仍只在状态栏说明。之所以不在视图层直接解析，是因为 RichText 会话编辑器不产出 WikiLink 节点，而只读 viewer 只回报标准 Markdown 链接。
 - `inspector.mbt` 提供大纲、标签聚合、链接和回收站页；右侧检查器固定高度、顶部对齐，避免 `container` 对短内容垂直居中。回收站页的恢复/清空按钮经消息进入 worker。链接页的反链是卡片：标题、来源文件右对齐标签、围绕真实链接偏移截取的上下文（`…` 截断），整卡可点击跳转；出链、标签和断链复用同一行组件，断链带 `ui_danger` 颜色，行 hover 由 `RowHover` 驱动。
 - 分屏时两个编辑组共用 `DocumentStore` 与按路径的 `MarkdownDocumentSession`；只有活动组接收编辑事务和选择状态，非活动组使用 `markdown_pane`（`scroll_view` + `markdown_viewer` + WikiLink 改写）只读渲染，长笔记可滚动。标签自身处于 `NoteRead` 时，聚焦栏也走同一个阅读面板；阅读面板把正文限制在 680pt 行宽、15pt 字号，分栏预览保持 14pt。
-- 布局宽度不是装饰字段：`left_width`、`right_width`、`split_ratio` 由 8px 分隔条的 `on_drag` 驱动，双击恢复默认；窄窗口会按比例收缩两侧列，保证中心编辑区至少 320pt。
+- 布局宽度不是装饰字段：`left_width`、`right_width`、`split_ratio` 由 8px 分隔条的 `on_drag` 驱动，双击恢复默认；窄窗口会按比例收缩两侧列，保证中心编辑区至少 320pt。专注模式不修改 `LayoutState`：根视图在渲染时把 `focus_mode` 叠加到列显隐上，用 `(viewport - 48).min(1040)` 的居中列替代三栏预算；检查器也经由同一显隐条件，因此 `layout.show_right=false` 时不会在专注模式之外重新出现。
 - 文件视图有列表/图标两种：列表复用惰性树，图标视图维护独立的当前目录 `grid_folder`；两者共享 `tree_children`、排序和投放目标。
 - 外部导入由 `services/filesystem/import.mbt` 完成：普通文件原子复制、同名 `-1` 后缀、工作空间内文件跳过；导入消息在 UI 线程同步应用，避免后台回调丢失导致网格不刷新。
 - `update` 是纯状态迁移；磁盘、索引和网络工作通过 `Effect::task` 投递到 async 队列。AI provider 请求也进入同一 worker（`Job::Ai`），`AiFinished` 按 request id 丢弃迟到或已取消的结果。
@@ -101,6 +101,8 @@ cmd/macos|windows|linux/ 三平台宿主入口
 这些规则集中在 `app/theme.mbt`：颜色令牌（`ui_background`、`ui_surface`、`ui_text`、`ui_accent` 等）、字体（`ui_font`/`serif_font`/`mono_font`）与 `app_theme()`；后者把令牌注入 MoUI 的 `ColorPalette`，让桌面主题、按钮与自绘视图使用同一套色值。`quiet_button_style`、`rail_active_style`、`brand_mark`、`keycap` 等辅助函数复用同一组尺寸与颜色。
 
 三栏结构保持固定：48pt 活动栏、可调文件栏、编辑区、可调检查器；状态栏单独分区，路径用等宽字体、统计与索引右对齐。顶栏在品牌区前留出 66pt 透明内边距，避免 macOS 交通灯压住 `M` 标记。行级悬停由一个 `RowHover(key, entered)` 消息驱动 `model.hover_key`，视图只在 key 匹配时着色，最内层行获胜，避免嵌套行同时高亮。
+
+专注模式（`model.focus_mode`）是视图层的临时收拢：根视图同时关闭活动栏、文件栏和检查器，把编辑区放进 `(viewport - 48).min(1040)` 的居中列，编辑态正文再收至 760pt；所有列仍按原 `layout` 计算后再被显隐覆盖，因此退出专注模式时无需恢复布局，也不会把专注状态写进布局 JSON。
 
 ## 关键数据流
 
@@ -185,6 +187,7 @@ question → SearchIndex.search → collect_sources → build_context
 10. **AI 受控**：有限检索、来源校验、无答案反馈、提案预览、revision 校验；模型不持有文件写入或 shell 工具。
 11. **诚实的能力边界**：未验证的平台、性能、无障碍和 provider 行为在 `docs/verification.md` 中明确列出。
 12. **阅读是标签视图**：`NoteEdit`/`NoteRead` 属于 `Tab`，随布局 JSON 保存；分屏各栏、同一路径的不同标签都可独立停留，离开阅读需要显式动作，避免隐式重置用户刚进入的阅读状态。
+13. **专注是临时视图**：`focus_mode` 只在当前进程生效，显隐与居中列都由视图叠加，不写布局设置；退出即回到用户上次保存的布局，避免一次专注切换永久改写工作台。
 
 ## 平台事实
 

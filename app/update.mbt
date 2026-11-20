@@ -14,6 +14,7 @@ pub(all) enum Msg {
   SplitRequested
   CloseSplitRequested
   ToggleSidebar
+  ToggleFocusMode
   SearchChanged(String)
   SearchOpenFirst
   SearchTag(String)
@@ -1145,6 +1146,21 @@ pub fn update(
     ToggleSidebar => {
       model.layout.show_left = !model.layout.show_left
       (model, layout_effect(model, services))
+    }
+    ToggleFocusMode => {
+      // Focus mode is a transient view state: it hides the rail and both
+      // columns without rewriting the saved layout, so relaunching returns
+      // to the workspace the user configured.
+      model.focus_mode = !model.focus_mode
+      model.set_status(
+        if model.focus_mode {
+          "专注模式：文件栏与检查器已隐藏，⌘⇧D 退出。"
+        } else {
+          "已退出专注模式。"
+        },
+        false,
+      )
+      (model, @moui.Effect::none())
     }
     SearchChanged(query) => {
       model.search_query = query

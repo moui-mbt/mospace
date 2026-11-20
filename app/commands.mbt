@@ -179,6 +179,17 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: ToggleReadMode,
     },
     {
+      id: "focus-mode",
+      label: if model.focus_mode {
+        "退出专注模式"
+      } else {
+        "专注模式"
+      },
+      group: "视图",
+      shortcut: Some(primary_shortcut("d", shift=true)),
+      message: ToggleFocusMode,
+    },
+    {
       id: "split",
       label: if model.layout.groups.length() > 1 {
         "关闭分栏"
@@ -403,6 +414,73 @@ fn app_program_command(
 }
 
 ///|
+/// Registers one catalog shortcut under the requested platform modifier flags.
+/// Primary shortcuts get both Meta (macOS) and Control (Windows/Linux) variants.
+fn push_shortcut_commands(
+  commands : Array[@moui.ProgramCommand[Msg]],
+  command : AppCommand,
+  key : String,
+  shortcut : ShortcutSpec,
+) -> Unit {
+  if shortcut.primary {
+    commands.push(
+      app_program_command(
+        command,
+        key,
+        meta=true,
+        control=false,
+        shift=shortcut.shift,
+        alt=shortcut.alt,
+      ),
+    )
+    commands.push(
+      app_program_command(
+        command,
+        key,
+        meta=false,
+        control=true,
+        shift=shortcut.shift,
+        alt=shortcut.alt,
+      ),
+    )
+  } else if shortcut.control_only {
+    commands.push(
+      app_program_command(
+        command,
+        key,
+        meta=false,
+        control=true,
+        shift=shortcut.shift,
+        alt=false,
+      ),
+    )
+  } else {
+    commands.push(
+      app_program_command(
+        command,
+        key,
+        meta=false,
+        control=false,
+        shift=shortcut.shift,
+        alt=shortcut.alt,
+      ),
+    )
+  }
+}
+
+///|
+/// macOS reports the shifted character (`D`) instead of the physical key
+/// (`d`) for Shift combinations, so shifted shortcuts also register the
+/// uppercase variant. Without this every ⌘⇧… shortcut silently fails.
+fn shifted_key_variant(key : String) -> String? {
+  if key.length() == 1 && "abcdefghijklmnopqrstuvwxyz".contains(key) {
+    Some(key.to_upper())
+  } else {
+    None
+  }
+}
+
+///|
 /// Host-visible command table. Primary shortcuts register both Meta and
 /// Control variants; arrow commands exist only while the palette is open so
 /// they cannot shadow editor navigation.
@@ -423,51 +501,16 @@ pub fn app_program_commands(
   }
   for command in catalog {
     match command.shortcut {
-      Some(shortcut) =>
-        if shortcut.primary {
-          commands.push(
-            app_program_command(
-              command,
-              shortcut.key,
-              meta=true,
-              control=false,
-              shift=shortcut.shift,
-              alt=shortcut.alt,
-            ),
-          )
-          commands.push(
-            app_program_command(
-              command,
-              shortcut.key,
-              meta=false,
-              control=true,
-              shift=shortcut.shift,
-              alt=shortcut.alt,
-            ),
-          )
-        } else if shortcut.control_only {
-          commands.push(
-            app_program_command(
-              command,
-              shortcut.key,
-              meta=false,
-              control=true,
-              shift=shortcut.shift,
-              alt=false,
-            ),
-          )
-        } else {
-          commands.push(
-            app_program_command(
-              command,
-              shortcut.key,
-              meta=false,
-              control=false,
-              shift=shortcut.shift,
-              alt=shortcut.alt,
-            ),
-          )
+      Some(shortcut) => {
+        push_shortcut_commands(commands, command, shortcut.key, shortcut)
+        if shortcut.shift {
+          match shifted_key_variant(shortcut.key) {
+            Some(upper) =>
+              push_shortcut_commands(commands, command, upper, shortcut)
+            None => ()
+          }
         }
+      }
       None => ()
     }
   }

@@ -166,3 +166,15 @@
 | 回归测试 | completed | `moon test --target native` 133 项通过；新增 `reading view is a pane state that survives reopening` 与 `reading mode is per pane and survives reopening and restart` |
 | 截图 | completed | `docs/screenshots/mospace-reading.png`（阅读行宽 + 可点击 WikiLink）、`mospace-reading-top.png`（编辑入口与 `阅` 标记） |
 | 真实鼠标复核 | pending | 阅读切换用 AX 点击实机验证；链接点击仍为 app 级测试，未做真实鼠标矩阵 |
+
+## 2026-11-20 专注模式与 Shift 快捷键
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 专注模式 | completed | `⌘⇧D` 切换；根视图收起 48pt 活动栏、文件栏与检查器，编辑纸面居中在 1040pt 列内、编辑态正文 760pt；顶栏按钮在「专注 / 退出专注」间切换并加描边 |
+| 列显隐叠加 | completed | `focus_mode` 只叠加在 `layout.show_left/show_right` 之上，退出即恢复原布局；检查器现在也遵循 `layout.show_right` |
+| Shift 快捷键修复 | completed | macOS 对 Shift+字母报大写键文本，命令目录新增大写变体注册；`⌘⇧D`、`⌘⇧P`、`⌘⇧R` 均在真实窗口触发 |
+| 回归测试 | completed | 新增「focus mode hides columns without rewriting the saved layout」「shifted shortcuts also register the uppercase key macOS reports」；`moon test --target native` 135 项通过 |
+| 截图 | completed | `docs/screenshots/mospace-focus.png` 由窗口级实机截取 |
+| 专注持久化 | deferred | 有意不写布局设置；重启后回到上次保存的三栏布局 |
+| 检查器显隐入口 | pending | 视图已尊重 `show_right`，但界面尚无独立按钮切换检查器显隐 |

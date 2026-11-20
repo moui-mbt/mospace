@@ -28,6 +28,7 @@ services/refactor/     重命名/移动的引用补丁计划与事务
 services/ai/           会话生命周期、上下文、引用校验、provider、提案
 workbench/             文档 Store、标签、编辑组、导航、布局
 app/                   MoUI 模型、命令目录、面板/检查器视图与 Program
+vendor/moui_richtext/  RichText 编辑器/阅读器的本地补丁分叉（WikiLink、⌘/Ctrl-点击、调色板）
 cmd/macos|windows|linux/ 三平台宿主入口
 ```
 
@@ -51,6 +52,7 @@ cmd/macos|windows|linux/ 三平台宿主入口
 - `extract_markdown` 使用 `mizchi/markdown` 的 CST，显式启用 `wikilinks=true`。
 - 代码围栏和行内代码中的示例链接不会进入知识关系。
 - `SearchIndex` 用 `drafts` 覆盖层表达未保存编辑；搜索和反链读取合并视图。
+- 出链只保留可解析且指向其他笔记的引用；自引用与外部 URL 不计入，避免把当前文件推回自己的反向面板。
 - `mizchi/markdown` 的内联 span 相对所属块的内容起点，`extract_markdown` 会把段落、标题、列表项、引用和表格内的内联区间重算为文档绝对偏移（标题先跳过 `#` 标记）；反链上下文因此能围绕真实链接位置截取。0.8.4 的表格单元格没有绝对 span，暂以表格块起点近似。
 - 搜索是字面、大小写不敏感的子串匹配，中文无需分词即可工作；`quick_open` 另有模糊路径排序。
 - 索引可随时删除并从文档重建。
@@ -81,14 +83,14 @@ cmd/macos|windows|linux/ 三平台宿主入口
 - `commands.mbt` 是唯一命令目录：同一份 `AppCommand` 同时驱动命令面板、全局快捷键和视图入口，避免四套快捷键/标签漂移。快捷键注册会为 Shift+字母同时生成大写变体：macOS 的 `charactersIgnoringModifiers` 对 ⌘⇧D 返回 `D`，而 `KeyboardShortcut::matches` 是按键文本精确比较，只注册 `d` 会让所有 ⌘⇧ 组合静默失效。`shifted_key_variant` 因此对单字母键补注册 `D`/`R`/`P` 等，标点与功能键不重复注册。`primary_alt_shortcut` 则承载 primary+alt 组合（如 `⌘⌥I`），`ShortcutSpec::display` 把 alt 也渲染进快捷键标签，命令面板与快捷键说明共用同一字符串。
 - `palette.mbt` 复用同一个模态宿主承载文件、命令、搜索三种模式；后台视图在面板打开时 `.disabled()`，防止 Enter 误触背景按钮。三个模式共用一条查询（切范围只重置选中项），列表高度由 `palette_list_height`/`palette_visible_rows` 从可见行推导，空结果收敛成 104pt 空态；`palette_snippet` 去掉 markdown 标记，再交给 `fit_text`/`fit_budget` 按估算宽度裁剪，因为 MoUI 文本不支持换行和省略号。
 - `text_fit.mbt` 是全应用唯一的文本裁剪实现：`fit_budget(width_pt, size_pt)` 把 pt 换算成 1/10 em 宽度单位，`fit_text` 以 ASCII 7、CJK 10、紧凑空格 3 估算字宽，裁剪时预留 10 单位给 `…`，确保省略号一定落在可用宽度内；命令面板、搜索结果和检查器共用同一套规则。
-- `wiki_link.mbt` 负责阅读侧的 WikiLink 渲染：`[[目标#片段|别名]]` 在交给 `markdown_viewer` 之前改写成 `[别名](mospace-wiki:<百分号编码的目标[#片段]>)`，行内代码、围栏代码块和 `![[…]]` 嵌入保持原样；点击回到 `LinkTargetClicked` 时按前缀识别、解码、拆分片段，再走与编辑区相同的 `@domain.Wiki` 解析，因此歧义/缺失仍只在状态栏说明。之所以不在视图层直接解析，是因为 RichText 会话编辑器不产出 WikiLink 节点，而只读 viewer 只回报标准 Markdown 链接。
-- `inspector.mbt` 提供大纲、标签聚合、链接和回收站页；右侧检查器固定高度、顶部对齐，避免 `container` 对短内容垂直居中。回收站页的恢复/清空按钮经消息进入 worker。链接页的反链是卡片：标题、来源文件右对齐标签、围绕真实链接偏移截取的上下文（`…` 截断），整卡可点击跳转；出链、标签和断链复用同一行组件，断链带 `ui_danger` 颜色，行 hover 由 `RowHover` 驱动。
-- 分屏时两个编辑组共用 `DocumentStore` 与按路径的 `MarkdownDocumentSession`；只有活动组接收编辑事务和选择状态，非活动组使用 `markdown_pane`（`scroll_view` + `markdown_viewer` + WikiLink 改写）只读渲染，长笔记可滚动。标签自身处于 `NoteRead` 时，聚焦栏也走同一个阅读面板；阅读面板把正文限制在 680pt 行宽、15pt 字号，分栏预览保持 14pt。
-- 布局宽度不是装饰字段：`left_width`、`right_width`、`split_ratio` 由 8px 分隔条的 `on_drag` 驱动，双击恢复默认；窄窗口会按比例收缩两侧列，保证中心编辑区至少 320pt。专注模式不修改 `LayoutState`：根视图在渲染时把 `focus_mode` 叠加到列显隐上，用 `(viewport - 48).min(1040)` 的居中列替代三栏预算；检查器也经由同一显隐条件，因此 `layout.show_right=false` 时不会在专注模式之外重新出现。`layout.show_right` 同时是检查器的持久化显隐开关：`ToggleInspector` 只翻转该字段并写布局；命令面板选择检查器页签或打开 AI 时显式展开，避免收起后入口变成死路。
+- `wiki_link.mbt` 负责阅读侧的 WikiLink 渲染：`[[目标#片段|别名]]` 在交给 `markdown_viewer` 之前改写成 `[别名](mospace-wiki:<百分号编码的目标[#片段]>)`，行内代码、围栏代码块和 `![[…]]` 嵌入保持原样；点击回到 `LinkTargetClicked` 时按前缀识别、解码、拆分片段，再走与编辑区相同的 `@domain.Wiki` 解析，因此歧义/缺失仍只在状态栏说明。阅读侧仍用这层改写；编辑预览则由 vendor 分叉的解析器直接产出带 `mospace-wiki:` 标记的 Link span，两条路径最终共用同一套 `@domain.Wiki` 解析。
+- `inspector.mbt` 提供大纲、标签聚合、链接和回收站页；右侧检查器固定高度、顶部对齐，避免 `container` 对短内容垂直居中。回收站页的恢复/清空按钮经消息进入 worker。链接页的反链是卡片：标题、来源文件右对齐标签、围绕真实链接偏移截取的上下文（`…` 截断），整卡可点击跳转；出链只列可解析、非自引用且非外部的目标，有别名时行文本为「别名 → 目标」，否则只显示目标，并用 `ui_accent`；出链、标签和断链复用同一行组件，断链带 `ui_danger` 颜色，行 hover 由 `RowHover` 驱动。
+- 分屏时两个编辑组共用 `DocumentStore` 与按路径的 `MarkdownDocumentSession`；只有活动组接收编辑事务和选择状态，非活动组使用 `markdown_pane`（`scroll_view` + `markdown_viewer` + WikiLink 改写）只读渲染，长笔记可滚动。标签自身处于 `NoteRead` 时，聚焦栏也走同一个阅读面板；阅读面板把正文限制在 680pt 行宽、15pt 字号，分栏只读预览同为 15pt、680pt。
+- 布局宽度不是装饰字段：`left_width`、`right_width`、`split_ratio` 由 8px 分隔条的 `on_drag` 驱动，双击恢复默认；窄窗口会按比例收缩两侧列，保证中心编辑区至少 320pt。专注模式不修改 `LayoutState`：根视图在渲染时把 `focus_mode` 叠加到列显隐上，用 `(viewport - 16).min(1040)` 的居中列替代三栏预算；检查器也经由同一显隐条件，因此 `layout.show_right=false` 时不会在专注模式之外重新出现。`layout.show_right` 同时是检查器的持久化显隐开关：标签条右端 `▤` 与活动栏 `▤` 都复用 `ToggleInspector`，它只翻转该字段并写布局；命令面板选择检查器页签或打开 AI 时显式展开，避免收起后入口变成死路。
 - 文件视图有列表/图标两种：列表复用惰性树，图标视图维护独立的当前目录 `grid_folder`；两者共享 `tree_children`、排序和投放目标。
 - 外部导入由 `services/filesystem/import.mbt` 完成：普通文件原子复制、同名 `-1` 后缀、工作空间内文件跳过；导入消息在 UI 线程同步应用，避免后台回调丢失导致网格不刷新。
 - `update` 是纯状态迁移；磁盘、索引和网络工作通过 `Effect::task` 投递到 async 队列。AI provider 请求也进入同一 worker（`Job::Ai`），`AiFinished` 按 request id 丢弃迟到或已取消的结果。
-- `view` 构造三栏工作台：文件/标签、单栏或双栏编辑区、大纲/链接/AI/回收站检查器；编辑区把 ⌘/Ctrl+点击映射为 `LinkAtOffsetClicked`；活动标签的 `Tab.view` 为 `NoteRead` 时，编辑区换成只读 `markdown_viewer` 面板（680pt 行宽、15pt，工具栏收敛为「编辑 / 源码」），点击链接（含改写后的 WikiLink）映射为 `LinkTargetClicked`。阅读是标签状态而不是文档状态：`ToggleReadMode` 只改活动标签，重新打开同一路径仍保持阅读，只有显式「编辑」或 `ToggleSourceMode` 才离开。
+- `view` 构造三栏工作台：文件/标签、单栏或双栏编辑区、大纲/链接/AI/回收站检查器；编辑区普通点击只移动光标并展开链接源码，⌘/Ctrl+点击才映射为 `LinkAtOffsetClicked`；活动标签的 `Tab.view` 为 `NoteRead` 时，编辑区换成只读 `markdown_viewer` 面板（680pt 行宽、15pt，工具栏收敛为「编辑 / 源码」），点击链接（含改写后的 WikiLink）映射为 `LinkTargetClicked`。阅读是标签状态而不是文档状态：`ToggleReadMode` 只改活动标签，重新打开同一路径仍保持阅读，只有显式「编辑」或 `ToggleSourceMode` 才离开。
 - 平台入口创建 `aqueue.Queue`，在 `with_task_group` 中运行 worker 与窗口泵；worker 串行消费文件、回收站和 AI 任务。
 
 ## 界面设计
@@ -98,11 +100,11 @@ cmd/macos|windows|linux/ 三平台宿主入口
 - **Motty**：紧凑活动栏、常驻搜索与命令入口、分组计数、主操作沉底，以及卡片/行上的明确选中与悬停反馈，强调工作台密度。
 - **Winc**：暖白纸面、墨色正文、发丝级分隔线、低饱和单一强调色，以及编辑区白色纸张卡片的阅读质感。
 
-这些规则集中在 `app/theme.mbt`：颜色令牌（`ui_background`、`ui_surface`、`ui_text`、`ui_accent` 等）、字体（`ui_font`/`serif_font`/`mono_font`）与 `app_theme()`；后者把令牌注入 MoUI 的 `ColorPalette`，让桌面主题、按钮与自绘视图使用同一套色值。`quiet_button_style`、`rail_active_style`、`brand_mark`、`keycap` 等辅助函数复用同一组尺寸与颜色。
+这些规则集中在 `app/theme.mbt`：颜色令牌（`ui_background`、`ui_surface`、`ui_text`、`ui_accent` 等）、字体（`ui_font`/`serif_font`/`mono_font`）、`app_theme()` 与 `rich_text_palette()`。`app_theme()` 把令牌注入 MoUI 的 `ColorPalette`，`rich_text_palette()` 只把 `MarkdownRichTextPalette::light()` 的 link 覆写为 `ui_accent`，让桌面主题、按钮、编辑器和阅读视图使用同一套色值。`quiet_button_style`、`rail_active_style`、`brand_mark`、`keycap` 等辅助函数复用同一组尺寸与颜色。
 
-三栏结构保持固定：48pt 活动栏、可调文件栏、编辑区、可调检查器；状态栏单独分区，路径用等宽字体、统计与索引右对齐。顶栏在品牌区前留出 66pt 透明内边距，避免 macOS 交通灯压住 `M` 标记。行级悬停由一个 `RowHover(key, entered)` 消息驱动 `model.hover_key`，视图只在 key 匹配时着色，最内层行获胜，避免嵌套行同时高亮。
+三栏结构保持固定：8pt 外边距与岛间空隙、48pt 活动栏、可调文件栏、编辑区、可调检查器；文件栏、编辑区（分屏时左右各一张）和检查器都是 `ui_surface` 卡片，10pt 圆角、1pt `ui_border` 发丝边框，浮在 `ui_background` 纸面上。标签条是编辑岛内部的第一行：活动标签白卡片 + 顶部 2pt 强调线，标签变窄先压最小宽度再出 `‹ ›`，右端 `▤` 与活动栏共用 `ToggleInspector`。状态栏单独分区，路径用等宽字体、统计与索引右对齐。顶栏在品牌区前留出 66pt 透明内边距，避免 macOS 交通灯压住 `M` 标记。行级悬停由一个 `RowHover(key, entered)` 消息驱动 `model.hover_key`，视图只在 key 匹配时着色，最内层行获胜，避免嵌套行同时高亮。
 
-专注模式（`model.focus_mode`）是视图层的临时收拢：根视图同时关闭活动栏、文件栏和检查器，把编辑区放进 `(viewport - 48).min(1040)` 的居中列，编辑态正文再收至 760pt；所有列仍按原 `layout` 计算后再被显隐覆盖，因此退出专注模式时无需恢复布局，也不会把专注状态写进布局 JSON。检查器折叠与专注相互独立：退出专注回到 `layout.show_right` 的当前值，不会强制重新打开检查器。
+专注模式（`model.focus_mode`）是视图层的临时收拢：根视图同时关闭活动栏、文件栏和检查器，把编辑区放进 `(viewport - 16).min(1040)` 的居中列，编辑态正文再收至 760pt；所有列仍按原 `layout` 计算后再被显隐覆盖，因此退出专注模式时无需恢复布局，也不会把专注状态写进布局 JSON。检查器折叠与专注相互独立：退出专注回到 `layout.show_right` 的当前值，不会强制重新打开检查器。
 
 ## 关键数据流
 
@@ -137,7 +139,8 @@ RenameApplyRequested → plan_rename → apply_rename → journal + file writes
 ### 链接跳转与回收站
 
 ```text
-编辑器 on_command_click → LinkAtOffsetClicked(path, offset)
+编辑器普通点击 → 光标定位 + 展开 [[…]]/[]() 源码（不跳转）
+编辑器 on_command_click(⌘/Ctrl) → LinkAtOffsetClicked(path, offset)
 阅读视图 on_link_click → LinkTargetClicked(source, target)
 → split_fragment → resolve_link → heading_offset_for_fragment
 → open_location(path, offset)
@@ -188,7 +191,8 @@ question → SearchIndex.search → collect_sources → build_context
 11. **诚实的能力边界**：未验证的平台、性能、无障碍和 provider 行为在 `docs/verification.md` 中明确列出。
 12. **阅读是标签视图**：`NoteEdit`/`NoteRead` 属于 `Tab`，随布局 JSON 保存；分屏各栏、同一路径的不同标签都可独立停留，离开阅读需要显式动作，避免隐式重置用户刚进入的阅读状态。
 13. **专注是临时视图**：`focus_mode` 只在当前进程生效，显隐与居中列都由视图叠加，不写布局设置；退出即回到用户上次保存的布局，避免一次专注切换永久改写工作台。
-14. **显隐是布局字段**：检查器折叠由 `layout.show_right` 持久化，活动栏 `▤`、`⌘⌥I` 和命令面板都只改这一字段；命令面板的页签命令与 AI 入口负责显式展开，保证隐藏后仍有可见的恢复路径。
+14. **显隐是布局字段**：检查器折叠由 `layout.show_right` 持久化，标签条右端 `▤`、活动栏 `▤`、`⌘⌥I` 和命令面板都只改这一字段；命令面板的页签命令与 AI 入口负责显式展开，保证隐藏后仍有可见的恢复路径。
+15. **富文本补丁收在 fork**：`vendor/moui_richtext` 在 Apache-2.0 下保留上游代码，只加 WikiLink 解析/重建、⌘/Ctrl-点击跳转与可注入调色板三项最小改动；`light()` 保持默认，MoSpace 通过 `rich_text_palette()` 只改链接色。
 
 ## 平台事实
 
@@ -199,6 +203,7 @@ question → SearchIndex.search → collect_sources → build_context
 ## 许可与来源
 
 - MoUI、MoUI Studio：Apache-2.0。
+- `vendor/moui_richtext`：MoUI 0.6.2 / Apache-2.0 的本地分叉，许可原文见 `vendor/moui_richtext/LICENSE`，补丁说明见 `vendor/moui_richtext/README.mospace.md`。
 - `mizchi/markdown`：MIT。
 - `moonbitlang/async`、`moonbitlang/x`：Apache-2.0。
 - momark 应用层未查到明确 license 字段；本计划只复用其设计思路和许可证明确的底层组件，未直接抽取 momark 应用源码。

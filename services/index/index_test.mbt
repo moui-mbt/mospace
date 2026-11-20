@@ -261,3 +261,27 @@ test "backlink context is centered on the real link offset" {
   assert_true(context.has_prefix("…"))
   assert_true(context.contains("入口："))
 }
+
+///|
+test "outgoing links exclude self references" {
+  let index = @index.SearchIndex::new()
+  let record = "# 记录\n\n参见 [[记录#细节]] 与 [[设计]]。"
+  let design = "# 设计\n\n返回 [[记录]]。"
+  index.upsert(
+    @index.extract_markdown(
+      "notes/记录.md",
+      record,
+      @domain.content_revision(record),
+    ),
+  )
+  index.upsert(
+    @index.extract_markdown(
+      "notes/设计.md",
+      design,
+      @domain.content_revision(design),
+    ),
+  )
+  let outgoing = index.outgoing("notes/记录.md")
+  assert_eq(outgoing.length(), 1)
+  assert_eq(outgoing[0].target, "设计")
+}

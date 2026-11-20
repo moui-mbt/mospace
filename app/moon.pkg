@@ -12,7 +12,7 @@ import {
   "wzzc-dev/moui/views",
   "wzzc-dev/moui/views/style",
   "wzzc-dev/moui/core",
-  "wzzc-dev/moui_richtext",
+  "wzzc-dev/MoSpace/vendor/moui_richtext",
   "wzzc-dev/moui/services",
   "moonbitlang/async/aqueue",
   "moonbitlang/core/env",

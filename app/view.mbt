@@ -520,7 +520,7 @@ fn sidebar(
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
-  let inner = (width - 16.0).max(180.0)
+  let inner = (width - 22.0).max(180.0)
   let search = @views.text_field(
     model.search_query,
     on_input=query => SearchChanged(query),
@@ -609,7 +609,7 @@ fn sidebar(
     spacing=6.0,
     align=Center,
   ).frame(width=inner, height=30.0)
-  let body_height = (height - 154.0).max(120.0)
+  let body_height = (height - 158.0).max(120.0)
   let body = if model.search_query != "" {
     search_results(model, inner, body_height)
   } else if model.sidebar_tab is Tags {
@@ -674,8 +674,13 @@ fn sidebar(
       justify=@style.Start,
     ).expanded(),
     width~,
+    height~,
     background=ui_surface,
-    padding=8.0,
+    corner_radius=10.0,
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
+    ),
+    padding=10.0,
   ).on_file_drop((paths, _) => {
     ImportFilesRequested(paths, default_import_folder(model))
   })
@@ -740,7 +745,11 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           "◫",
           SplitRequested,
           model.layout.groups.length() > 1,
-          "拆分编辑区",
+          if model.layout.groups.length() > 1 {
+            "关闭分栏"
+          } else {
+            "拆分编辑区"
+          },
         ),
         rail_item(
           "▤",
@@ -758,7 +767,7 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
     ).frame(width=40.0, height=(height - 8.0).max(120.0)),
     width=48.0,
     height~,
-    background=ui_surface_alt,
+    background=ui_background,
     padding=4.0,
   )
 }
@@ -787,22 +796,44 @@ fn tab_strip(
   } else {
     ui_background
   }
+  // Folding the inspector costs no layout space any more: the toggle lives
+  // at the right end of the tab strip instead of in a separate rail.
+  let show_toggle = !model.focus_mode &&
+    group_index == model.layout.groups.length() - 1
+  let toggle_label = if model.layout.show_right {
+    "隐藏检查器"
+  } else {
+    "显示检查器"
+  }
+  let toggle_button = @views.button(
+    "▤",
+    on_click=ToggleInspector,
+    variant=Ghost,
+    style=quiet_button_style(),
+    width=30.0,
+    height=28.0,
+  ).accessibility_label(toggle_label)
+  let toggle_width = if show_toggle { 30.0 } else { 0.0 }
   if tab_count == 0 {
+    let empty_items : Array[@core.View[Msg]] = [
+      @views.button(
+        "＋ 新建笔记",
+        on_click=NewNoteRequested,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=104.0,
+        height=28.0,
+      ),
+    ]
+    if show_toggle {
+      empty_items.push(@views.spacer(min_length=0.0, weight=1.0))
+      empty_items.push(toggle_button)
+    }
     return @views.container(
-      @views.row(
-        [
-          @views.button(
-            "＋ 新建笔记",
-            on_click=NewNoteRequested,
-            variant=Ghost,
-            style=quiet_button_style(),
-            width=104.0,
-            height=28.0,
-          ),
-        ],
-        spacing=0.0,
-        justify=@style.Start,
-      ).frame(width=(width - 8.0).max(40.0), height=32.0),
+      @views.row(empty_items, spacing=0.0, justify=@style.Start).frame(
+        width=(width - 8.0).max(40.0),
+        height=32.0,
+      ),
       width~,
       height=40.0,
       background=strip_background,
@@ -811,26 +842,45 @@ fn tab_strip(
   }
   let active_index = group.active.max(0).min(tab_count - 1)
   let add_width = 30.0
-  let visible_count = ((width - 44.0 - add_width) / 94.0)
-    .to_int()
-    .max(1)
-    .min(tab_count)
+  // The strip is a single row inside the editor card: every control keeps its
+  // exact slot and the tabs share what is left. A tab needs room for a glyph,
+  // a readable name, the state marker and the close affordance; below that the
+  // row silently pushes the trailing toggle past the card edge, which is what
+  // clipped the inspector button in the three-column layout.
+  let row_width = (width - 8.0).max(40.0)
+  let mut visible_count = tab_count.min(6)
+  while visible_count > 1 {
+    // Worst case reserves both overflow arrows; the real count is recomputed
+    // below once start/end are known.
+    let gaps = (visible_count + 3).to_double() * 4.0
+    let slot = (row_width - add_width - toggle_width - 44.0 - gaps) /
+      visible_count.to_double()
+    if slot >= 118.0 {
+      break
+    }
+    visible_count = visible_count - 1
+  }
   let start = (active_index - visible_count + 1)
     .max(0)
     .min(tab_count - visible_count)
   let end = start + visible_count
-  let overflow_width = (if start > 0 { 22.0 } else { 0.0 }) +
-    (if end < tab_count { 22.0 } else { 0.0 })
+  let arrow_count = (if start > 0 { 1 } else { 0 }) +
+    (if end < tab_count { 1 } else { 0 })
+  // Children: tabs, optional arrows, the spacer that pins the add/toggle
+  // cluster to the right edge, the add button and the optional toggle.
+  let children = visible_count +
+    arrow_count +
+    1 +
+    1 +
+    (if show_toggle { 1 } else { 0 })
+  let gap_width = (children - 1).to_double() * 4.0
+  let overflow_width = arrow_count.to_double() * 22.0
   let tab_width = ((
-      width -
-      8.0 -
-      overflow_width -
-      add_width -
-      (visible_count - 1).to_double() * 4.0
+      row_width - overflow_width - add_width - toggle_width - gap_width
     ) /
     visible_count.to_double())
-    .max(66.0)
-    .min(160.0)
+    .max(60.0)
+    .min(220.0)
   let tabs : Array[@core.View[Msg]] = []
   if start > 0 {
     tabs.push(
@@ -874,31 +924,38 @@ fn tab_strip(
     } else {
       ui_transparent
     }
+    // The name is clipped against its own slot: MoUI text neither wraps nor
+    // ellipsizes, so a long note title would otherwise paint over the marker,
+    // the close button and the next tab. An empty state marker costs no slot,
+    // which gives the title back the eight points it would waste.
+    let marker_width = if marker == "" { 0.0 } else { 12.0 }
+    let name_width = (tab_width - 52.0 - marker_width).max(8.0)
+    let label = fit_text(name, fit_budget(name_width - 2.0, 11.5), clean=false)
     let content = @views.row(
       [
         @views.text(
           glyph,
           role=Caption,
-          width=16.0,
+          width=14.0,
           height=20.0,
           align=TextCenter,
         )
         .font(mono_font(10.5))
         .foreground(if active { ui_accent } else { ui_faint }),
         @views.text(
-          name,
+          label,
           role=Caption,
-          width=(tab_width - 50.0).max(24.0),
+          width=name_width,
           height=20.0,
           align=TextStart,
         )
         .font(ui_font(11.5))
         .foreground(if active { ui_text } else { ui_muted }),
-        @views.spacer(min_length=2.0, weight=1.0),
+        @views.spacer(min_length=0.0, weight=1.0),
         @views.text(
           marker,
           role=Caption,
-          width=if reading { 14.0 } else { 10.0 },
+          width=marker_width,
           height=20.0,
           align=TextCenter,
         )
@@ -907,7 +964,7 @@ fn tab_strip(
         @views.text(
           "×",
           role=Caption,
-          width=14.0,
+          width=16.0,
           height=20.0,
           align=TextCenter,
         )
@@ -915,9 +972,9 @@ fn tab_strip(
         .foreground(if active { ui_muted } else { ui_faint })
         .on_tap(CloseTabRequested(tab.path)),
       ],
-      spacing=3.0,
+      spacing=2.0,
       align=Center,
-    )
+    ).frame(width=(tab_width - 12.0).max(20.0))
     tabs.push(
       @views.container(
         @views.column(
@@ -934,7 +991,7 @@ fn tab_strip(
               corner_radius=1.0,
               padding=0.0,
             ),
-            @views.padding_xy(content, horizontal=7.0, vertical=3.0),
+            @views.padding_xy(content, horizontal=6.0, vertical=3.0),
           ],
           spacing=0.0,
           align=Center,
@@ -977,6 +1034,9 @@ fn tab_strip(
       ).accessibility_label("下一组标签"),
     )
   }
+  // Keep the add/toggle cluster pinned to the right edge: slack belongs to the
+  // gap between the last tab and the controls, never to the trailing buttons.
+  tabs.push(@views.spacer(min_length=0.0, weight=1.0))
   tabs.push(
     @views.button(
       "＋",
@@ -987,6 +1047,9 @@ fn tab_strip(
       height=28.0,
     ).accessibility_label("新建笔记"),
   )
+  if show_toggle {
+    tabs.push(toggle_button)
+  }
   @views.container(
     @views.row(tabs, spacing=4.0, align=Center).frame(
       width=(width - 8.0).max(40.0),
@@ -1225,7 +1288,7 @@ fn note_editor(
   }
   let session = match model.note_sessions.get(path) {
     Some(session) => session
-    None => @moui_richtext.MarkdownDocumentSession::new(doc.draft)
+    None => note_session(doc.draft)
   }
   let has_selection = model.note_sel_start >= 0 &&
     model.note_sel_end > model.note_sel_start
@@ -1247,17 +1310,25 @@ fn note_editor(
     model.note_find_offsets.length().to_string()
   }
   let compact = width < 620.0
-  let toolbar_items : Array[@core.View[Msg]] = [
-    @views.text(
-      path,
-      role=Caption,
-      width=if compact { 104.0 } else { 138.0 },
-      height=20.0,
-      align=TextStart,
+  // A narrow split pane hides the path and collapses undo/redo into glyphs,
+  // so the rightmost mode button is never clipped by the card edge.
+  let dense = width < 430.0
+  let toolbar_items : Array[@core.View[Msg]] = []
+  if !dense {
+    toolbar_items.push(
+      @views.text(
+        path,
+        role=Caption,
+        width=if compact { 104.0 } else { 138.0 },
+        height=20.0,
+        align=TextStart,
+      )
+      .font(mono_font(9.5))
+      .foreground(ui_faint),
     )
-    .font(mono_font(9.5))
-    .foreground(ui_faint),
-    if doc.is_dirty() {
+  }
+  if doc.is_dirty() {
+    toolbar_items.push(
       @views.text(
         "●",
         role=Caption,
@@ -1266,12 +1337,10 @@ fn note_editor(
         align=TextCenter,
       )
       .font(mono_font(8.5))
-      .foreground(ui_danger)
-    } else {
-      @views.empty()
-    },
-    @views.spacer(min_length=4.0, weight=1.0),
-  ]
+      .foreground(ui_danger),
+    )
+  }
+  toolbar_items.push(@views.spacer(min_length=4.0, weight=1.0))
   if !compact && !read_mode {
     toolbar_items.push(
       @views.text_field(
@@ -1309,23 +1378,31 @@ fn note_editor(
   if !read_mode {
     toolbar_items.push(
       @views.button(
-        "撤销",
+        if dense {
+          "↶"
+        } else {
+          "撤销"
+        },
         on_click=UndoRequested,
         variant=Ghost,
         style=quiet_button_style(),
-        width=if compact { 44.0 } else { 46.0 },
+        width=if dense { 30.0 } else if compact { 44.0 } else { 46.0 },
         height=28.0,
-      ),
+      ).accessibility_label("撤销"),
     )
     toolbar_items.push(
       @views.button(
-        "重做",
+        if dense {
+          "↷"
+        } else {
+          "重做"
+        },
         on_click=RedoRequested,
         variant=Ghost,
         style=quiet_button_style(),
-        width=if compact { 44.0 } else { 46.0 },
+        width=if dense { 30.0 } else if compact { 44.0 } else { 46.0 },
         height=28.0,
-      ),
+      ).accessibility_label("重做"),
     )
   }
   toolbar_items.push(
@@ -1372,18 +1449,19 @@ fn note_editor(
     align=Center,
     justify=@style.Start,
   )
-  let inner_width = (width - 72.0).max(240.0)
-  let editor_height = (height - 58.0).max(160.0)
+  let inner_width = (width - 34.0).max(240.0)
+  // 32pt card padding + 2pt border + 28pt toolbar + 1pt divider + 2×8pt gaps.
+  let editor_height = (height - 79.0).max(160.0)
   // Motty-like reading measure: a wide window keeps the text column near a
   // comfortable line length instead of stretching lines across the pane.
   // Focus mode applies the same idea to editing so a distraction-free window
   // does not turn every paragraph into a 1000pt line.
-  let body_width = if read_mode {
-    inner_width.min(680.0)
-  } else if model.focus_mode {
+  // Reading and WYSIWYG share one measure and one type size, so switching
+  // between them only changes the affordances, never the line length.
+  let body_width = if model.focus_mode {
     inner_width.min(760.0)
   } else {
-    inner_width
+    inner_width.min(680.0)
   }
   let body = if read_mode {
     markdown_pane(path, doc.draft, body_width, editor_height, "read:", 15.0)
@@ -1395,7 +1473,7 @@ fn note_editor(
       on_command_click=Some(offset => LinkAtOffsetClicked(path, offset)),
       placeholder="开始记录…",
       size=@core.Size::new(width=inner_width, height=editor_height),
-      font=ui_font(14.5),
+      font=ui_font(15.0),
       foreground=ui_text,
       placeholder_color=ui_faint,
       background=@core.Brush::solid(ui_surface),
@@ -1431,14 +1509,12 @@ fn note_editor(
       ],
       spacing=8.0,
       justify=@style.Start,
-    ).frame(width=(width - 32.0).max(200.0), height=(height - 32.0).max(160.0)),
+    ).frame(width=inner_width, height=(height - 34.0).max(160.0)),
     width~,
     height~,
     background=ui_surface,
-    corner_radius=8.0,
-    border=Some(
-      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
-    ),
+    corner_radius=0.0,
+    border=None,
     padding=16.0,
   )
 }
@@ -1632,7 +1708,7 @@ fn inspector(
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
-  let inner = (width - 20.0).max(120.0)
+  let inner = (width - 22.0).max(120.0)
   let body_height = (height - 69.0).max(140.0)
   let content = match model.inspector_tab {
     Ai => ai_panel(model, inner, body_height)
@@ -1652,10 +1728,14 @@ fn inspector(
       ],
       spacing=8.0,
       justify=@style.Start,
-    ).frame(width=inner, height=(height - 20.0).max(140.0)),
+    ).frame(width=inner, height=(height - 22.0).max(140.0)),
     width~,
     height~,
     background=ui_surface,
+    corner_radius=10.0,
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
+    ),
     padding=10.0,
   )
 }
@@ -1821,36 +1901,31 @@ fn code_preview_line(line : CodeLine, width : Double) -> @core.View[Msg] {
 
 ///|
 fn preview_header(path : String, width : Double) -> @core.View[Msg] {
-  @views.container(
-    @views.row(
-      [
-        @views.text(
-          path,
-          role=Caption,
-          width=(width - 100.0).max(120.0),
-          height=20.0,
-        )
-        .font(mono_font(10.5))
-        .foreground(ui_muted),
-        @views.spacer(min_length=4.0, weight=1.0),
-        @views.text(
-          "只读预览",
-          role=Caption,
-          width=62.0,
-          height=18.0,
-          align=TextEnd,
-        )
-        .font(ui_font(10.0))
-        .foreground(ui_faint),
-      ],
-      spacing=4.0,
-      align=Center,
-    ),
-    width~,
-    height=30.0,
-    background=ui_surface_alt,
-    padding=8.0,
-  )
+  @views.row(
+    [
+      @views.text(
+        path,
+        role=Caption,
+        width=(width - 84.0).max(80.0),
+        height=20.0,
+        align=TextStart,
+      )
+      .font(mono_font(9.5))
+      .foreground(ui_faint),
+      @views.spacer(min_length=4.0, weight=1.0),
+      @views.text(
+        "只读预览",
+        role=Caption,
+        width=56.0,
+        height=18.0,
+        align=TextEnd,
+      )
+      .font(ui_font(10.0))
+      .foreground(ui_faint),
+    ],
+    spacing=4.0,
+    align=Center,
+  ).frame(width~, height=28.0)
 }
 
 ///|
@@ -1859,8 +1934,8 @@ fn preview_header(path : String, width : Double) -> @core.View[Msg] {
 
 ///|
 /// Read-only Markdown surface shared by the split reading pane and reading
-/// mode. Wiki links are rewritten into viewer-clickable Markdown links, and the
-/// document sits inside a scroll view so long notes stay readable.
+/// mode. It mirrors the editor sheet: the same 16pt frame, 28pt header, 8pt
+/// gaps and 680pt measure, so a split window reads as two copies of one page.
 fn markdown_pane(
   path : String,
   source : String,
@@ -1874,6 +1949,7 @@ fn markdown_pane(
       source=display_source_with_wikilinks(source),
       size=@core.Size::new(width~, height=0.0),
       font=ui_font(font_size),
+      palette=Some(rich_text_palette()),
       foreground=ui_text,
       background=@core.Brush::solid(ui_surface),
       on_link_click=Some(target => LinkTargetClicked(path, target)),
@@ -1900,18 +1976,20 @@ fn read_only_pane(
         height~,
       )
   }
-  let inner_width = (width - 24.0).max(160.0)
-  let inner_height = (height - 58.0).max(120.0)
+  let inner_width = (width - 32.0).max(140.0)
+  let inner_height = (height - 32.0).max(120.0)
+  let body_height = (inner_height - 45.0).max(120.0)
+  let body_width = inner_width.min(680.0)
   let body = if doc.kind is @domain.Markdown {
-    markdown_pane(path, doc.draft, inner_width, inner_height, "preview:", 14.0)
+    markdown_pane(path, doc.draft, body_width, body_height, "preview:", 15.0)
   } else if doc.kind is @domain.Code {
     let lines = code_lines(path, doc.draft)
     @views.virtual_list(
       lines,
       line => line.number.to_string(),
-      line => code_preview_line(line, inner_width),
+      line => code_preview_line(line, body_width),
       item_height=19.0,
-      viewport_height=inner_height,
+      viewport_height=body_height,
       spacing=0.0,
       overscan=24,
       offset=@core.Point::new(x=0.0, y=0.0),
@@ -1919,37 +1997,43 @@ fn read_only_pane(
     )
   } else if doc.kind is @domain.Image {
     @views.center(
-      @views.image(path, width=inner_width, height=inner_height),
-      width=inner_width,
-      height=inner_height,
+      @views.image(path, width=body_width, height=body_height),
+      width=body_width,
+      height=body_height,
     )
   } else {
     @views.scroll_view(
-      @views.text(doc.draft, role=Body, width=inner_width, height=0.0)
+      @views.text(doc.draft, role=Body, width=body_width, height=0.0)
       .font(mono_font(12.5))
       .foreground(ui_text),
-      width=inner_width,
-      height=inner_height,
+      width=body_width,
+      height=body_height,
     )
   }
   @views.container(
     @views.column(
       [
-        preview_header(path, width),
+        preview_header(path, inner_width),
         @views.divider(axis=Horizontal, color=ui_border, inset=0.0),
-        @views.padding(body, 12.0),
+        @views.row(
+          [
+            @views.spacer(min_length=0.0, weight=1.0),
+            body.frame(width=body_width, height=body_height),
+            @views.spacer(min_length=0.0, weight=1.0),
+          ],
+          spacing=0.0,
+          justify=@style.Start,
+        ).expanded(),
       ],
-      spacing=0.0,
+      spacing=8.0,
       justify=@style.Start,
-    ),
+    ).frame(width=inner_width, height=inner_height),
     width~,
     height~,
-    background=ui_surface,
-    corner_radius=8.0,
-    border=Some(
-      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
-    ),
-    padding=0.0,
+    background=ui_transparent,
+    corner_radius=0.0,
+    border=None,
+    padding=16.0,
   )
 }
 
@@ -2024,45 +2108,56 @@ fn pane_view(
 }
 
 ///|
+/// Each pane is one island: the tab strip and the sheet share a rounded
+/// surface, so a split window reads as two floating cards instead of a tiled
+/// grid.
+fn editor_card(
+  model : AppModel,
+  group_index : Int32,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let inner_width = (width - 2.0).max(160.0)
+  let pane_height = (height - 41.0).max(160.0)
+  @views.container(
+    @views.column(
+      [
+        tab_strip(model, group_index, inner_width),
+        @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+        pane_view(model, group_index, inner_width, pane_height).expanded(),
+      ],
+      spacing=0.0,
+      justify=@style.Start,
+    ).frame(width=inner_width, height=(height - 2.0).max(160.0)),
+    width~,
+    height~,
+    background=ui_surface,
+    corner_radius=10.0,
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
+    ),
+    padding=0.0,
+  )
+}
+
+///|
 fn editor_workspace(
   model : AppModel,
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
-  let content_height = (height - 40.0 - 24.0).max(200.0)
   if model.layout.groups.length() < 2 {
-    @views.column(
-      [
-        tab_strip(model, 0, width),
-        pane_view(model, 0, width - 32.0, content_height).expanded(),
-      ],
-      spacing=0.0,
-      justify=@style.Start,
-    ).expanded()
+    editor_card(model, 0, width, height).expanded()
   } else {
-    let gutter = 6.0
+    let gutter = 8.0
     let available = (width - gutter).max(200.0)
     let left_width = available * model.layout.split_ratio
     let right_width = available - left_width
     @views.row(
       [
-        @views.column(
-          [
-            tab_strip(model, 0, left_width),
-            pane_view(model, 0, (left_width - 32.0).max(120.0), content_height).expanded(),
-          ],
-          spacing=0.0,
-          justify=@style.Start,
-        ).frame(width=left_width, height~),
+        editor_card(model, 0, left_width, height),
         resize_handle(model, ResizeTarget::ResizeSplit, width, height),
-        @views.column(
-          [
-            tab_strip(model, 1, right_width),
-            pane_view(model, 1, (right_width - 32.0).max(120.0), content_height).expanded(),
-          ],
-          spacing=0.0,
-          justify=@style.Start,
-        ).frame(width=right_width, height~),
+        editor_card(model, 1, right_width, height),
       ],
       spacing=0.0,
       align=@style.Stretch,
@@ -2455,7 +2550,7 @@ fn resize_handle(
       background=if active { ui_accent } else { ui_border },
       padding=0.0,
     ),
-    width=6.0,
+    width=8.0,
     height~,
     background=if active { ui_accent_soft } else { ui_background },
     padding=0.0,
@@ -2473,12 +2568,18 @@ pub fn root(
   viewport_height : Double,
 ) -> @core.View[Msg] {
   let main_height = (viewport_height - 48.0 - 26.0 - 2.0).max(240.0)
+  let pad = 8.0
   let gutter = 8.0
   let focus = model.focus_mode
   let show_rail = !focus
   let show_left = model.layout.show_left && !focus
   let show_right = model.layout.show_right && !focus
   let rail_width = if show_rail { 48.0 } else { 0.0 }
+  // The content region is paper: every column is an island card floating on it
+  // with an 8pt margin, so the three surfaces share one baseline at the bottom
+  // and never leave an empty band next to the status bar.
+  let content_width = (viewport_width - rail_width - pad * 2.0).max(320.0)
+  let card_height = (main_height - pad * 2.0).max(200.0)
   let right_panel_width = if show_right { inspector_width(model) } else { 0.0 }
   let left_desired = if show_left { model.layout.left_width } else { 0.0 }
   let left_gutter = if show_left { gutter } else { 0.0 }
@@ -2486,11 +2587,9 @@ pub fn root(
   // Keep at least 320pt for the editor. When the window is too narrow for the
   // requested side widths, scale both columns instead of pushing the center
   // off-screen.
-  let side_budget = (viewport_width -
-  rail_width -
-  left_gutter -
-  right_gutter -
-  320.0).max(360.0)
+  let side_budget = (content_width - left_gutter - right_gutter - 320.0).max(
+    360.0,
+  )
   let side_total = left_desired + right_panel_width
   let side_scale = if side_total > side_budget {
     side_budget / side_total
@@ -2499,43 +2598,53 @@ pub fn root(
   }
   let left_width = left_desired * side_scale
   let right_width = right_panel_width * side_scale
-  let center_width = (viewport_width -
-  rail_width -
+  let center_width = (content_width -
   left_width -
   left_gutter -
   right_width -
   right_gutter).max(320.0)
   // Focus mode drops the rail and both columns, then centres a single sheet
   // capped at a comfortable measure so text does not run edge to edge.
-  let focus_width = (viewport_width - 48.0).min(1040.0).max(320.0)
+  let focus_width = content_width.min(1040.0).max(320.0)
+  let cards : Array[@core.View[Msg]] = []
+  if show_left {
+    cards.push(sidebar(model, left_width, card_height))
+    cards.push(resize_handle(model, ResizeTarget::ResizeLeft, 0.0, card_height))
+  }
+  if focus {
+    cards.push(@views.spacer(min_length=0.0, weight=1.0))
+    cards.push(
+      editor_workspace(model, focus_width, card_height).frame(
+        width=focus_width,
+        height=card_height,
+      ),
+    )
+    cards.push(@views.spacer(min_length=0.0, weight=1.0))
+  } else {
+    cards.push(editor_workspace(model, center_width, card_height))
+  }
+  if show_right {
+    cards.push(
+      resize_handle(model, ResizeTarget::ResizeRight, 0.0, card_height),
+    )
+    cards.push(inspector(model, right_width, card_height))
+  }
+  let island_row = @views.row(cards, spacing=0.0, align=@style.Stretch).frame(
+    width=content_width,
+    height=card_height,
+  )
+  let main_area = @views.container(
+    island_row,
+    width=viewport_width - rail_width,
+    height=main_height,
+    background=ui_background,
+    padding=pad,
+  )
   let main_children : Array[@core.View[Msg]] = []
   if show_rail {
     main_children.push(activity_rail(model, main_height))
   }
-  if show_left {
-    main_children.push(sidebar(model, left_width, main_height))
-    main_children.push(
-      resize_handle(model, ResizeTarget::ResizeLeft, 0.0, main_height),
-    )
-  }
-  if focus {
-    main_children.push(@views.spacer(min_length=0.0, weight=1.0))
-    main_children.push(
-      editor_workspace(model, focus_width, main_height).frame(
-        width=focus_width,
-        height=main_height,
-      ),
-    )
-    main_children.push(@views.spacer(min_length=0.0, weight=1.0))
-  } else {
-    main_children.push(editor_workspace(model, center_width, main_height))
-  }
-  if show_right {
-    main_children.push(
-      resize_handle(model, ResizeTarget::ResizeRight, 0.0, main_height),
-    )
-    main_children.push(inspector(model, right_width, main_height))
-  }
+  main_children.push(main_area)
   let main = @views.row(main_children, spacing=0.0, align=@style.Stretch).frame(
     width=viewport_width,
     height=main_height,

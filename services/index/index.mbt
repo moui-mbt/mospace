@@ -196,7 +196,9 @@ pub fn Backlink::context(self : Backlink, index : SearchIndex) -> String {
 }
 
 ///|
-/// Outgoing established links from one document. External URLs are excluded.
+/// Outgoing established links from one document. External URLs and
+/// self-references that resolve back to `path` are excluded, so the inspector
+/// lists only links that leave the note.
 pub fn SearchIndex::outgoing(
   self : SearchIndex,
   path : String,
@@ -210,7 +212,7 @@ pub fn SearchIndex::outgoing(
           continue
         }
         let resolved = @domain.resolve_occurrence(occurrence, ctx)
-        if resolved.status is @domain.Resolved {
+        if resolved.status is @domain.Resolved && resolved.path != path {
           result.push(occurrence)
         }
       }

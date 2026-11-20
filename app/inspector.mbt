@@ -441,11 +441,16 @@ fn links_panel(
     rows.push(section_label("出链 · " + outgoing.length().to_string()))
     for i, occurrence in outgoing {
       let key = "outlink:" + i.to_string()
+      let text = if occurrence.label == "" {
+        occurrence.target
+      } else {
+        occurrence.label + " → " + occurrence.target
+      }
       rows.push(
         link_row(
-          occurrence.label + " → " + occurrence.target,
+          text,
           width,
-          ui_muted,
+          ui_accent,
           model.hover_key == key,
           key,
           LinkAtOffsetClicked(path, occurrence.span_from),

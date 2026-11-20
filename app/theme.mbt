@@ -231,3 +231,21 @@ fn count_pill(text : String, active : Bool) -> @core.View[Msg] {
     padding=0.0,
   )
 }
+
+///|
+/// Markdown links and WikiLinks carry the single teal accent instead of the
+/// editor library's default blue, so reading and WYSIWYG sheets use the same
+/// actionable color as tabs and selected rows.
+pub fn rich_text_palette() -> @moui_richtext.MarkdownRichTextPalette {
+  let base = @moui_richtext.MarkdownRichTextPalette::light()
+  { ..base, link: ui_accent, }
+}
+
+///|
+/// Every note session is created with the MoSpace palette so the first frame
+/// already paints links in the app accent, without a re-projection pass.
+pub fn note_session(source : String) -> @moui_richtext.MarkdownDocumentSession {
+  @moui_richtext.MarkdownDocumentSession::new(source).with_rich_text_palette(
+    Some(rich_text_palette()),
+  )
+}

@@ -881,10 +881,7 @@ fn set_note_text(
   ignore(model.store.set_draft(path, text))
   match model.note_sessions.get(path) {
     Some(session) => model.note_sessions[path] = session.replace_source(text)
-    None =>
-      model.note_sessions[path] = @moui_richtext.MarkdownDocumentSession::new(
-        text,
-      )
+    None => model.note_sessions[path] = note_session(text)
   }
   index_text(model, path, text, @domain.content_revision(text))
   if record_history && before != text {
@@ -1061,9 +1058,7 @@ pub fn update(
           }
           if reset_document {
             if @domain.is_markdown_path(path) {
-              model.note_sessions[path] = @moui_richtext.MarkdownDocumentSession::new(
-                loaded.text,
-              )
+              model.note_sessions[path] = note_session(loaded.text)
               model.histories[path] = @workbench.DocHistory::new()
               model.note_find = ""
               model.note_find_offsets = []
@@ -1137,7 +1132,15 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     SplitRequested => {
-      model.layout = model.layout.split()
+      // The rail glyph is a toggle: once the workspace is split, the same
+      // button merges the panes again instead of being a dead end.
+      if model.layout.groups.length() > 1 {
+        model.layout = model.layout.close_split()
+        model.set_status("已关闭分栏。", false)
+      } else {
+        model.layout = model.layout.split()
+        model.set_status("已拆分编辑区。", false)
+      }
       (model, layout_effect(model, services))
     }
     CloseSplitRequested => {
@@ -1145,19 +1148,33 @@ pub fn update(
       (model, layout_effect(model, services))
     }
     ToggleSidebar => {
-      model.layout.show_left = !model.layout.show_left
+      if model.focus_mode {
+        // The rail is not visible in focus mode, so an explicit column command
+        // is also a request to leave the transient layout and show the column.
+        model.focus_mode = false
+        model.layout.show_left = true
+        model.set_status("已退出专注模式，文件栏已显示。", false)
+      } else {
+        model.layout.show_left = !model.layout.show_left
+      }
       (model, layout_effect(model, services))
     }
     ToggleInspector => {
-      model.layout.show_right = !model.layout.show_right
-      model.set_status(
-        if model.layout.show_right {
-          "已显示检查器。"
-        } else {
-          "检查器已隐藏，⌘⌥I 恢复。"
-        },
-        false,
-      )
+      if model.focus_mode {
+        model.focus_mode = false
+        model.layout.show_right = true
+        model.set_status("已退出专注模式，检查器已显示。", false)
+      } else {
+        model.layout.show_right = !model.layout.show_right
+        model.set_status(
+          if model.layout.show_right {
+            "已显示检查器。"
+          } else {
+            "检查器已隐藏，⌘⌥I 恢复。"
+          },
+          false,
+        )
+      }
       (model, layout_effect(model, services))
     }
     ToggleFocusMode => {
@@ -1372,8 +1389,13 @@ pub fn update(
     SetInspectorTab(tab) => {
       model.inspector_tab = tab
       // Picking an inspector page is also a request to see it: palette
-      // commands such as 「显示回收站」 must reveal a hidden inspector.
-      if !model.layout.show_right {
+      // commands such as 「显示回收站」 must reveal a hidden inspector. If the
+      // window is in focus mode, the page request leaves that transient view.
+      if model.focus_mode {
+        model.focus_mode = false
+        model.layout.show_right = true
+        model.set_status("已退出专注模式，检查器已显示。", false)
+      } else if !model.layout.show_right {
         model.layout.show_right = true
         model.set_status("已显示检查器。", false)
       }
@@ -1751,8 +1773,10 @@ pub fn update(
     }
     ToggleAiPanel => {
       // A hidden inspector cannot be toggled off, so the first press always
-      // opens the AI page instead of flipping it back to Links.
-      let hidden = !model.layout.show_right
+      // opens the AI page instead of flipping it back to Links. Focus mode also
+      // hides the panel, so the AI command leaves focus rather than updating an
+      // invisible tab.
+      let hidden = !model.layout.show_right || model.focus_mode
       let next = if model.inspector_tab is Ai && !hidden {
         InspectorTab::Links
       } else {
@@ -1762,7 +1786,14 @@ pub fn update(
       model.layout.show_ai = next is Ai
       if hidden {
         model.layout.show_right = true
-        model.set_status("已显示检查器。", false)
+        if model.focus_mode {
+          model.focus_mode = false
+          model.set_status(
+            "已退出专注模式，检查器已显示。", false,
+          )
+        } else {
+          model.set_status("已显示检查器。", false)
+        }
       }
       if next is Ai && model.layout.right_width < 360.0 {
         model.layout = model.layout.resize_right(380.0)
@@ -2102,7 +2133,7 @@ pub fn update(
       }
       let session = match model.note_sessions.get(path) {
         Some(session) => session
-        None => @moui_richtext.MarkdownDocumentSession::new(before)
+        None => note_session(before)
       }
       let next = session.apply(transaction)
       model.note_sessions[path] = next

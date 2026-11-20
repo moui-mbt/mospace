@@ -306,6 +306,50 @@ test "inspector visibility toggles and reopens from inspector commands" {
 }
 
 ///|
+test "column commands leave focus mode before revealing panels" {
+  let services = @services.AppServices::unavailable()
+  let model = navigation_test_model()
+  let (focused, _) = update(model, ToggleFocusMode, services)
+  assert_true(focused.focus_mode)
+  let (restored, _) = update(focused, ToggleInspector, services)
+  assert_false(restored.focus_mode)
+  assert_true(restored.layout.show_right)
+  assert_eq(restored.status, "已退出专注模式，检查器已显示。")
+  // A palette page command must leave focus too, otherwise the status claims
+  // the inspector is visible while focus mode still hides the column.
+  let model2 = navigation_test_model()
+  model2.layout.show_right = false
+  let (focused2, _) = update(model2, ToggleFocusMode, services)
+  let (revealed, _) = update(
+    focused2,
+    SetInspectorTab(InspectorTab::Links),
+    services,
+  )
+  assert_false(revealed.focus_mode)
+  assert_true(revealed.layout.show_right)
+  assert_true(revealed.inspector_tab is Links)
+  assert_eq(revealed.status, "已退出专注模式，检查器已显示。")
+  // The AI rail entry also leaves focus and opens directly on AI.
+  let model3 = navigation_test_model()
+  model3.layout.show_right = false
+  model3.inspector_tab = InspectorTab::Links
+  let (focused3, _) = update(model3, ToggleFocusMode, services)
+  let (ai, _) = update(focused3, ToggleAiPanel, services)
+  assert_false(ai.focus_mode)
+  assert_true(ai.layout.show_right)
+  assert_true(ai.inspector_tab is Ai)
+  assert_eq(ai.status, "已退出专注模式，检查器已显示。")
+  // The file column follows the same rule: an explicit column command is a
+  // request to see the column, not to flip a flag hidden by focus mode.
+  let model4 = navigation_test_model()
+  let (focused4, _) = update(model4, ToggleFocusMode, services)
+  let (sidebar, _) = update(focused4, ToggleSidebar, services)
+  assert_false(sidebar.focus_mode)
+  assert_true(sidebar.layout.show_left)
+  assert_eq(sidebar.status, "已退出专注模式，文件栏已显示。")
+}
+
+///|
 test "closing a split merges both groups' tabs" {
   let model = navigation_test_model()
   let services = @services.AppServices::unavailable()

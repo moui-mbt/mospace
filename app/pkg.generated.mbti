@@ -10,11 +10,11 @@ import {
   "wzzc-dev/MoSpace/services/filesystem",
   "wzzc-dev/MoSpace/services/index",
   "wzzc-dev/MoSpace/services/refactor",
+  "wzzc-dev/MoSpace/vendor/moui_richtext",
   "wzzc-dev/MoSpace/workbench",
   "wzzc-dev/moui/core",
   "wzzc-dev/moui/runtime",
   "wzzc-dev/moui/services",
-  "wzzc-dev/moui_richtext",
 }
 
 // Values
@@ -44,6 +44,8 @@ pub fn inspector_width(AppModel) -> Double
 
 pub fn layout_settings_key(String) -> String
 
+pub fn note_session(String) -> @moui_richtext.MarkdownDocumentSession
+
 pub fn palette_clamp_index(AppModel) -> Unit
 
 pub fn palette_command_results(AppModel) -> Array[AppCommand]
@@ -69,6 +71,8 @@ pub fn recent_paths_push(Array[String], String, Int32) -> Array[String]
 pub fn recent_paths_text(Array[String]) -> String
 
 pub fn recent_settings_key(String) -> String
+
+pub fn rich_text_palette() -> @moui_richtext.MarkdownRichTextPalette
 
 pub fn root(AppModel, Double, Double) -> @core.View[Msg]
 

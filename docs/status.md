@@ -228,10 +228,23 @@
 | 能力 | 状态 | 证据 |
 |---|---|---|
 | 背景栏整块可点 | completed | `pane_view` 给非活动栏的 `read_only_pane` 和空栏都包了一层 `on_tap(FocusGroup(group_index))`；960×760 实机点左栏正文 (455,363) 后，工具栏从「只读预览」变「编辑 / 源码」，右栏改显「只读预览」，状态栏「组 1/2」 |
-| 背景栏链接先聚焦再跳转 | completed | `read_only_pane` 的 `markdown_pane` 传 `group=group_index`，`pane_link_message` 产出 `LinkTargetClickedInGroup`；实机在左栏 README 点 WikiLink「产品设计」，左栏成为活动栏、标签切到 `notes/产品设计.md`（阅读态），右栏 `研究记录.md` 仍是只读预览，目标没有落进右栏 |
-| 纸面宽度统一 | completed | `note_editor` 与 `read_only_pane` 都改成「编辑岛内容盒 − 34pt」（32pt 卡片内边距 + 2pt 边框），并去掉原来的 240pt 下限；同一份 README 在 250pt 分栏里，编辑态与只读预览的 14 条文本行带 x/y 端点差 ≤1px（y557-587 x178-522、y607-634 x178-534），聚焦不重排 |
+| 背景栏链接先聚焦再跳转 | completed | `read_only_pane` 的 `markdown_pane` 传 `group=group_index`，`pane_link_message` 产出 `LinkTargetClickedInGroup`；实机在左栏 README 点 WikiLink「产品设计」，左栏成为活动栏、标签切到 `notes/产品设计.md`（编辑态——链接打开的新标签默认落在编辑视图，工具栏为 `↶ ↷ 阅读 源码`），右栏 `研究记录.md` 仍是只读预览，目标没有落进右栏 |
+| 纸面宽度统一 | completed | `note_editor` 与 `read_only_pane` 都改成「编辑岛内容盒 − 34pt」（32pt 卡片内边距 + 2pt 边框），并去掉原来的 240pt 下限；同一份 README 在 250pt 分栏里，阅读态纸面与只读预览的 14 条文本行带 x/y 端点差 ≤1px（y557-587 x178-522、y607-634 x178-534），聚焦不重排；编辑态与阅读态的逐行对比见「顶栏命令胶囊与编辑 / 阅读行带」 |
 | 右侧裁切 | completed | 240pt 下限让纸面越过 250pt 栏的卡片、每行右端被 `rounded_clip` 裁掉 4–8pt；去掉下限后正文完整落在圆角内，四角仍是平滑圆角 |
 | 焦点切换幂等 | completed | `FocusGroup` 对越界或已激活的组原样返回、不发 `layout_effect`；白盒测试断言重复点击后活动组与活动路径不变，实机点活动栏正文的截图 md5 与基线相同 |
 | 回归测试 | completed | `moon fmt` / `moon info` 退出 0；`moon check --target native --deny-warn` 0/0；`moon test --target native` 144/144（新增背景栏聚焦、链接先聚焦后导航 2 个白盒测试）；`moon build --target native` 退出 0；`git diff --check` 退出 0 |
 | 截图 | completed | 新增 `docs/screenshots/mospace-pane-focus.png`、`docs/screenshots/mospace-pane-link.png`（960×760 窗口，2× 采集 1920×1520） |
 | 待复核 | pending | 两栏同时处于阅读态时的滚动位置/选区未逐项复核；小于 960pt 的窗口由 macOS 钳制；Windows/Linux 未验收 |
+
+## 2026-11-20 顶栏命令胶囊与编辑 / 阅读行带
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 顶栏命令入口 | completed | 原 32×30pt 幽灵 `⌘` 按钮换成 88×30pt 胶囊：`ui_surface_alt` 底、7pt 圆角、1pt `ui_border_soft` 描边、6pt 内边距，内部「命令」标签（11.5pt）+ 40pt「⌘⇧P」键帽；整块 `.on_tap(PaletteOpen(PaletteMode::Commands))`，无障碍标签「命令面板 ⌘⇧P」，与 196pt 搜索胶囊共用同一套胶囊语法 |
+| 960pt 顶栏预算 | completed | 加胶囊后顶栏一度把「打开目录」挤出窗口；搜索胶囊 238→196pt、其文案 150→120pt、品牌副标题 150→128pt 后，960×760 实机顶栏两枚胶囊外框约 392px / 176px（2× 采集，196/88pt），右端仍留约 10pt，「打开目录」完整可见 |
+| 点击实测 | completed | 屏幕 (915,105) 第二次点击打开命令面板（md5 `230ffceb26aef84bb0c1d3c365e7e19f`），点面板输入框后 Esc 关闭回到基线 md5 `c47fe7691a822603f4384777873cb099`；首次点击只被 macOS 用作激活窗口 |
+| 编辑 / 阅读行带 | completed | 250pt 左栏内同一份 `notes/产品设计.md`：编辑态与阅读态各 15 条墨迹行带，14 条 x/y 端点差 ≤1px（例 y596-626 x177-539），只有最底部被裁的最后一行不同（编辑 y1400-1413 x178-534、阅读 y1399-1417 x178-535，阅读多露出约 4pt） |
+| 回归测试 | completed | `moon fmt` / `moon info` 退出 0；`moon check --target native --deny-warn` 0/0；`moon test --target native` 144/144；`moon build --target native` 退出 0；`git diff --check` 退出 0 |
+| 截图 | completed | 新增 `docs/screenshots/mospace-command-pill.png`（960×760 窗口，2× 采集 1920×1520） |
+| 键盘路径 | pending | 合成 ⌘P / ⌘⇧P 在本机脚本环境不触发（同一脚本的纯 Esc 可达应用），本轮只做真实鼠标复核，未宣称快捷键回归 |
+| 待复核 | pending | 小于 960pt 的窗口由 macOS 钳制；Windows/Linux、光标形状与触控板手势未验收 |

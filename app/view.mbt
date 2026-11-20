@@ -2320,7 +2320,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
         @views.text(
           "搜索或跳转…",
           role=Caption,
-          width=150.0,
+          width=120.0,
           height=18.0,
         )
         .font(ui_font(11.5))
@@ -2331,7 +2331,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
       spacing=6.0,
       align=Center,
     ),
-    width=238.0,
+    width=196.0,
     height=30.0,
     background=ui_surface_alt,
     corner_radius=7.0,
@@ -2354,7 +2354,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           @views.text(
             workspace_label(model.root),
             role=Caption,
-            width=150.0,
+            width=128.0,
             height=15.0,
             align=TextStart,
           )
@@ -2382,14 +2382,31 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
         @views.spacer(min_length=10.0, weight=1.0),
         nav_group,
         search,
-        @views.button(
-          "⌘",
-          on_click=PaletteOpen(PaletteMode::Commands),
-          variant=Ghost,
-          style=quiet_button_style(),
-          width=32.0,
+        @views.container(
+          @views.row(
+            [
+              @views.text("命令", role=Caption, width=24.0, height=18.0)
+              .font(ui_font(11.5))
+              .foreground(ui_muted),
+              keycap("⌘⇧P", 40.0),
+            ],
+            spacing=6.0,
+            align=Center,
+          ),
+          width=88.0,
           height=30.0,
-        ).accessibility_label("命令面板"),
+          background=ui_surface_alt,
+          corner_radius=7.0,
+          border=Some(
+            @core.BorderStyle::new(
+              brush=@core.Brush::solid(ui_border_soft),
+              width=1.0,
+            ),
+          ),
+          padding=6.0,
+        )
+        .on_tap(PaletteOpen(PaletteMode::Commands))
+        .accessibility_label("命令面板 ⌘⇧P"),
         @views.container(
           @views.empty(),
           width=1.0,

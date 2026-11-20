@@ -297,6 +297,18 @@ fn file_view_button(mode : FileViewMode, active : Bool) -> @core.View[Msg] {
 }
 
 ///|
+
+///|
+/// Card width for the two-column file grid. Two cells, their 6pt gutter and
+/// 4pt of slack have to stay inside the panel content box: the column that
+/// holds the grid is centred, so anything wider shifts the pair right and the
+/// second card is shaved off at the right padding edge — the footer hint used
+/// to be a fixed 230pt and did exactly that.
+fn grid_cell_width(width : Double) -> Double {
+  ((width - 6.0) / 2.0 - 2.0).max(56.0)
+}
+
+///|
 fn file_grid_panel(
   model : AppModel,
   width : Double,
@@ -331,6 +343,7 @@ fn file_grid_panel(
     spacing=4.0,
     align=Center,
   ).frame(width=(width - 4.0).max(80.0), height=28.0)
+  let cell_width = grid_cell_width(width)
   let cards : Array[@core.View[Msg]] = []
   for entry in entries {
     let active = model.active_path() == entry.path
@@ -345,7 +358,7 @@ fn file_grid_panel(
         @views.text(
           entry_glyph(entry),
           role=Title,
-          width=(width / 2.0 - 16.0).max(48.0),
+          width=(cell_width - 14.0).max(48.0),
           height=34.0,
           align=TextCenter,
         )
@@ -354,7 +367,7 @@ fn file_grid_panel(
         @views.text(
           short_label(entry.name, 20),
           role=Caption,
-          width=(width / 2.0 - 14.0).max(48.0),
+          width=(cell_width - 14.0).max(48.0),
           height=24.0,
           align=TextCenter,
         )
@@ -363,7 +376,7 @@ fn file_grid_panel(
         @views.text(
           entry_kind_label(entry),
           role=Caption,
-          width=(width / 2.0 - 16.0).max(48.0),
+          width=(cell_width - 14.0).max(48.0),
           height=16.0,
           align=TextCenter,
         )
@@ -375,7 +388,7 @@ fn file_grid_panel(
     )
     let card = @views.container(
         card_content,
-        width=(width / 2.0 - 4.0).max(60.0),
+        width=cell_width,
         height=92.0,
         background=if active {
           ui_accent_soft
@@ -422,7 +435,7 @@ fn file_grid_panel(
           @views.text(
             "此文件夹为空",
             role=Body,
-            width=220.0,
+            width=(width - 20.0).max(120.0),
             height=22.0,
             align=TextCenter,
           )
@@ -431,7 +444,7 @@ fn file_grid_panel(
           @views.text(
             "拖入文件，或点击上方「导入」。",
             role=Caption,
-            width=240.0,
+            width=(width - 20.0).max(120.0),
             height=20.0,
             align=TextCenter,
           )
@@ -453,7 +466,7 @@ fn file_grid_panel(
             @views.text(
               "拖入文件即可导入到当前文件夹",
               role=Caption,
-              width=230.0,
+              width=(width - 32.0).max(120.0),
               height=20.0,
               align=TextCenter,
             )
@@ -1916,31 +1929,45 @@ fn code_preview_line(line : CodeLine, width : Double) -> @core.View[Msg] {
 
 ///|
 fn preview_header(path : String, width : Double) -> @core.View[Msg] {
-  @views.row(
-    [
-      @views.text(
-        path,
-        role=Caption,
-        width=(width - 84.0).max(80.0),
-        height=20.0,
-        align=TextStart,
-      )
-      .font(mono_font(9.5))
-      .foreground(ui_faint),
-      @views.spacer(min_length=4.0, weight=1.0),
-      @views.text(
-        "只读预览",
-        role=Caption,
-        width=56.0,
-        height=18.0,
-        align=TextEnd,
-      )
-      .font(ui_font(10.0))
-      .foreground(ui_faint),
-    ],
-    spacing=4.0,
-    align=Center,
-  ).frame(width~, height=28.0)
+  let tag = @views.text(
+      "只读预览",
+      role=Caption,
+      width=56.0,
+      height=18.0,
+      align=TextEnd,
+    )
+    .font(ui_font(10.0))
+    .foreground(ui_faint)
+  // The row owns 4pt of spacing to the tag, a 4pt breather and the fixed 56pt
+  // tag: the breadcrumb gets exactly what is left. A 960pt window with the file
+  // sidebar open and a split leaves a read-only sheet ≈127pt wide, and the old
+  // 80pt floor pushed this row 17pt past the card, so the rounded clip cut
+  // "只读预览" in half. Narrow sheets fall back to the file name and then to the
+  // tag alone — the tab strip above already names the document.
+  let budget = width - 64.0
+  let measured = if budget < 24.0 {
+    @views.row([tag], spacing=4.0, align=Center)
+  } else {
+    let label = if budget >= 110.0 { path } else { file_name_of(path) }
+    @views.row(
+      [
+        @views.text(
+          fit_text(label, fit_budget(budget, 9.5), clean=false),
+          role=Caption,
+          width=budget,
+          height=20.0,
+          align=TextStart,
+        )
+        .font(mono_font(9.5))
+        .foreground(ui_faint),
+        @views.spacer(min_length=4.0, weight=1.0),
+        tag,
+      ],
+      spacing=4.0,
+      align=Center,
+    )
+  }
+  measured.frame(width~, height=28.0)
 }
 
 ///|

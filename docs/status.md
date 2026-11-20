@@ -248,3 +248,15 @@
 | 截图 | completed | 新增 `docs/screenshots/mospace-command-pill.png`（960×760 窗口，2× 采集 1920×1520） |
 | 键盘路径 | pending | 合成 ⌘P / ⌘⇧P 在本机脚本环境不触发（同一脚本的纯 Esc 可达应用），本轮只做真实鼠标复核，未宣称快捷键回归 |
 | 待复核 | pending | 小于 960pt 的窗口由 macOS 钳制；Windows/Linux、光标形状与触控板手势未验收 |
+
+## 2026-11-20 侧栏图标网格列宽与窄分栏预览行带
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 图标网格列宽 | completed | `app/view.mbt` 新增 `grid_cell_width`：`((width - 6.0) / 2.0 - 2.0).max(56.0)`，卡片宽与卡片内字形/名称/类型文本宽全部由它推导；960×760 实机两列内容盒各 94.5 / 93.5pt（x 67.5–162、168–261.5），第二列 `研究记录.md` 完整显示，右端距 265pt 内容边 3.5pt |
+| 网格溢出根因 | completed | 底栏提示原为固定 230pt，加 8pt 内边距后把居中列撑到 246pt，比默认 224pt 侧栏的 197.5pt 内容盒宽约 48.5pt；居中列整体右移，第二列被 `rounded_clip` 压到约 73.5pt、名称在卡片边被切断。提示改为 `(width - 32.0).max(120.0)`、空态文案改为 `(width - 20.0).max(120.0)`，不再用固定宽度参与列宽推算 |
+| 预览行带裁切 | completed | `preview_header` 原用 `(width - 84.0).max(80.0)` 作路径宽，约 127pt 的只读岛里行宽 144pt，尾部「只读预览」被圆角切掉；现在预算改为 `width - 64.0`（56pt 标签 + 两处 4pt 间距）：预算 <24pt 时只留标签，≥110pt 显示完整路径，否则显示文件名。960pt 三栏并排时标签完整落在卡片边框内 |
+| 白盒测试 | completed | 新增 `app/layout_wbtest.mbt`：对 120/140/197.5/224/260/360pt 六档断言 `2*cell + 6 <= width` 且 `cell >= 56`；`grid_cell_width(197.5) == 93.75`、`grid_cell_width(120.0) == 56.0` |
+| 回归测试 | completed | `moon fmt` / `moon info` 退出 0；`moon check --target native --deny-warn` 0/0；`moon test --target native` 146/146（较 144 新增 2 个布局测试）；`moon build --target native` 退出 0；`git diff --check` 退出 0 |
+| 截图 | completed | 新增 `docs/screenshots/mospace-grid-columns.png`（960×760 全窗，2× 采集 1920×1520）、`docs/screenshots/mospace-preview-header.png`（只读行带 3× 放大 1200×345） |
+| 待复核 | pending | 960pt 三栏并排时每栏约 160pt，正文按字符折行，未强制最小栏宽；小于 960pt 的窗口由 macOS 钳制；Windows/Linux、光标形状与触控板手势未验收 |

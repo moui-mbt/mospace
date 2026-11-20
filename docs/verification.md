@@ -508,6 +508,31 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - 合成 ⌘P / ⌘⇧P 在本机脚本环境不触发（同一脚本的纯 Esc 能到达应用），本轮命令胶囊只做真实鼠标点击复核，未宣称快捷键路径回归。
 - 小于 960pt 的窗口仍被 macOS 标题栏钳制；Windows/Linux、光标形状与触控板手势未验收。
 
+## 2026-11-20 侧栏图标网格列宽与窄分栏预览行带复验
+
+### 自动化
+
+- `moon fmt`：退出 0，无待格式化输出。
+- `moon info`：退出 0，无待更新接口。
+- `moon check --target native --deny-warn`：退出 0，无警告/错误。
+- `moon test --target native`：146/146 通过，0 失败；新增 `app/layout_wbtest.mbt` 的 2 个布局测试。
+- `moon build --target native`：退出 0，产出 macOS/Linux/Windows/main 四个入口。
+- `git diff --check`：退出 0。
+
+### macOS 真机视觉与交互（960×760）
+
+窗口 960×760、位置 (320,78)，工作空间 `/tmp/mospace-demo`，侧栏展开并切到图标视图，分栏两组加检查器「大纲」，截图按 2× 采集：
+
+1. 侧栏图标网格：默认 224pt 侧栏的内容盒是 197.5pt（10pt 内边距 + 1pt 边框，`inner = width − 22`）。旧算式把卡片宽写成 `width / 2.0 − 4`，同时底栏提示固定 230pt、空态文案固定 220/240pt，居中列因此被撑到 246pt，整列右移后第二列只剩约 73.5pt，`研究记录.md` 在卡片边被切断。改用 `grid_cell_width(width) = ((width − 6) / 2 − 2).max(56)` 后，实测两列内容盒 x 67.5–162 与 168–261.5（94.5 / 93.5pt），两列等宽、名称完整，右端距 265pt 内容边 3.5pt。
+2. 预览行带：960pt 下同时打开侧栏、两栏分栏（约 163 / 161pt）与检查器时，只读岛内容盒约 127pt。旧行宽 `(width − 84).max(80)` 取到 144pt，超出内容盒后尾部「只读预览」被 `rounded_clip` 切掉；新预算为 `width − 64`，`产品设计.md` 与「只读预览」都完整落在卡片圆角内。3× 放大图（1200×345，`docs/screenshots/mospace-preview-header.png`）确认标签右端仍在 1pt 边框以内，右侧仍有余量。
+3. 空态与提示：网格空态文案改为 `(width − 20).max(120)`、底栏提示改为 `(width − 32).max(120)`，两者不再用固定 220/230pt；窄侧栏下文案自行裁短，列宽只由内容盒决定。
+4. 截图：新增 `docs/screenshots/mospace-grid-columns.png`（960×760 全窗，2× 采集 1920×1520，含图标网格两列、只读预览与检查器）与 `docs/screenshots/mospace-preview-header.png`（只读行带 3× 放大 1200×345）。
+
+### 已知缺口
+
+- 960pt 三栏并排时每栏约 160pt，正文按字符折行；本轮未强制最小栏宽，长行阅读体验待专门设计。
+- 小于 960pt 的窗口仍被 macOS 标题栏钳制；Windows/Linux、光标形状与触控板手势未验收。
+
 ## 已实现但未完成全量验收
 
 - **三平台运行时**：Windows/Linux 只在 macOS 上交叉编译，未启动真实系统验证。

@@ -260,3 +260,16 @@
 | 回归测试 | completed | `moon fmt` / `moon info` 退出 0；`moon check --target native --deny-warn` 0/0；`moon test --target native` 146/146（较 144 新增 2 个布局测试）；`moon build --target native` 退出 0；`git diff --check` 退出 0 |
 | 截图 | completed | 新增 `docs/screenshots/mospace-grid-columns.png`（960×760 全窗，2× 采集 1920×1520）、`docs/screenshots/mospace-preview-header.png`（只读行带 3× 放大 1200×345） |
 | 待复核 | pending | 960pt 三栏并排时每栏约 160pt，正文按字符折行，未强制最小栏宽；小于 960pt 的窗口由 macOS 钳制；Windows/Linux、光标形状与触控板手势未验收 |
+
+## 2026-11-20 侧栏视图开关收成一枚与标签栏尾部实测预留
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 图标按钮实测宽度 | completed | MoUI `@views.button` 的布局宽度是 `max(min_size.width, 字形 advance + control_padding_x * 2)`，桌面端 `control_padding_x = 12pt`：单字形按钮写 `width=26` 仍按约 33–34pt 参与布局，`‹ ›` 约 30pt。此前把 26/30pt 当作布局预算，尾端控件比预算宽 3–7pt，压到卡片边框后被 `rounded_clip` 切掉 |
+| 侧栏文件视图收成一枚 | completed | 两枚实测按钮 + 轨道在 198pt 内容盒放不下（132 + 6 + 4 + 6 + 34 + 2 + 34 = 218pt）；`file_view_toggle` 改成单个切换：列表态显示 `▦`、网格态显示 `☰`，`ICON_SLOT_WIDTH = 34.0`，`sidebar_track_width(inner) = (inner - 66.0).max(112.0)`，`inner < 166pt` 时收起按钮。960×760 实机侧栏内容盒 220pt：轨道 154pt、按钮 34pt、内容盒右界 285.5pt，`▦` 字形右端 272.5pt，余 13pt 不碰边框 |
+| 标签栏尾部预留 | completed | `toggle_width` / `add_width` 改用 34pt，槽位循环按 60pt（两枚 30pt `‹ ›`）预留，`overflow_width = arrow_count * 30.0`；960×760 单栏且检查器收起时编辑岛 305.5–951.5pt，`▤` 字形 x 929–938pt，距岛右界 13.5pt；点它仍能收起 / 展开检查器 |
+| 窄分栏头部堆叠 | completed | 编辑岛内容盒 <206pt 时路径行与控件行分两行：960×760 分栏右岛 176.5pt、内容盒 142.5pt，路径 `notes/研究记录.md` 一行、`阅读 / 源码` 两枚 48pt 按钮加 4pt 间距共 100pt 一行，均未越界；实机点 `源码`（屏幕 940,239）进入源码态且按钮变 `预览` 胶囊，再点回渲染态 |
+| 白盒测试 | completed | `app/layout_wbtest.mbt`：`sidebar_track_width(198.0) == 132.0`、`ICON_SLOT_WIDTH == 34.0`、inner 166/180/198/240/300/420 六档断言 `track + 34 + 12 + 4 <= inner`、`!sidebar_shows_view_toggle(165.0)` 与 166 阈值、以及 120/146/158/165 四档 `track + 6 + 4 <= inner` |
+| 回归测试 | completed | `moon fmt` / `moon info` 退出 0；`moon check --target native --deny-warn` 0/0；`moon test --target native` 152/152；`moon build --target native` 退出 0；`git diff --check` 退出 0 |
+| 截图 | completed | 新增 `docs/screenshots/mospace-icon-slot.png`（960×760 全窗，2× 采集 1920×1520）、`docs/screenshots/mospace-icon-slot-zoom.png`（上：侧栏 `▦` 距卡边；下：标签栏 `▤` 距岛边）、`docs/screenshots/mospace-narrow-header.png`、`docs/screenshots/mospace-narrow-header-zoom.png`（窄分栏堆叠头部 3×） |
+| 待复核 | pending | 侧栏拖到 180pt 最小宽度时未逐档截图（算式已被 120–420pt 白盒覆盖）；合成 ⌘\ 在脚本注入下不触发拆分，实机改用活动栏 `◫`；单栏 + 检查器收起时点 `◫` 曾让窗口消失一次，本轮未复现；Windows/Linux 未验收 |

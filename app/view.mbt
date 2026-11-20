@@ -278,20 +278,39 @@ fn short_label(text : String, limit : Int32) -> String {
 }
 
 ///|
-fn file_view_button(mode : FileViewMode, active : Bool) -> @core.View[Msg] {
-  let glyph = if mode is List { "☰" } else { "▦" }
+/// MoUI sizes a button as `max(width, glyph advance + control_padding_x * 2)`,
+/// and the desktop theme keeps `control_padding_x` at 12pt. A glyph-only button
+/// therefore never reaches the requested 26–30pt slot: ☰ ▦ ▤ ＋ measure about
+/// 33pt and ‹ › about 30pt. Reserving the width argument instead of the measured
+/// box is what pushed the file-view and inspector toggles past their rows and
+/// clipped their right edge at the card border.
+const ICON_SLOT_WIDTH : Double = 34.0
+
+///|
+fn file_view_toggle(model : AppModel) -> @core.View[Msg] {
+  let grid = model.file_view_mode is Grid
   @views.button(
-    glyph,
-    on_click=SetFileViewMode(mode),
-    variant=if active { Tonal } else { Ghost },
-    style=if active { rail_active_style() } else { quiet_button_style() },
-    width=26.0,
+    if grid {
+      "☰"
+    } else {
+      "▦"
+    },
+    on_click=SetFileViewMode(
+      if grid {
+        FileViewMode::List
+      } else {
+        FileViewMode::Grid
+      },
+    ),
+    variant=Ghost,
+    style=quiet_button_style(),
+    width=ICON_SLOT_WIDTH,
     height=26.0,
   ).accessibility_label(
-    if mode is List {
-      "文件列表视图"
+    if grid {
+      "切换文件列表视图"
     } else {
-      "文件图标视图"
+      "切换文件图标视图"
     },
   )
 }
@@ -528,6 +547,30 @@ fn sidebar_tab_button(
 }
 
 ///|
+/// The sidebar content box is 198pt wide at the default 960pt window: the
+/// 文件/标签 track (132pt) plus a 34pt view toggle, two 6pt gaps and the 4pt
+/// spacer leave 16pt of slack. Two 33pt icon buttons plus their 2pt gap instead
+/// need 68pt and pushed the grid glyph 5pt past the card border — that was the
+/// clipped toggle. One toggle keeps the current mode in the section label
+/// (文件 / 图标视图) while the glyph names the action, and the command palette
+/// entry 切换文件图标视图 remains the same command.
+const SIDEBAR_VIEW_TOGGLE_MIN : Double = 166.0
+
+///|
+fn sidebar_shows_view_toggle(inner_width : Double) -> Bool {
+  inner_width >= SIDEBAR_VIEW_TOGGLE_MIN
+}
+
+///|
+fn sidebar_track_width(inner_width : Double) -> Double {
+  if sidebar_shows_view_toggle(inner_width) {
+    (inner_width - 66.0).max(112.0)
+  } else {
+    (inner_width - 12.0).max(108.0)
+  }
+}
+
+///|
 fn sidebar(
   model : AppModel,
   width : Double,
@@ -573,7 +616,7 @@ fn sidebar(
     spacing=2.0,
     align=Center,
   ).frame(width=inner, height=26.0)
-  let track_width = (inner - 66.0).max(112.0)
+  let track_width = sidebar_track_width(inner)
   let segment_width = ((track_width - 8.0) / 2.0).max(50.0)
   let track = @views.container(
     @views.row(
@@ -605,13 +648,8 @@ fn sidebar(
     padding=2.0,
   )
   let view_toggles : Array[@core.View[Msg]] = []
-  if model.sidebar_tab is Files {
-    view_toggles.push(
-      file_view_button(FileViewMode::List, model.file_view_mode is List),
-    )
-    view_toggles.push(
-      file_view_button(FileViewMode::Grid, model.file_view_mode is Grid),
-    )
+  if model.sidebar_tab is Files && sidebar_shows_view_toggle(inner) {
+    view_toggles.push(file_view_toggle(model))
   }
   let tabs = @views.row(
     [
@@ -826,10 +864,10 @@ fn tab_strip(
     on_click=ToggleInspector,
     variant=Ghost,
     style=quiet_button_style(),
-    width=30.0,
+    width=ICON_SLOT_WIDTH,
     height=28.0,
   ).accessibility_label(toggle_label)
-  let toggle_width = if show_toggle { 30.0 } else { 0.0 }
+  let toggle_width = if show_toggle { ICON_SLOT_WIDTH } else { 0.0 }
   if tab_count == 0 {
     let empty_items : Array[@core.View[Msg]] = [
       @views.button(
@@ -857,19 +895,21 @@ fn tab_strip(
     )
   }
   let active_index = group.active.max(0).min(tab_count - 1)
-  let add_width = 30.0
+  let add_width = ICON_SLOT_WIDTH
   // The strip is a single row inside the editor card: every control keeps its
   // exact slot and the tabs share what is left. A tab needs room for a glyph,
   // a readable name, the state marker and the close affordance; below that the
   // row silently pushes the trailing toggle past the card edge, which is what
-  // clipped the inspector button in the three-column layout.
+  // clipped the inspector button in the three-column layout. The reserved
+  // widths are the measured button boxes (glyph + 24pt of control padding),
+  // not the 30pt arguments, otherwise the same overflow returns.
   let row_width = (width - 8.0).max(40.0)
   let mut visible_count = tab_count.min(6)
   while visible_count > 1 {
     // Worst case reserves both overflow arrows; the real count is recomputed
     // below once start/end are known.
     let gaps = (visible_count + 3).to_double() * 4.0
-    let slot = (row_width - add_width - toggle_width - 44.0 - gaps) /
+    let slot = (row_width - add_width - toggle_width - 60.0 - gaps) /
       visible_count.to_double()
     if slot >= 104.0 {
       break
@@ -890,7 +930,7 @@ fn tab_strip(
     1 +
     (if show_toggle { 1 } else { 0 })
   let gap_width = (children - 1).to_double() * 4.0
-  let overflow_width = arrow_count.to_double() * 22.0
+  let overflow_width = arrow_count.to_double() * 30.0
   let tab_width = ((
       row_width - overflow_width - add_width - toggle_width - gap_width
     ) /
@@ -905,7 +945,7 @@ fn tab_strip(
         on_click=PrevTabRequested,
         variant=Ghost,
         style=quiet_button_style(),
-        width=22.0,
+        width=30.0,
         height=28.0,
       ).accessibility_label("上一组标签"),
     )
@@ -1045,7 +1085,7 @@ fn tab_strip(
         on_click=NextTabRequested,
         variant=Ghost,
         style=quiet_button_style(),
-        width=22.0,
+        width=30.0,
         height=28.0,
       ).accessibility_label("下一组标签"),
     )
@@ -1288,6 +1328,27 @@ fn code_viewer(
 }
 
 ///|
+/// A split pane under 206pt of content cannot hold the name and the controls
+/// in one row, so `note_editor` stacks them and never reaches the card border.
+fn note_header_stacks(inner_width : Double) -> Bool {
+  inner_width < 206.0
+}
+
+///|
+/// Name budget for a single-row note header: pay for the controls, the dirty
+/// dot, the 4pt flexible spacer and one 4pt gap between every pair first.
+fn note_path_budget(
+  inner_width : Double,
+  control_width : Double,
+  children : Int32,
+  dirty : Bool,
+) -> Double {
+  let dot = if dirty { 10.0 } else { 0.0 }
+  let gaps = 4.0 * (children.to_double() - 1.0)
+  (inner_width - (control_width + dot + 4.0) - gaps).max(0.0).min(138.0)
+}
+
+///|
 fn note_editor(
   model : AppModel,
   doc : @workbench.OpenDocument,
@@ -1325,25 +1386,43 @@ fn note_editor(
     "/" +
     model.note_find_offsets.length().to_string()
   }
+  let inner_width = (width - 34.0).max(120.0)
   let compact = width < 620.0
-  // A narrow split pane collapses undo/redo into glyphs so the rightmost mode
-  // button is never clipped. Editing keeps the widest toolbar (basename, two
-  // glyph buttons, two mode buttons), so its threshold stays at 290pt; reading
-  // drops the glyph pair and still has room for the name in a 250pt pane.
+  // A 188pt split pane leaves 154pt of content, while an editing header needs
+  // about 176pt of chrome plus a name. The old single row pushed 源码 past the
+  // card edge and clipped it, so below 206pt the header stacks: the name keeps
+  // a full row and the mode buttons move to a second row under it.
+  let narrow = note_header_stacks(inner_width)
   let dense = width < 430.0
-  let dense_path = dense && width >= (if read_mode { 216.0 } else { 290.0 })
-  let toolbar_items : Array[@core.View[Msg]] = []
-  if !dense || dense_path {
-    let label = if dense {
-      fit_text(file_name_of(path), fit_budget(66.0, 9.5), clean=false)
-    } else {
-      path
-    }
-    toolbar_items.push(
+  let dirty = doc.is_dirty()
+  // A stacked header only has 154pt for controls, and a MoUI button cannot be
+  // thinner than its label plus 24pt of control padding, so the undo pair is
+  // dropped there (⌘Z still works) and the two mode buttons stay readable.
+  let show_undo = !read_mode && !narrow
+  let undo_width = if dense { 32.0 } else if compact { 44.0 } else { 46.0 }
+  // 阅读/源码 need two CJK glyphs at 11.5pt: 48pt clears the 47.5pt hug.
+  let mode_width = if compact { 48.0 } else { 50.0 }
+  let control_width = (if show_undo { 2.0 * undo_width } else { 0.0 }) +
+    2.0 * mode_width
+  // Path, dirty dot, flexible spacer, undo pair and two mode buttons; every
+  // neighbour pair costs one 4pt gap, and the spacer itself keeps 4pt.
+  let single_children = 4 +
+    (if show_undo { 2 } else { 0 }) +
+    (if dirty { 1 } else { 0 })
+  let path_width = if narrow {
+    (inner_width - (if dirty { 14.0 } else { 0.0 })).max(40.0)
+  } else {
+    note_path_budget(inner_width, control_width, single_children, dirty)
+  }
+  let name_items : Array[@core.View[Msg]] = []
+  let control_items : Array[@core.View[Msg]] = []
+  if narrow || path_width >= 40.0 {
+    let raw = if path_width >= 96.0 { path } else { file_name_of(path) }
+    name_items.push(
       @views.text(
-        label,
+        fit_text(raw, fit_budget(path_width, 9.5), clean=false),
         role=Caption,
-        width=if dense { 72.0 } else if compact { 104.0 } else { 138.0 },
+        width=path_width,
         height=20.0,
         align=TextStart,
       )
@@ -1351,8 +1430,8 @@ fn note_editor(
       .foreground(ui_faint),
     )
   }
-  if doc.is_dirty() {
-    toolbar_items.push(
+  if dirty {
+    name_items.push(
       @views.text(
         "●",
         role=Caption,
@@ -1364,9 +1443,8 @@ fn note_editor(
       .foreground(ui_danger),
     )
   }
-  toolbar_items.push(@views.spacer(min_length=4.0, weight=1.0))
   if !compact && !read_mode {
-    toolbar_items.push(
+    control_items.push(
       @views.text_field(
         model.note_find,
         on_input=value => NoteFindChanged(value),
@@ -1375,7 +1453,7 @@ fn note_editor(
         height=28.0,
       ),
     )
-    toolbar_items.push(
+    control_items.push(
       @views.button(
         "‹",
         on_click=NoteFindPrev,
@@ -1385,7 +1463,7 @@ fn note_editor(
         height=28.0,
       ).accessibility_label("上一个匹配"),
     )
-    toolbar_items.push(
+    control_items.push(
       @views.button(
         "›",
         on_click=NoteFindNext,
@@ -1395,12 +1473,12 @@ fn note_editor(
         height=28.0,
       ).accessibility_label("下一个匹配"),
     )
-    toolbar_items.push(label(matches, 10.5, ui_faint))
+    control_items.push(label(matches, 10.5, ui_faint))
   }
   // Reading mode drops edit-only chrome instead of greying it out, so the
   // toolbar stays as calm as the page.
-  if !read_mode {
-    toolbar_items.push(
+  if show_undo {
+    control_items.push(
       @views.button(
         if dense {
           "↶"
@@ -1410,11 +1488,11 @@ fn note_editor(
         on_click=UndoRequested,
         variant=Ghost,
         style=quiet_button_style(),
-        width=if dense { 30.0 } else if compact { 44.0 } else { 46.0 },
+        width=undo_width,
         height=28.0,
       ).accessibility_label("撤销"),
     )
-    toolbar_items.push(
+    control_items.push(
       @views.button(
         if dense {
           "↷"
@@ -1424,12 +1502,12 @@ fn note_editor(
         on_click=RedoRequested,
         variant=Ghost,
         style=quiet_button_style(),
-        width=if dense { 30.0 } else if compact { 44.0 } else { 46.0 },
+        width=undo_width,
         height=28.0,
       ).accessibility_label("重做"),
     )
   }
-  toolbar_items.push(
+  control_items.push(
     @views.button(
       if read_mode {
         "编辑"
@@ -1439,7 +1517,7 @@ fn note_editor(
       on_click=ToggleReadMode,
       variant=if read_mode { Tonal } else { Ghost },
       style=if read_mode { rail_active_style() } else { quiet_button_style() },
-      width=if compact { 48.0 } else { 50.0 },
+      width=mode_width,
       height=28.0,
     ).accessibility_label(
       if read_mode {
@@ -1449,7 +1527,7 @@ fn note_editor(
       },
     ),
   )
-  toolbar_items.push(
+  control_items.push(
     @views.button(
       if model.note_source_mode {
         "预览"
@@ -1463,23 +1541,49 @@ fn note_editor(
       } else {
         quiet_button_style()
       },
-      width=if compact { 48.0 } else { 50.0 },
+      width=mode_width,
       height=28.0,
     ),
   )
-  let toolbar = @views.row(
-    toolbar_items,
-    spacing=4.0,
-    align=Center,
-    justify=@style.Start,
-  )
+  // A single row keeps the name left and the controls right; once the content
+  // box is narrower than that row the header stacks so nothing leaves the card.
+  let toolbar = if narrow {
+    @views.column(
+      [
+        @views.row(name_items, spacing=4.0, align=Center, justify=@style.Start).frame(
+          width=inner_width,
+          height=28.0,
+        ),
+        @views.row(control_items, spacing=4.0, align=Center, justify=@style.End).frame(
+          width=inner_width,
+          height=28.0,
+        ),
+      ],
+      spacing=2.0,
+      justify=@style.Start,
+    ).frame(width=inner_width, height=58.0)
+  } else {
+    let items : Array[@core.View[Msg]] = []
+    for item in name_items {
+      items.push(item)
+    }
+    items.push(@views.spacer(min_length=4.0, weight=1.0))
+    for item in control_items {
+      items.push(item)
+    }
+    @views.row(items, spacing=4.0, align=Center, justify=@style.Start).frame(
+      width=inner_width,
+      height=28.0,
+    )
+  }
   // No wide-sheet floor here: at a 250pt split pane a 240pt sheet runs past
   // the card and the rounded clip shaves the right end of every line, and the
   // read-only preview would wrap at a different column, so focusing a pane
   // reflowed the page. The sheet is exactly the pane's content box instead.
-  let inner_width = (width - 34.0).max(120.0)
-  // 32pt card padding + 2pt border + 28pt toolbar + 1pt divider + 2×8pt gaps.
-  let editor_height = (height - 79.0).max(160.0)
+  // 32pt card padding + 2pt border + 28pt toolbar (58pt when stacked) +
+  // 1pt divider + 2×8pt gaps.
+  let chrome_height = if narrow { 109.0 } else { 79.0 }
+  let editor_height = (height - chrome_height).max(160.0)
   // Motty-like reading measure: a wide window keeps the text column near a
   // comfortable line length instead of stretching lines across the pane.
   // Focus mode applies the same idea to editing so a distraction-free window

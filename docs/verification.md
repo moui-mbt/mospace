@@ -533,6 +533,34 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - 960pt 三栏并排时每栏约 160pt，正文按字符折行；本轮未强制最小栏宽，长行阅读体验待专门设计。
 - 小于 960pt 的窗口仍被 macOS 标题栏钳制；Windows/Linux、光标形状与触控板手势未验收。
 
+## 2026-11-20 侧栏视图开关收成一枚与标签栏尾部实测预留复验
+
+### 自动化
+
+- `moon fmt`：退出 0。
+- `moon info`：退出 0，无待更新接口。
+- `moon check --target native --deny-warn`：退出 0，无警告/错误。
+- `moon test --target native`：152/152 通过，0 失败；新增侧栏轨道/开关预留 2 个白盒测试，另有窄头部行宽与堆叠按钮测试。
+- `moon build --target native`：退出 0。
+- `git diff --check`：退出 0。
+
+### macOS 真机视觉与交互（960×760）
+
+窗口 960×760、位置 (320,78)，工作空间 `/tmp/mospace-demo`，截图按 2× 采集 1920×1520：
+
+1. 根因：MoUI 的按钮布局宽度取 `max(min_size.width, 字形 advance + control_padding_x * 2)`，桌面端内边距 12pt，所以单字形图标按钮实际约 33–34pt、`‹ ›` 约 30pt。此前把 `width=26/30` 当成布局预算，尾部控件比预算大 3–7pt：侧栏第二枚开关越过内容盒、标签栏 `▤` 顶到卡片圆角，被 `rounded_clip` 切掉右侧。
+2. 侧栏：两枚按钮 + 轨道在 198pt 内容盒需要 132 + 6 + 4 + 6 + 34 + 2 + 34 = 218pt，必然溢出。现在收成一枚切换（列表态 `▦`、网格态 `☰`），并按实测 34pt 预留；960×760 实测侧栏岛 55.5–296.5pt、内容盒右界 285.5pt，`▦` 字形 x 263.5–272.5pt，右端余 13pt。点击（屏幕 588,192）切到图标视图后按钮变 `☰` 胶囊，再点回列表视图，两种宽度都不压边框。
+3. 标签栏：右端群组按 60pt（两枚 30pt 翻页）+ 34pt（`+`）+ 34pt（`▤`）预留，`toggle_width` / `add_width` 同实测一致。960×760 单栏、检查器收起时编辑岛 305.5–951.5pt，`▤` 字形 x 929–938pt，距岛右界 13.5pt；2× 放大图中字形与 1pt 边框之间仍有一条纸面空隙。
+4. 窄分栏头部：点活动栏 `◫` 拆成两栏后，右岛 176.5pt、编辑岛内容盒 142.5pt（<206pt 阈值），头部改成两行——路径 `notes/研究记录.md` 独占一行，`阅读 / 源码` 两枚 48pt 按钮 + 4pt 间距共 100pt 占第二行；两行都落在岛内。实机点 `源码`（屏幕 940,239）切到源码态，按钮变成 `预览` 胶囊；再点同一处回到渲染态，窄头部仍保持两行。
+5. 截图：新增 `docs/screenshots/mospace-icon-slot.png`（全窗）、`docs/screenshots/mospace-icon-slot-zoom.png`（上：侧栏开关与卡边；下：标签栏 `▤` 与岛边）、`docs/screenshots/mospace-narrow-header.png`（分栏两岛堆叠头部）、`docs/screenshots/mospace-narrow-header-zoom.png`（右岛头部 3× 放大）。
+
+### 已知缺口
+
+- 侧栏拖到 180pt 最小宽度时未逐档截图；`sidebar_track_width` / `sidebar_shows_view_toggle` 已有 120–420pt 白盒断言，但真实拖动后的视觉未逐张留存。
+- 合成 ⌘\ 在脚本注入下没有触发拆分编辑区（同一脚本的纯 Esc 可达应用），实机改用活动栏 `◫`；快捷键路径未在本轮宣称通过。
+- 单栏 + 检查器收起时点 `◫` 曾让窗口消失一次，本轮多次拆分/合并均未复现，缺少崩溃报告，暂记为未解释观察。
+- 小于 960pt 的窗口仍被 macOS 标题栏钳制；Windows/Linux、光标形状与触控板手势未验收。
+
 ## 已实现但未完成全量验收
 
 - **三平台运行时**：Windows/Linux 只在 macOS 上交叉编译，未启动真实系统验证。

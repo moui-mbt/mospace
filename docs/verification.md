@@ -170,7 +170,7 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
   - 回收站 worker job：列表、恢复后文件内容与索引刷新、清空并清空列表。
   - 清空回收站两次确认状态机：空站提示、首次确认警告、二次执行、完成提示。
   - 服务层：恢复冲突自动 `-1` 后缀、按批次清空。
-- 尚未人工验证：真实鼠标 ⌘/Ctrl+点击编辑器链接、阅读视图链接点击、回收站页签布局以及恢复/清空按钮的真实窗口交互。上述路径目前由消息/状态机测试覆盖。
+- 尚未人工验证：真实鼠标 ⌘/Ctrl+点击编辑器链接、阅读视图链接点击、回收站页签布局以及恢复/清空按钮的真实窗口交互。上述路径目前由消息/状态机测试覆盖；链接点击部分已于 2026-11-20 用真实鼠标复核（见「岛屿式布局、链接色与 RichText 分叉复验」），其余仍未人工复核。
 
 ## 2026-11-20 Motty × Winc 视觉综合复验
 
@@ -199,7 +199,7 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
   3. 检查器大纲标题统计不再被截断；页签呈白色活动段 + 发丝描边。
   4. 状态栏路径 / 状态 / 统计 / 索引四段可读；切换已打开标签时状态文字跟随。
   5. `docs/screenshots/mospace.png` 与 `docs/screenshots/mospace-files.png` 由本轮界面重新生成。
-- 已知缺口：Markdown 标题仍渲染为粗体无衬线（RichText 仅暴露单一 base font，衬线标题需要自定义 block view）；真实鼠标悬停与链接点击仍以合成事件抽查为主，未做完整人工矩阵。
+- 已知缺口：Markdown 标题仍渲染为粗体无衬线（RichText 仅暴露单一 base font，衬线标题需要自定义 block view）；真实鼠标悬停与链接点击仍以合成事件抽查为主，未做完整人工矩阵；2026-11-20 已补链接点击矩阵（普通点击展开源码、⌘/Ctrl+点击与阅读直接点击跳转）。
 
 ## 2026-11-20 命令面板重构复验
 
@@ -290,7 +290,7 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
   - `code spans keep wiki markup literal`：行内代码与围栏代码块中的 `[[x]]` 不改写，正文中的仍改写。
   - `embeds and empty targets stay untouched`：`![[pic.png]]` 与 `[[#目标]]` 保持原样。
   - 既有测试补断言：`ToggleReadMode` 与 `ToggleSourceMode` 互斥；`LinkTargetClicked` 收到 `wiki_link_url("设计","保存流程")` 时打开 `notes/设计.md` 并记住标题偏移。
-- 设计说明：RichText 的 `markdown_viewer` 只通过标准 Markdown 链接回报点击（`markdown_editor_link_context_at_caret` 要求 `](` 边界），且其解析器不产出 WikiLink 节点。阅读模式与分栏只读栏在渲染前把 `[[目标#片段|别名]]` 改写为 `[别名](mospace-wiki:<百分号编码的目标[#片段]>)`，点击回到 `LinkTargetClicked` 后按前缀识别、`percent_decode` 解码、`split_fragment` 拆分，再走与编辑区一致的 `@domain.Wiki` 解析路径；歧义与缺失仍在状态栏说明，不误跳转。
+- 设计说明：RichText 的 `markdown_viewer` 只通过标准 Markdown 链接回报点击（`markdown_editor_link_context_at_caret` 要求 `](` 边界）；2026-11-20 起 vendor 分叉的解析器也产出 WikiLink 节点，但阅读侧仍保留 `[[…]]` 改写以维持既有点击路径。阅读模式与分栏只读栏在渲染前把 `[[目标#片段|别名]]` 改写为 `[别名](mospace-wiki:<百分号编码的目标[#片段]>)`，点击回到 `LinkTargetClicked` 后按前缀识别、`percent_decode` 解码、`split_fragment` 拆分，再走与编辑区一致的 `@domain.Wiki` 解析路径；歧义与缺失仍在状态栏说明，不误跳转。
 - 分栏只读栏同时补上滚动容器：长笔记此前会被固定高度裁掉，现在可滚动阅读。
 - 真机视觉检查（`/tmp/mospace-demo`）：**本轮未取得新截图**。采集时宿主显示器处于休眠/锁屏状态，`screencapture` 只得到桌面壁纸（无菜单栏、无 Dock），`caffeinate -u` 与 `NSRunningApplication.activate` 均未唤醒；不以此伪造视觉证据。窗口 chrome、按钮态与链接颜色由视图代码审阅 + 首帧 smoke 确认，真实截图待显示器可用时补采。
 - 截图资产保持上一轮：`docs/screenshots/mospace.png`、`mospace-files.png`、`mospace-palette.png`、`mospace-quick-open.png`、`mospace-links.png`（本轮未重新生成）。
@@ -325,7 +325,7 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
   3. 正文按 680pt 行宽、15pt 字号排版；滚动到底部时 `参见 研究记录 与 索引与搜索。` 以强调色链接呈现，可直接点击。
   4. 截图：`docs/screenshots/mospace-reading.png`（阅读行宽与链接）、`docs/screenshots/mospace-reading-top.png`（「编辑」入口与 `阅` 标记）。
 - 快捷键说明：本轮用合成 `⌘⇧R` keystroke 未能触发切换，改用 AX 点击完成实机切换；快捷键仍在 `commands.mbt` 命令目录与单测中覆盖，真实键盘尚未复核。根因与修复见下一节「专注模式与 Shift 快捷键」。
-- 未覆盖：阅读模式内的真实鼠标链接点击、布局跨进程重启的整窗恢复、Windows/Linux。
+- 未覆盖：布局跨进程重启的整窗恢复、Windows/Linux；阅读模式内的真实鼠标链接点击已由 2026-11-20 复验补齐。
 
 ## 2026-11-20 专注模式与 Shift 快捷键
 
@@ -393,6 +393,38 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - 截图：`docs/screenshots/mospace-inspector-hidden.png` 由实机窗口截取。
 - 已知缺口：真实鼠标点击活动栏 `▤` 未单独复核（本轮用 AX 点击）；分栏比例、窗口尺寸和滚动位置未随重启逐一验证；检查器按钮没有可见 tooltip，入口可发现性仍依赖图标语义与命令面板。
 
+## 2026-11-20 岛屿式布局、链接色与 RichText 分叉复验
+
+### 自动化
+
+- `moon fmt`：退出 0，无待格式化输出。
+- `moon info`：退出 0，无待更新接口。
+- `moon check --target native --deny-warn`：退出 0，无警告/错误（123 个任务）。
+- `moon test --target native`：142/142 通过，0 失败；新增 `outgoing links exclude self references`。
+- `moon build --target native`：退出 0，产出 macOS/Linux/Windows/main 四个入口。
+- `MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mospace-demo`：退出 0，输出 `macOS renderer presented first frame`。
+- `git diff --check`：退出 0。
+
+### macOS 真机视觉与交互
+
+窗口 1280×800，位置 (320, 74)，工作空间 `/tmp/mospace-demo`，截图按 2× 采集：
+
+1. 岛屿布局：左文件栏 378–636、编辑区 652–1204、检查器 1208–1588（屏幕 pt），栏间 8pt；三块均为白色卡片、10pt 圆角、1pt 发丝边框，浮在 `(243,241,235)` 纸面上。
+2. 标签条：40pt 高；活动标签白卡 + 2pt 强调线；右端 `▤` 与 `＋`；5 个标签时 `‹ ›` 已出现（未单独点击翻页）。标签条 `▤` 与活动栏共用 `ToggleInspector`；收起/展开本轮用 AX 点击活动栏入口验证，标签条同名入口未单独点击。
+3. 阅读 / WYSIWYG：都是 15pt；常规均为 680pt measure，专注模式 760pt；此前已在 8 个行带抽样验证行高像素一致；本轮复核阅读链接与编辑链接同色。
+4. 链接色：编辑态 `产品设计`、`Motty 段`、`外链` 与阅读态同名链接均采样 `(45,106,90)`；全图不再出现默认蓝 `(33,115,240)`。
+5. 普通点击：编辑态点击 `外链` 后，行内展开 `[外链](https://example.com)`，光标落在链接上，标签与状态栏未切换；WikiLink 走同一条 caret reveal 路径（源码行为审阅）。
+6. ⌘-点击：先 `/tmp/cmdhold 763 747` 产生 flags-changed，再 `/tmp/plainclick 763 747`，从 `研究记录` 打开 `产品设计`，状态栏「已打开 notes/产品设计.md」。
+7. 阅读点击：用 System Events 将 MoSpace 置前台后，点击阅读态 `产品设计`（屏幕约 748,741），同样打开 `notes/产品设计.md`；不置前台时点击会被前台其它应用截获，这是验证脚本的注意点，不是应用缺陷。
+8. 出链：`产品设计` 的链接页显示 2 条出链（`研究记录`、`索引与搜索`），有别名时行文「别名 → 目标」，均为强调色；自引用不出现在列表。
+9. 截图：`docs/screenshots/` 下 9 张资产换为 2560×1600 实机窗口截取（hero、文件图标、链接、收起检查器、专注、命令面板、快速打开、阅读、阅读入口）。
+
+### 已知缺口
+
+- 本轮只验证 1280 宽窗口；极窄窗口的 `‹ ›` 溢出行为、分栏与专注切换未重新截图。
+- 链接 hover 光标形状、触控板双指手势与 Windows/Linux 未验证。
+- `vendor/moui_richtext` 是 Apache-2.0 的本地分叉；升级上游时需重放 WikiLink 与调色板补丁，fork 内未参与构建的测试/辅助包不计入 MoSpace 构建。
+
 ## 已实现但未完成全量验收
 
 - **三平台运行时**：Windows/Linux 只在 macOS 上交叉编译，未启动真实系统验证。
@@ -402,8 +434,8 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - **笔记查找/历史**：已接入 `MarkdownDocumentSession`，查找匹配数/选区/滚动与每文档撤销重做已通过模型测试；真实 UI 的撤销/重做与选区视觉高亮尚未人工逐项复核。
 - **UI 保存路径**：窗口保存已改为同目录临时文件 + 原子 rename，并保留磁盘 revision 冲突检查；单元测试与真实 UI 保存均验证。
 - **布局恢复**：已实现 JSON 序列化与 settings 读写接线，标签的编辑/阅读视图也随布局保存；2026-11-20 已做一次跨进程重启验证：`show_right=false`、活动标签 `研究记录.md` 与 `产品设计.md` 的 `note-read` 均恢复（见「检查器显隐与重启恢复」）。分栏比例、窗口尺寸与滚动位置仍未逐一复核。
-- **阅读模式**：按标签保存编辑/阅读视图，阅读行宽 680pt、字号 15pt；阅读切换先后用 AX 点击与 ⌘⇧R 实机验证；`⌘⇧R` 此前不触发的原因是 Shift 键位注册缺陷，已在「专注模式与 Shift 快捷键」一节修复；阅读内链接点击未做真实鼠标复核。
-- **链接跳转**：编辑器 ⌘/Ctrl+点击、阅读模式与分栏只读栏的 WikiLink / Markdown 点击已接入；编辑预览态仍由 RichText 会话编辑器承载，WikiLink 在其中按纯文本渲染（依赖的解析器不产出 WikiLink 节点），失效/歧义链接仅状态栏提示，无悬浮预览。
+- **阅读模式**：按标签保存编辑/阅读视图，阅读行宽 680pt、字号 15pt；阅读切换先后用 AX 点击与 ⌘⇧R 实机验证；`⌘⇧R` 此前不触发的原因是 Shift 键位注册缺陷，已在「专注模式与 Shift 快捷键」一节修复；阅读内链接点击已由 2026-11-20 真实鼠标复验补齐。
+- **链接跳转**：编辑器 ⌘/Ctrl+点击、阅读模式与分栏只读栏的 WikiLink / Markdown 点击已接入；编辑预览由 vendor 分叉的 RichText 会话编辑器承载，WikiLink 与 Markdown 链接均按强调色渲染，普通点击只展开源码、不跳转；失效/歧义链接仅状态栏提示，无悬浮预览。
 - **表格内链接偏移**：段落、标题、列表项、引用内的内联 span 已重算为文档绝对偏移并有回归测试；`mizchi/markdown` 0.8.4 的表格单元格不携带绝对 span，表格内 WikiLink 的反链上下文仍按表格块起点近似，需要在提取阶段自行扫描单元格文本才能精确到字符。
 - **回收站**：服务层与检查器第 4 页签已完成列表、恢复（冲突自动 `-1`、`-2`）、两次确认清空；真实窗口内点击按钮尚未人工复核。
 - **AI 真实 provider**：已完成 OpenAI-compatible 请求、超时、错误解析和取消状态机；本地 fake endpoint 的真实 HTTP 请求与 UI 插入链路已验证；未使用真实第三方 API key，真实 provider 兼容性未验证。

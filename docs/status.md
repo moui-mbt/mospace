@@ -7,10 +7,10 @@
 | A00 基础验证 | partial | 依赖锁定 MoUI 0.6.2、RichText 0.6.2、`mizchi/markdown` 0.8.4；`moon check/build` 通过；macOS 首帧与真实交互通过；许可清单见 `NOTICE.md` | Windows/Linux 按用户决定暂不测试；SQLite 未验证；模型传输仅完成请求形状测试，未真实请求；三端 IME/无障碍矩阵未建立 |
 | A01 领域与交互契约 | completed | `domain/` 路径、资源、revision、链接、标题 slug、工作空间策略；相关测试通过 | — |
 | A02 文件与恢复 | partial | 严格 UTF-8/BOM/CRLF、冲突判定、原子写（异步与同步路径均测试通过）、目录策略、回收站列表/恢复/清空（冲突自动改名）、草稿/操作 journal、watch 合并状态机；真实 UI 保存已验证原子替换 | 平台 watcher 未接线；真实窗口内点击恢复/清空按钮尚未人工复核 |
-| A03 工作台 | partial | 文档 Store、单资源唯一缓冲、标签、两个编辑组、每标签视图状态、树、导航历史、布局 JSON 与 settings 读写；2026-11-20 实测重启恢复检查器收起状态、活动标签与每标签阅读视图 | 分栏比例、窗口尺寸与滚动位置等整窗几何未逐一复核；标签条视觉已完成，鼠标切换标签未人工复核 |
+| A03 工作台 | partial | 文档 Store、单资源唯一缓冲、标签、两个编辑组、每标签视图状态、树、导航历史、布局 JSON 与 settings 读写；2026-11-20 实测重启恢复检查器收起状态、活动标签与每标签阅读视图；鼠标切换标签已复核；标签条 `▤` 与活动栏共用 `ToggleInspector` | 分栏比例、窗口尺寸与滚动位置等整窗几何未逐一复核 |
 | A04 笔记与代码 Viewer | partial | Markdown 编辑/阅读、`MarkdownDocumentSession` 事务、每文档历史、笔记查找与选择定位、代码只读查看、按扩展名选择高亮、行号；macOS 真实验证：代码查找/选择复制、笔记查找“保存”得到 1/1、笔记编辑后原子保存 | 大文件/长文窗口化、IME/emoji、性能未验收；笔记查找的选区视觉高亮未人工复核 |
 | A05 索引与搜索 | partial | CST 提取（wikilinks、span、frontmatter）、全库启动索引、草稿覆盖、中文子串搜索、路径/类型/标签过滤、快速打开、反链/断链；测试通过 | 搜索在 UI 线程同步执行；查询取消与旧 revision 丢弃未实现；SQLite/FTS5 未验证 |
-| A06 双链与引用事务 | partial | 链接解析/歧义/断链、反链/出链 UI、编辑区 ⌘/Ctrl+点击与阅读视图 WikiLink/Markdown 链接跳转、标题锚点定位、rename/move 计划、最小 destination 补丁、预检、journal、失败回滚；核心与 app 测试通过；重命名 UI 已接线 | `[[` 自动补全未实现；失效/歧义仅状态栏提示；真实鼠标链接跳转未人工复核；rename UI 未做端到端人工验证；外部 rename 识别未实现 |
+| A06 双链与引用事务 | partial | 链接解析/歧义/断链、反链/出链 UI（出链排除自引用与外部链接）、编辑区普通点击展开源码 / ⌘/Ctrl+点击跳转、阅读视图直接点击跳转、标题锚点定位、rename/move 计划、最小 destination 补丁、预检、journal、失败回滚；核心与 app 测试通过；真实鼠标点击矩阵已复核；重命名 UI 已接线 | `[[` 自动补全未实现；失效/歧义仅状态栏提示；rename UI 未做端到端人工验证；外部 rename 识别未实现 |
 | A07 AI 基础服务 | partial | 会话状态机、取消/迟到事件、上下文预算、引用校验、OpenAI-compatible 请求构造、超时/错误解析、提案 revision 校验；测试通过；本地 fake endpoint 真实 HTTP 探针通过；AI 请求已迁移后台 `Job::Ai` worker，结果异步回传 UI | 未使用真实第三方 endpoint；非流式；凭据库未接入（仅内存）；worker 单线程串行处理全部文件与 AI 任务，队列忙时缺少显式反馈 |
 | A08 AI 知识交互 | partial | 右侧问答/代码解释/整理选区/建议链接入口；检索来源；引用校验；本地 fake endpoint 端到端验证：回答插入笔记并保存到磁盘；无凭证降级 | 选区整理/代码解释/关联建议仅完成入口与请求构造，未逐一做 UI 端到端；真实模型质量未验证；插入后撤销未单独验收 |
 | A09 三平台集成与 MVP | partial | macOS 真实闭环完成：目录、笔记编辑/保存、代码查找/复制、双链反链与链接跳转、回收站恢复、AI 问答插入、笔记查找与每文档历史；首帧 smoke 退出 0 | 用户明确决定 Windows/Linux 暂不测试，本迭代按 macOS 单平台交付；`cmd/linux`/`cmd/windows` 在 macOS 上产出仍是 Mach-O；三平台安装包、IME/DPI/无障碍未验收。不能宣称三平台 MVP 完成 |
@@ -152,20 +152,20 @@
 | WikiLink 渲染 | completed | `app/wiki_link.mbt` 把 `[[目标#片段|别名]]` 改写为内部 `mospace-wiki:` 链接，片段分隔符编码为 `%23`；行内代码、围栏代码块、`![[…]]` 保持原样；4 项白盒测试 |
 | WikiLink 点击 | completed | `LinkTargetClicked` 先按前缀识别 scheme，再 `percent_decode` + `split_fragment`，按 `@domain.Wiki` 解析；`app_test` 覆盖点击打开 `notes/设计.md#保存流程` |
 | 分栏只读滚动 | completed | 只读栏改走 `markdown_pane`（`scroll_view` + `markdown_viewer`），长文不再被固定高度裁切 |
-| 编辑预览内 WikiLink | pending | RichText 会话编辑器解析器不产出 WikiLink 节点，预览态仍按纯文本渲染；需要上游支持或自绘 block |
-| 截图 | pending | 本轮宿主显示器休眠/锁屏，`screencapture` 仅得桌面壁纸（无菜单栏/Dock），`caffeinate -u` 未唤醒；不伪造截图，待显示器可用后补采阅读模式截图 |
+| 编辑预览内 WikiLink | completed | 2026-11-20 通过 `vendor/moui_richtext` 分叉让解析器启用 `wikilinks=true` 并把 WikiLink 投影为带 `mospace-wiki:` 标记的 Link span；编辑预览与阅读都按强调色渲染（见「岛屿式布局、链接色与 RichText 分叉」） |
+| 截图 | completed | 当轮显示器休眠未采到；后续在「阅读模式按面板化」重采 `docs/screenshots/mospace-reading.png` 与 `mospace-reading-top.png` |
 ## 2026-11-20 阅读模式按面板化
 
 | 能力 | 状态 | 证据 |
 |---|---|---|
 | 标签视图状态 | completed | `DocumentView`（`NoteEdit`/`NoteRead`）挂在 `Tab.view` 上；`ToggleReadMode` 只改活动标签，不再有全局 `note_read_mode`；`EditorGroupState::open` 重新打开时保留阅读状态（固定标签仍优先固定） |
 | 布局持久化 | completed | `layout_io` 把每个标签序列化为 `"note-edit"`/`"note-read"`；`document_test` 覆盖 note-read→note-edit 往返；`navigation_wbtest` 覆盖分屏右栏阅读、重开后仍阅读 |
-| 阅读排版 | completed | 正文最大 680pt 行宽、15pt 字号；分栏预览仍 14pt；阅读面板走 `markdown_pane` + `scroll_view` |
+| 阅读排版 | completed | 正文最大 680pt 行宽、15pt 字号；分栏只读预览同为 15pt、680pt；阅读面板走 `markdown_pane` + `scroll_view` |
 | 工具栏收敛 | completed | 阅读时隐藏查找、撤销/重做，只保留「编辑 / 源码」；按钮无障碍标签为「返回编辑模式」 |
 | 标签阅读标记 | completed | 标签条以 `阅`（强调色、9pt、14pt 宽）标记阅读标签；标记优先级 固定 > 脏 > 阅读 |
 | 回归测试 | completed | `moon test --target native` 133 项通过；新增 `reading view is a pane state that survives reopening` 与 `reading mode is per pane and survives reopening and restart` |
 | 截图 | completed | `docs/screenshots/mospace-reading.png`（阅读行宽 + 可点击 WikiLink）、`mospace-reading-top.png`（编辑入口与 `阅` 标记） |
-| 真实鼠标复核 | pending | 阅读切换用 AX 点击实机验证；链接点击仍为 app 级测试，未做真实鼠标矩阵 |
+| 真实鼠标复核 | completed | 2026-11-20 补齐真实鼠标矩阵：普通点击展开 `[[…]]` / `[]()` 源码，⌘-点击 `研究记录 → 产品设计` 跳转，阅读模式直接点击跳转；见「岛屿式布局、链接色与 RichText 分叉」 |
 
 ## 2026-11-20 专注模式与 Shift 快捷键
 
@@ -191,3 +191,19 @@
 | 回归测试 | completed | `moon check --target native --deny-warn` 0/0；`moon test --target native` 136 项通过 |
 | 截图 | completed | `docs/screenshots/mospace-inspector-hidden.png` 由实机窗口截取 |
 | 整窗几何恢复 | pending | 分栏比例、窗口尺寸与滚动位置未逐一复核 |
+
+## 2026-11-20 岛屿式布局、链接色与 RichText 分叉
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 岛屿式三栏 | completed | 根视图以 8pt 外边距 + 8pt 岛间空隙排版；文件栏、编辑区（分屏时左右各一张）和检查器统一为 `ui_surface` 卡片、10pt 圆角、1pt `ui_border`，浮在 `ui_background` 纸面上；48pt 活动栏与 26pt 状态栏保留 |
+| 标签条 | completed | 40pt 高的编辑岛首行；活动标签白卡片 + 2pt 强调线；窄宽度先压最小宽度再出 `‹ ›`；右端 `▤` 与活动栏共用 `ToggleInspector`，尾部 `＋` 新建笔记 |
+| 阅读 / WYSIWYG 一致 | completed | 编辑与阅读都是 15pt；常规均为 680pt measure，专注模式 760pt；在空白行、正文、标题、列表、引用等 8 个行带抽样，阅读与编辑的像素行高一致；阅读正文与编辑预览共用 `rich_text_palette()` |
+| 链接调色板 | completed | `app/theme.mbt` 的 `rich_text_palette()` 只覆写 `MarkdownRichTextPalette::light()` 的 link 为 `ui_accent`；`note_session` 与两处 `markdown_pane` 全部注入；编辑与阅读中的 WikiLink / Markdown / Autolink 实测 `(45,106,90)`，默认蓝 `(33,115,240)` 不再出现 |
+| 普通点击语义 | completed | 普通点击只落光标并展开 `[[…]]` / `[]()` 源码，不跳转；实机点 `外链` 得到 `[外链](https://example.com)`，标签与状态栏均未切换 |
+| ⌘/Ctrl 点击 | completed | `cmdhold` + 真实点击 `Motty 段`，从 `研究记录` 打开 `产品设计`，状态栏显示「已打开 notes/产品设计.md」；阅读模式直接点击 WikiLink 也已实机复核 |
+| 出链过滤 | completed | `SearchIndex::outgoing` 只收 `Resolved && target != source`；新增白盒测试覆盖自引用排除；检查器出链 2 行（`研究记录`、`索引与搜索`），有别名时行文「别名 → 目标」，均用 `ui_accent` |
+| vendor 分叉 | completed | `vendor/moui_richtext`（Apache-2.0）内联 `wikilinks=true`、⌘/Ctrl-点击跳转与可注入调色板；`moon.mod` 移除 `wzzc-dev/moui_richtext` 依赖，`app/moon.pkg` 改指仓库内路径；补丁与来源写入 `vendor/moui_richtext/README.mospace.md` |
+| 回归测试 | completed | `moon check --target native --deny-warn` 0/0；`moon test --target native` 142/142；`moon build --target native` 成功；`MOUI_FIRST_FRAME_EXIT=1` 首帧退出 0 |
+| 截图 | completed | 9 张 2560×1600 实机窗口截图重新生成：工作台、文件图标、链接检查器、收起检查器、专注、命令面板、快速打开、阅读、阅读入口 |
+| 待复核 | pending | 链接 hover 光标形状、触控板双指手势、Windows/Linux 未验收；vendor 分叉升级上游时需重新对齐补丁 |

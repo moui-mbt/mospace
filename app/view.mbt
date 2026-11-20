@@ -1460,7 +1460,11 @@ fn note_editor(
     align=Center,
     justify=@style.Start,
   )
-  let inner_width = (width - 34.0).max(240.0)
+  // No wide-sheet floor here: at a 250pt split pane a 240pt sheet runs past
+  // the card and the rounded clip shaves the right end of every line, and the
+  // read-only preview would wrap at a different column, so focusing a pane
+  // reflowed the page. The sheet is exactly the pane's content box instead.
+  let inner_width = (width - 34.0).max(120.0)
   // 32pt card padding + 2pt border + 28pt toolbar + 1pt divider + 2×8pt gaps.
   let editor_height = (height - 79.0).max(160.0)
   // Motty-like reading measure: a wide window keeps the text column near a
@@ -1941,7 +1945,9 @@ fn preview_header(path : String, width : Double) -> @core.View[Msg] {
 
 ///|
 /// Inactive split panes are read-only: the active pane owns selection, edit
-/// transactions and undo history. Clicking a pane's tab makes it active.
+/// transactions and undo history. Clicking anywhere in a pane — its tab strip
+/// or its body — makes it active, so reading the other half of a split needs
+/// no aim.
 
 ///|
 /// Read-only Markdown surface shared by the split reading pane and reading
@@ -1954,6 +1960,7 @@ fn markdown_pane(
   height : Double,
   key_prefix : String,
   font_size : Double,
+  group? : Int32,
 ) -> @core.View[Msg] {
   @views.scroll_view(
     @moui_richtext.markdown_viewer(
@@ -1963,7 +1970,7 @@ fn markdown_pane(
       palette=Some(rich_text_palette()),
       foreground=ui_text,
       background=@core.Brush::solid(ui_surface),
-      on_link_click=Some(target => LinkTargetClicked(path, target)),
+      on_link_click=Some(target => pane_link_message(group, path, target)),
       key=Some(key_prefix + path),
     ),
     width~,
@@ -1972,9 +1979,21 @@ fn markdown_pane(
 }
 
 ///|
+/// A link click inside a background pane focuses that pane before navigating,
+/// so the target opens where the reader clicked instead of replacing the
+/// active pane's document.
+fn pane_link_message(group : Int32?, path : String, target : String) -> Msg {
+  match group {
+    Some(group_index) => LinkTargetClickedInGroup(group_index, path, target)
+    None => LinkTargetClicked(path, target)
+  }
+}
+
+///|
 fn read_only_pane(
   model : AppModel,
   path : String,
+  group_index : Int32,
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
@@ -1987,12 +2006,23 @@ fn read_only_pane(
         height~,
       )
   }
-  let inner_width = (width - 32.0).max(140.0)
+  // The preview sheet uses the same width arithmetic as the focused pane's
+  // reading sheet (width - 34), so the same note wraps identically on both
+  // sides of the split and focusing a pane never reflows its text.
+  let inner_width = (width - 34.0).max(120.0)
   let inner_height = (height - 32.0).max(120.0)
   let body_height = (inner_height - 45.0).max(120.0)
   let body_width = inner_width.min(680.0)
   let body = if doc.kind is @domain.Markdown {
-    markdown_pane(path, doc.draft, body_width, body_height, "preview:", 15.0)
+    markdown_pane(
+      path,
+      doc.draft,
+      body_width,
+      body_height,
+      "preview:",
+      15.0,
+      group=group_index,
+    )
   } else if doc.kind is @domain.Code {
     let lines = code_lines(path, doc.draft)
     @views.virtual_list(
@@ -2081,7 +2111,7 @@ fn pane_view(
         ),
       )
     }
-    return @views.center(
+    let empty_pane = @views.center(
       @views.column(
         [
           @views.text(
@@ -2110,11 +2140,20 @@ fn pane_view(
       width~,
       height~,
     )
+    if group_index == model.layout.active_group {
+      return empty_pane
+    }
+    return empty_pane.on_tap(FocusGroup(group_index))
   }
-  if group_index == model.layout.active_group {
+  let active = group_index == model.layout.active_group
+  if active {
     editor_area(model, width, height)
   } else {
-    read_only_pane(model, path, width, height)
+    // Every pixel of a background pane is a focus target: a plain click in the
+    // body raises the pane, and link taps focus first before navigating.
+    read_only_pane(model, path, group_index, width, height).on_tap(
+      FocusGroup(group_index),
+    )
   }
 }
 

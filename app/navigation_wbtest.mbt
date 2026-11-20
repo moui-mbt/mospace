@@ -206,6 +206,60 @@ test "activating a tab in the other split group focuses that pane" {
 }
 
 ///|
+test "a click in the body of a background split pane focuses it" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  model.layout.groups[0].open("notes/a.md", @workbench.NoteEdit, true)
+  model.layout = model.layout.split()
+  model.layout.groups[1].open("notes/b.md", @workbench.NoteEdit, false)
+  assert_eq(model.layout.active_group, 1)
+  let (focused, _) = update(model, FocusGroup(0), services)
+  assert_eq(focused.layout.active_group, 0)
+  assert_eq(focused.active_path(), "notes/a.md")
+  // Clicking the already active pane and out-of-range indexes stay quiet.
+  let (same, _) = update(focused, FocusGroup(0), services)
+  assert_eq(same.layout.active_group, 0)
+  let (ignored, _) = update(focused, FocusGroup(7), services)
+  assert_eq(ignored.layout.active_group, 0)
+  assert_eq(ignored.active_path(), "notes/a.md")
+}
+
+///|
+test "a link click in a background pane focuses it before navigating" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  let quoted = "# B\n\n参见 [[notes/a|A]]。\n"
+  for path in ["notes/a.md", "notes/b.md"] {
+    let text = if path == "notes/b.md" { quoted } else { "# A\n" }
+    ignore(
+      model.store.open(
+        path,
+        text,
+        @domain.content_revision(text),
+        @workbench.NoteEdit,
+      ),
+    )
+    model.index.upsert(
+      @index.extract_markdown(path, text, @domain.content_revision(text)),
+    )
+  }
+  model.layout.groups[0].open("notes/a.md", @workbench.NoteEdit, true)
+  model.layout = model.layout.split()
+  model.layout.groups[1].open("notes/b.md", @workbench.NoteEdit, false)
+  assert_eq(model.layout.active_group, 1)
+  let (next, _) = update(
+    model,
+    LinkTargetClickedInGroup(0, "notes/b.md", "notes/a.md"),
+    services,
+  )
+  assert_eq(next.layout.active_group, 0)
+  assert_eq(next.layout.groups[0].active_tab().unwrap().path, "notes/a.md")
+  // The pane the reader clicked stops being a read-only preview.
+  assert_eq(next.active_path(), "notes/a.md")
+  assert_eq(next.layout.groups[1].active_tab().unwrap().path, "notes/b.md")
+}
+
+///|
 test "reading mode is per pane and survives reopening and restart" {
   let model = navigation_test_model()
   let services = @services.AppServices::unavailable()

@@ -222,3 +222,16 @@
 | 截图 | completed | `docs/screenshots/mospace-narrow.png`：960×760 窗口、2× 采集，1920×1520 |
 | 最小窗口 | completed | macOS 标题栏把窗口宽度钳在 960pt：请求 860/800/700/600 均得到 960；未宣称更窄布局 |
 | 待复核 | pending | 小于 960pt 的窗口由系统钳制、无法实机取证；极窄 `‹ ›` 翻页未逐张点击；Windows/Linux 未验收 |
+
+## 2026-11-20 分栏聚焦与纸面宽度统一
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 背景栏整块可点 | completed | `pane_view` 给非活动栏的 `read_only_pane` 和空栏都包了一层 `on_tap(FocusGroup(group_index))`；960×760 实机点左栏正文 (455,363) 后，工具栏从「只读预览」变「编辑 / 源码」，右栏改显「只读预览」，状态栏「组 1/2」 |
+| 背景栏链接先聚焦再跳转 | completed | `read_only_pane` 的 `markdown_pane` 传 `group=group_index`，`pane_link_message` 产出 `LinkTargetClickedInGroup`；实机在左栏 README 点 WikiLink「产品设计」，左栏成为活动栏、标签切到 `notes/产品设计.md`（阅读态），右栏 `研究记录.md` 仍是只读预览，目标没有落进右栏 |
+| 纸面宽度统一 | completed | `note_editor` 与 `read_only_pane` 都改成「编辑岛内容盒 − 34pt」（32pt 卡片内边距 + 2pt 边框），并去掉原来的 240pt 下限；同一份 README 在 250pt 分栏里，编辑态与只读预览的 14 条文本行带 x/y 端点差 ≤1px（y557-587 x178-522、y607-634 x178-534），聚焦不重排 |
+| 右侧裁切 | completed | 240pt 下限让纸面越过 250pt 栏的卡片、每行右端被 `rounded_clip` 裁掉 4–8pt；去掉下限后正文完整落在圆角内，四角仍是平滑圆角 |
+| 焦点切换幂等 | completed | `FocusGroup` 对越界或已激活的组原样返回、不发 `layout_effect`；白盒测试断言重复点击后活动组与活动路径不变，实机点活动栏正文的截图 md5 与基线相同 |
+| 回归测试 | completed | `moon fmt` / `moon info` 退出 0；`moon check --target native --deny-warn` 0/0；`moon test --target native` 144/144（新增背景栏聚焦、链接先聚焦后导航 2 个白盒测试）；`moon build --target native` 退出 0；`git diff --check` 退出 0 |
+| 截图 | completed | 新增 `docs/screenshots/mospace-pane-focus.png`、`docs/screenshots/mospace-pane-link.png`（960×760 窗口，2× 采集 1920×1520） |
+| 待复核 | pending | 两栏同时处于阅读态时的滚动位置/选区未逐项复核；小于 960pt 的窗口由 macOS 钳制；Windows/Linux 未验收 |

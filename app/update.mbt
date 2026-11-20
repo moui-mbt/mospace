@@ -59,6 +59,7 @@ pub(all) enum Msg {
   StatusMessage(String)
   ActivateTab(String)
   ActivateTabInGroup(Int32, String)
+  FocusGroup(Int32)
   CodeScrolled(Double)
   ToggleSourceMode
   ToggleReadMode
@@ -78,6 +79,7 @@ pub(all) enum Msg {
   TrashEmptyDone(Result[Int32, String])
   LinkAtOffsetClicked(String, Int32)
   LinkTargetClicked(String, String)
+  LinkTargetClickedInGroup(Int32, String, String)
   LayoutLoaded(String?)
   LayoutSaved
   RecentLoaded(String, String?)
@@ -1348,6 +1350,14 @@ pub fn update(
           )
         }
       }
+    LinkTargetClickedInGroup(group_index, source, target) => {
+      // Focus the pane the reader clicked before opening the target, so a
+      // link in a background pane does not replace the active pane's file.
+      if group_index >= 0 && group_index < model.layout.groups.length() {
+        model.layout = model.layout.activate_group(group_index)
+      }
+      update(model, LinkTargetClicked(source, target), services)
+    }
     BackRequested =>
       match model.history.go_back() {
         Some(location) =>
@@ -1723,6 +1733,15 @@ pub fn update(
           group.active = index
         }
         (model, open_location(model, path, 0, true, services))
+      }
+    FocusGroup(group_index) =>
+      if group_index < 0 ||
+        group_index >= model.layout.groups.length() ||
+        group_index == model.layout.active_group {
+        (model, @moui.Effect::none())
+      } else {
+        model.layout = model.layout.activate_group(group_index)
+        (model, layout_effect(model, services))
       }
     CodeScrolled(offset) => {
       model.code_scroll = offset

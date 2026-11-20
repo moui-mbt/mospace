@@ -300,6 +300,7 @@ pub(all) enum Msg {
   StatusMessage(String)
   ActivateTab(String)
   ActivateTabInGroup(Int32, String)
+  FocusGroup(Int32)
   CodeScrolled(Double)
   ToggleSourceMode
   ToggleReadMode
@@ -319,6 +320,7 @@ pub(all) enum Msg {
   TrashEmptyDone(Result[Int32, String])
   LinkAtOffsetClicked(String, Int32)
   LinkTargetClicked(String, String)
+  LinkTargetClickedInGroup(Int32, String, String)
   LayoutLoaded(String?)
   LayoutSaved
   RecentLoaded(String, String?)

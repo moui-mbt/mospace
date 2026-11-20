@@ -1673,15 +1673,46 @@ pub fn update(
     }
     ToggleSourceMode => {
       model.note_source_mode = !model.note_source_mode
-      model.note_read_mode = false
-      (model, @moui.Effect::none())
+      // Source mode is an editing surface: leaving reading mode is explicit
+      // here so the two toolbar toggles never disagree.
+      if model.layout.set_active_view(@workbench.NoteEdit) {
+        (model, layout_effect(model, services))
+      } else {
+        (model, @moui.Effect::none())
+      }
     }
     ToggleReadMode => {
-      model.note_read_mode = !model.note_read_mode
-      if model.note_read_mode {
-        model.note_source_mode = false
+      let group = model.layout.groups[model.layout.active_group]
+      match group.active_tab() {
+        Some(tab) =>
+          if !@domain.is_markdown_path(tab.path) {
+            model.set_status(
+              "阅读模式仅适用于 Markdown 笔记。", false,
+            )
+            (model, @moui.Effect::none())
+          } else {
+            let next = if tab.view is @workbench.NoteRead {
+              @workbench.NoteEdit
+            } else {
+              @workbench.NoteRead
+            }
+            if model.layout.set_active_view(next) {
+              if next is @workbench.NoteRead {
+                model.note_source_mode = false
+                model.set_status(
+                  "阅读模式：正文按阅读行宽排版，链接可跳转。",
+                  false,
+                )
+              } else {
+                model.set_status("已回到编辑模式。", false)
+              }
+              (model, layout_effect(model, services))
+            } else {
+              (model, @moui.Effect::none())
+            }
+          }
+        None => (model, @moui.Effect::none())
       }
-      (model, @moui.Effect::none())
     }
     ToggleAiPanel => {
       let next = if model.inspector_tab is Ai {

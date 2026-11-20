@@ -63,6 +63,36 @@ test "tabs deduplicate, pin and survive renames" {
 }
 
 ///|
+test "reading view is a pane state that survives reopening" {
+  let group = @workbench.EditorGroupState::new()
+  group.open("notes/a.md", @workbench.NoteRead, false)
+  group.open("notes/b.md", @workbench.NoteEdit, false)
+  // Clicking the file again must not drop the note out of reading mode.
+  group.open("notes/a.md", @workbench.NoteEdit, false)
+  assert_eq(group.tabs[0].view, @workbench.NoteRead)
+  assert_eq(group.active, 0)
+  assert_true(group.set_view("notes/b.md", @workbench.NoteRead))
+  assert_eq(group.tabs[1].view, @workbench.NoteRead)
+  assert_false(group.set_view("notes/b.md", @workbench.NoteRead))
+  assert_false(group.set_view("notes/missing.md", @workbench.NoteRead))
+  let layout = @workbench.LayoutState::default()
+  assert_false(layout.set_active_view(@workbench.NoteRead))
+  let first = layout.groups[0]
+  first.open("notes/a.md", @workbench.NoteEdit, false)
+  assert_true(layout.set_active_view(@workbench.NoteRead))
+  assert_false(layout.set_active_view(@workbench.NoteRead))
+  let restored = @workbench.layout_from_json_string(
+    @workbench.layout_to_json_string(layout),
+  ).unwrap()
+  assert_eq(restored.groups[0].tabs[0].view, @workbench.NoteRead)
+  assert_true(layout.set_active_view(@workbench.NoteEdit))
+  let edited = @workbench.layout_from_json_string(
+    @workbench.layout_to_json_string(layout),
+  ).unwrap()
+  assert_eq(edited.groups[0].tabs[0].view, @workbench.NoteEdit)
+}
+
+///|
 test "layout splits to two groups and clamps invalid sizes" {
   let layout = @workbench.LayoutState::default()
   let group = layout.groups[0]

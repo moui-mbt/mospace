@@ -285,8 +285,30 @@ pub fn EditorGroupState::find(self : EditorGroupState, path : String) -> Int32 {
 }
 
 ///|
-/// Open or focus a tab. A non-pinned duplicate is replaced in place; a pinned
-/// tab keeps its position and view.
+/// Change one tab's presentation without reordering tabs or touching content.
+/// Returns true when the view actually changed.
+pub fn EditorGroupState::set_view(
+  self : EditorGroupState,
+  path : String,
+  view : DocumentView,
+) -> Bool {
+  let index = self.find(path)
+  if index < 0 {
+    return false
+  }
+  let tab = self.tabs[index]
+  if tab.view == view {
+    return false
+  }
+  self.tabs[index] = { ..tab, view, }
+  true
+}
+
+///|
+/// Open or focus a tab. A pinned tab keeps its position and view. A note in
+/// reading mode also keeps its view when reopened, so clicking a file in the
+/// sidebar never silently drops the user out of the reading surface; leaving
+/// reading mode stays an explicit toggle handled by the application layer.
 pub fn EditorGroupState::open(
   self : EditorGroupState,
   path : String,
@@ -298,7 +320,8 @@ pub fn EditorGroupState::open(
     let existing = self.tabs[index]
     self.tabs[index] = {
       ..existing,
-      view: if existing.pinned {
+      view: if existing.pinned ||
+        (existing.view is NoteRead && view is NoteEdit) {
         existing.view
       } else {
         view
@@ -386,6 +409,24 @@ pub fn LayoutState::clamp(self : LayoutState) -> LayoutState {
     split_ratio: clamp(self.split_ratio, 0.2, 0.8),
     groups,
     active_group: active,
+  }
+}
+
+///|
+/// Switch the active tab's presentation. Reading mode is a pane state, so a
+/// split group keeps its own view; returns true when a tab actually changed.
+pub fn LayoutState::set_active_view(
+  self : LayoutState,
+  view : DocumentView,
+) -> Bool {
+  if self.groups.length() == 0 {
+    return false
+  }
+  let index = self.active_group.max(0).min(self.groups.length() - 1)
+  let group = self.groups[index]
+  match group.active_tab() {
+    Some(tab) => group.set_view(tab.path, view)
+    None => false
   }
 }
 

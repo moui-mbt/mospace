@@ -7,10 +7,10 @@
 | A00 基础验证 | partial | 依赖锁定 MoUI 0.6.2、RichText 0.6.2、`mizchi/markdown` 0.8.4；`moon check/build` 通过；macOS 首帧与真实交互通过；许可清单见 `NOTICE.md` | Windows/Linux 按用户决定暂不测试；SQLite 未验证；模型传输仅完成请求形状测试，未真实请求；三端 IME/无障碍矩阵未建立 |
 | A01 领域与交互契约 | completed | `domain/` 路径、资源、revision、链接、标题 slug、工作空间策略；相关测试通过 | — |
 | A02 文件与恢复 | partial | 严格 UTF-8/BOM/CRLF、冲突判定、原子写（异步与同步路径均测试通过）、目录策略、回收站列表/恢复/清空（冲突自动改名）、草稿/操作 journal、watch 合并状态机；真实 UI 保存已验证原子替换 | 平台 watcher 未接线；真实窗口内点击恢复/清空按钮尚未人工复核 |
-| A03 工作台 | partial | 文档 Store、单资源唯一缓冲、标签、两个编辑组、树、导航历史、布局 JSON 与 settings 读写 | 命令面板/完整快捷键未实现；布局跨重启恢复未做端到端运行验证；标签条视觉已完成，鼠标切换标签未人工复核 |
+| A03 工作台 | partial | 文档 Store、单资源唯一缓冲、标签、两个编辑组、每标签视图状态、树、导航历史、布局 JSON 与 settings 读写 | 布局跨重启恢复只做了 JSON 往返与视图状态恢复测试，未做整窗端到端运行验证；标签条视觉已完成，鼠标切换标签未人工复核 |
 | A04 笔记与代码 Viewer | partial | Markdown 编辑/阅读、`MarkdownDocumentSession` 事务、每文档历史、笔记查找与选择定位、代码只读查看、按扩展名选择高亮、行号；macOS 真实验证：代码查找/选择复制、笔记查找“保存”得到 1/1、笔记编辑后原子保存 | 大文件/长文窗口化、IME/emoji、性能未验收；笔记查找的选区视觉高亮未人工复核 |
 | A05 索引与搜索 | partial | CST 提取（wikilinks、span、frontmatter）、全库启动索引、草稿覆盖、中文子串搜索、路径/类型/标签过滤、快速打开、反链/断链；测试通过 | 搜索在 UI 线程同步执行；查询取消与旧 revision 丢弃未实现；SQLite/FTS5 未验证 |
-| A06 双链与引用事务 | partial | 链接解析/歧义/断链、反链/出链 UI、编辑区 ⌘/Ctrl+点击与阅读视图 Markdown 链接跳转、标题锚点定位、rename/move 计划、最小 destination 补丁、预检、journal、失败回滚；核心与 app 测试通过；重命名 UI 已接线 | `[[` 自动补全未实现；阅读视图尚不识别 WikiLink（纯文本）；失效/歧义仅状态栏提示；真实鼠标链接跳转未人工复核；rename UI 未做端到端人工验证；外部 rename 识别未实现 |
+| A06 双链与引用事务 | partial | 链接解析/歧义/断链、反链/出链 UI、编辑区 ⌘/Ctrl+点击与阅读视图 WikiLink/Markdown 链接跳转、标题锚点定位、rename/move 计划、最小 destination 补丁、预检、journal、失败回滚；核心与 app 测试通过；重命名 UI 已接线 | `[[` 自动补全未实现；失效/歧义仅状态栏提示；真实鼠标链接跳转未人工复核；rename UI 未做端到端人工验证；外部 rename 识别未实现 |
 | A07 AI 基础服务 | partial | 会话状态机、取消/迟到事件、上下文预算、引用校验、OpenAI-compatible 请求构造、超时/错误解析、提案 revision 校验；测试通过；本地 fake endpoint 真实 HTTP 探针通过；AI 请求已迁移后台 `Job::Ai` worker，结果异步回传 UI | 未使用真实第三方 endpoint；非流式；凭据库未接入（仅内存）；worker 单线程串行处理全部文件与 AI 任务，队列忙时缺少显式反馈 |
 | A08 AI 知识交互 | partial | 右侧问答/代码解释/整理选区/建议链接入口；检索来源；引用校验；本地 fake endpoint 端到端验证：回答插入笔记并保存到磁盘；无凭证降级 | 选区整理/代码解释/关联建议仅完成入口与请求构造，未逐一做 UI 端到端；真实模型质量未验证；插入后撤销未单独验收 |
 | A09 三平台集成与 MVP | partial | macOS 真实闭环完成：目录、笔记编辑/保存、代码查找/复制、双链反链与链接跳转、回收站恢复、AI 问答插入、笔记查找与每文档历史；首帧 smoke 退出 0 | 用户明确决定 Windows/Linux 暂不测试，本迭代按 macOS 单平台交付；`cmd/linux`/`cmd/windows` 在 macOS 上产出仍是 Mach-O；三平台安装包、IME/DPI/无障碍未验收。不能宣称三平台 MVP 完成 |
@@ -83,7 +83,7 @@
 | 能力 | 状态 | 证据 |
 |---|---|---|
 | 编辑区链接跳转 | completed | RichText 的 `on_command_click`（⌘/Ctrl+点击）携带源 offset；`LinkAtOffsetClicked` 用索引中的 occurrence span 定位精确链接；app 单测覆盖歧义与普通偏移 |
-| 阅读视图链接跳转 | partial | `markdown_viewer` 的 `on_link_click` 接到 `LinkTargetClicked`；仅识别 Markdown 链接，WikiLink 仍按纯文本渲染 |
+| 阅读视图链接跳转 | completed | `markdown_viewer` 的 `on_link_click` 接到 `LinkTargetClicked`；WikiLink 先改写成内部 `mospace-wiki:` 链接再交给 viewer，点击解码后走与编辑区相同的解析路径；app 测试覆盖 |
 | 标题锚点定位 | completed | 先按原始 fragment 匹配 slug，再按 `heading_slug` 回退；解析到 `HeadingRecord.from` 后经 `open_location` 定位；单测覆盖 `#保存流程` |
 | 失效/歧义链接反馈 | completed | `resolve_link` 的 Ambiguous/Missing/External/Invalid 不切换标签，在状态栏说明原因；app 单测覆盖缺失目标与重名 WikiLink |
 | 回收站服务 | completed | `list_trash_sync` / `restore_trash_entry_sync` / `empty_trash_sync`；恢复保留原相对路径，冲突自动 `-1`、`-2`；服务层 2 项测试通过 |
@@ -147,10 +147,22 @@
 
 | 能力 | 状态 | 证据 |
 |---|---|---|
-| 阅读模式 | completed | 编辑工具条新增「阅读 / 编辑」按钮，并由 `commands.mbt` 增加 ⌘⇧R 命令；只读视图渲染 Markdown，编辑态仍用 RichText 会话编辑器 |
+| 阅读模式 | completed | 编辑工具条新增「阅读 / 编辑」按钮，并由 `commands.mbt` 增加 ⌘⇧R 命令；只读视图渲染 Markdown，编辑态仍用 RichText 会话编辑器；该模式随后从全局开关改为按标签视图（见下一节） |
 | 模式互斥 | completed | `ToggleReadMode` 打开时关闭源码态，`ToggleSourceMode` 关闭阅读态；`navigation_wbtest` 覆盖三态往返 |
 | WikiLink 渲染 | completed | `app/wiki_link.mbt` 把 `[[目标#片段|别名]]` 改写为内部 `mospace-wiki:` 链接，片段分隔符编码为 `%23`；行内代码、围栏代码块、`![[…]]` 保持原样；4 项白盒测试 |
 | WikiLink 点击 | completed | `LinkTargetClicked` 先按前缀识别 scheme，再 `percent_decode` + `split_fragment`，按 `@domain.Wiki` 解析；`app_test` 覆盖点击打开 `notes/设计.md#保存流程` |
 | 分栏只读滚动 | completed | 只读栏改走 `markdown_pane`（`scroll_view` + `markdown_viewer`），长文不再被固定高度裁切 |
 | 编辑预览内 WikiLink | pending | RichText 会话编辑器解析器不产出 WikiLink 节点，预览态仍按纯文本渲染；需要上游支持或自绘 block |
 | 截图 | pending | 本轮宿主显示器休眠/锁屏，`screencapture` 仅得桌面壁纸（无菜单栏/Dock），`caffeinate -u` 未唤醒；不伪造截图，待显示器可用后补采阅读模式截图 |
+## 2026-11-20 阅读模式按面板化
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 标签视图状态 | completed | `DocumentView`（`NoteEdit`/`NoteRead`）挂在 `Tab.view` 上；`ToggleReadMode` 只改活动标签，不再有全局 `note_read_mode`；`EditorGroupState::open` 重新打开时保留阅读状态（固定标签仍优先固定） |
+| 布局持久化 | completed | `layout_io` 把每个标签序列化为 `"note-edit"`/`"note-read"`；`document_test` 覆盖 note-read→note-edit 往返；`navigation_wbtest` 覆盖分屏右栏阅读、重开后仍阅读 |
+| 阅读排版 | completed | 正文最大 680pt 行宽、15pt 字号；分栏预览仍 14pt；阅读面板走 `markdown_pane` + `scroll_view` |
+| 工具栏收敛 | completed | 阅读时隐藏查找、撤销/重做，只保留「编辑 / 源码」；按钮无障碍标签为「返回编辑模式」 |
+| 标签阅读标记 | completed | 标签条以 `阅`（强调色、9pt、14pt 宽）标记阅读标签；标记优先级 固定 > 脏 > 阅读 |
+| 回归测试 | completed | `moon test --target native` 133 项通过；新增 `reading view is a pane state that survives reopening` 与 `reading mode is per pane and survives reopening and restart` |
+| 截图 | completed | `docs/screenshots/mospace-reading.png`（阅读行宽 + 可点击 WikiLink）、`mospace-reading-top.png`（编辑入口与 `阅` 标记） |
+| 真实鼠标复核 | pending | 阅读切换用 AX 点击实机验证；链接点击仍为 app 级测试，未做真实鼠标矩阵 |

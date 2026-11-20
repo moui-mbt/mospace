@@ -72,7 +72,7 @@ cmd/macos|windows|linux/ 三平台宿主入口
 ### workbench
 
 - `DocumentStore` 为每个资源路径保存唯一 `OpenDocument`；标签和编辑组只引用路径，避免多个缓冲区互相覆盖。
-- `LayoutState` 保存最多两个编辑组、侧栏宽度、分栏比例和面板显隐；`layout_io` 提供版本化 JSON。
+- `LayoutState` 保存最多两个编辑组（每个标签带编辑/阅读视图）、侧栏宽度、分栏比例和面板显隐；`layout_io` 提供版本化 JSON，标签视图序列化为 `note-edit` / `note-read`。
 - `NavigationHistory` 保存路径与 UTF-16 offset，返回/前进时恢复位置。
 
 ### app
@@ -83,12 +83,12 @@ cmd/macos|windows|linux/ 三平台宿主入口
 - `text_fit.mbt` 是全应用唯一的文本裁剪实现：`fit_budget(width_pt, size_pt)` 把 pt 换算成 1/10 em 宽度单位，`fit_text` 以 ASCII 7、CJK 10、紧凑空格 3 估算字宽，裁剪时预留 10 单位给 `…`，确保省略号一定落在可用宽度内；命令面板、搜索结果和检查器共用同一套规则。
 - `wiki_link.mbt` 负责阅读侧的 WikiLink 渲染：`[[目标#片段|别名]]` 在交给 `markdown_viewer` 之前改写成 `[别名](mospace-wiki:<百分号编码的目标[#片段]>)`，行内代码、围栏代码块和 `![[…]]` 嵌入保持原样；点击回到 `LinkTargetClicked` 时按前缀识别、解码、拆分片段，再走与编辑区相同的 `@domain.Wiki` 解析，因此歧义/缺失仍只在状态栏说明。之所以不在视图层直接解析，是因为 RichText 会话编辑器不产出 WikiLink 节点，而只读 viewer 只回报标准 Markdown 链接。
 - `inspector.mbt` 提供大纲、标签聚合、链接和回收站页；右侧检查器固定高度、顶部对齐，避免 `container` 对短内容垂直居中。回收站页的恢复/清空按钮经消息进入 worker。链接页的反链是卡片：标题、来源文件右对齐标签、围绕真实链接偏移截取的上下文（`…` 截断），整卡可点击跳转；出链、标签和断链复用同一行组件，断链带 `ui_danger` 颜色，行 hover 由 `RowHover` 驱动。
-- 分屏时两个编辑组共用 `DocumentStore` 与按路径的 `MarkdownDocumentSession`；只有活动组接收编辑事务和选择状态，非活动组使用 `markdown_pane`（`scroll_view` + `markdown_viewer` + WikiLink 改写）只读渲染，长笔记可滚动。
+- 分屏时两个编辑组共用 `DocumentStore` 与按路径的 `MarkdownDocumentSession`；只有活动组接收编辑事务和选择状态，非活动组使用 `markdown_pane`（`scroll_view` + `markdown_viewer` + WikiLink 改写）只读渲染，长笔记可滚动。标签自身处于 `NoteRead` 时，聚焦栏也走同一个阅读面板；阅读面板把正文限制在 680pt 行宽、15pt 字号，分栏预览保持 14pt。
 - 布局宽度不是装饰字段：`left_width`、`right_width`、`split_ratio` 由 8px 分隔条的 `on_drag` 驱动，双击恢复默认；窄窗口会按比例收缩两侧列，保证中心编辑区至少 320pt。
 - 文件视图有列表/图标两种：列表复用惰性树，图标视图维护独立的当前目录 `grid_folder`；两者共享 `tree_children`、排序和投放目标。
 - 外部导入由 `services/filesystem/import.mbt` 完成：普通文件原子复制、同名 `-1` 后缀、工作空间内文件跳过；导入消息在 UI 线程同步应用，避免后台回调丢失导致网格不刷新。
 - `update` 是纯状态迁移；磁盘、索引和网络工作通过 `Effect::task` 投递到 async 队列。AI provider 请求也进入同一 worker（`Job::Ai`），`AiFinished` 按 request id 丢弃迟到或已取消的结果。
-- `view` 构造三栏工作台：文件/标签、单栏或双栏编辑区、大纲/链接/AI/回收站检查器；编辑区把 ⌘/Ctrl+点击映射为 `LinkAtOffsetClicked`；`note_read_mode` 打开时编辑区换成只读 `markdown_viewer` 面板，点击链接（含改写后的 WikiLink）映射为 `LinkTargetClicked`。
+- `view` 构造三栏工作台：文件/标签、单栏或双栏编辑区、大纲/链接/AI/回收站检查器；编辑区把 ⌘/Ctrl+点击映射为 `LinkAtOffsetClicked`；活动标签的 `Tab.view` 为 `NoteRead` 时，编辑区换成只读 `markdown_viewer` 面板（680pt 行宽、15pt，工具栏收敛为「编辑 / 源码」），点击链接（含改写后的 WikiLink）映射为 `LinkTargetClicked`。阅读是标签状态而不是文档状态：`ToggleReadMode` 只改活动标签，重新打开同一路径仍保持阅读，只有显式「编辑」或 `ToggleSourceMode` 才离开。
 - 平台入口创建 `aqueue.Queue`，在 `with_task_group` 中运行 worker 与窗口泵；worker 串行消费文件、回收站和 AI 任务。
 
 ## 界面设计
@@ -184,6 +184,7 @@ question → SearchIndex.search → collect_sources → build_context
 9. **导入不改引用**：拖入外部文件是复制，不移动工作空间内已有文件；工作空间内移动必须走引用事务，避免双链失效。
 10. **AI 受控**：有限检索、来源校验、无答案反馈、提案预览、revision 校验；模型不持有文件写入或 shell 工具。
 11. **诚实的能力边界**：未验证的平台、性能、无障碍和 provider 行为在 `docs/verification.md` 中明确列出。
+12. **阅读是标签视图**：`NoteEdit`/`NoteRead` 属于 `Tab`，随布局 JSON 保存；分屏各栏、同一路径的不同标签都可独立停留，离开阅读需要显式动作，避免隐式重置用户刚进入的阅读状态。
 
 ## 平台事实
 

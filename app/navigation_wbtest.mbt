@@ -5,6 +5,14 @@ fn navigation_test_model() -> AppModel {
 }
 
 ///|
+fn active_view(model : AppModel) -> @workbench.DocumentView {
+  match model.layout.groups[model.layout.active_group].active_tab() {
+    Some(tab) => tab.view
+    None => @workbench.NoteEdit
+  }
+}
+
+///|
 test "recent paths push, merge and parse defensively" {
   let pushed = recent_paths_push(["notes/b.md", "notes/c.md"], "notes/a.md", 2)
   assert_eq(pushed, ["notes/a.md", "notes/b.md"])
@@ -138,14 +146,23 @@ test "palette selection opens a file and runs a command" {
   let (ran, _) = update(command_model, PaletteRunSelected, services)
   assert_true(ran.note_source_mode)
   let reading_model = navigation_test_model()
+  ignore(
+    reading_model.store.open(
+      "notes/a.md",
+      "# A",
+      @domain.content_revision("# A"),
+      @workbench.NoteEdit,
+    ),
+  )
+  reading_model.layout.groups[0].open("notes/a.md", @workbench.NoteEdit, false)
   let (reading, _) = update(reading_model, ToggleReadMode, services)
-  assert_true(reading.note_read_mode)
+  assert_true(active_view(reading) is @workbench.NoteRead)
   assert_false(reading.note_source_mode)
   let (source_again, _) = update(reading, ToggleSourceMode, services)
-  assert_false(source_again.note_read_mode)
+  assert_true(active_view(source_again) is @workbench.NoteEdit)
   assert_true(source_again.note_source_mode)
   let (reading_again, _) = update(source_again, ToggleReadMode, services)
-  assert_true(reading_again.note_read_mode)
+  assert_true(active_view(reading_again) is @workbench.NoteRead)
   assert_false(reading_again.note_source_mode)
   assert_false(ran.palette_open)
 }
@@ -186,6 +203,42 @@ test "activating a tab in the other split group focuses that pane" {
   assert_eq(next.layout.active_group, 0)
   assert_eq(next.active_path(), "notes/a.md")
   assert_eq(next.status, "已打开 notes/a.md")
+}
+
+///|
+test "reading mode is per pane and survives reopening and restart" {
+  let model = navigation_test_model()
+  let services = @services.AppServices::unavailable()
+  for path in ["notes/a.md", "notes/b.md"] {
+    let text = "# " + path
+    ignore(
+      model.store.open(
+        path,
+        text,
+        @domain.content_revision(text),
+        @workbench.NoteEdit,
+      ),
+    )
+  }
+  model.layout.groups[0].open("notes/a.md", @workbench.NoteEdit, true)
+  model.layout = model.layout.split()
+  model.layout.groups[1].open("notes/b.md", @workbench.NoteEdit, false)
+  assert_eq(model.layout.active_group, 1)
+  let (right_read, _) = update(model, ToggleReadMode, services)
+  assert_true(active_view(right_read) is @workbench.NoteRead)
+  assert_true(right_read.layout.groups[0].tabs[0].view is @workbench.NoteEdit)
+  let encoded = @workbench.layout_to_json_string(right_read.layout)
+  assert_true(encoded.contains("note-read"))
+  let restored = @workbench.layout_from_json_string(encoded).unwrap()
+  assert_true(restored.groups[1].tabs[1].view is @workbench.NoteRead)
+  // Clicking the same file in the sidebar again keeps the pane reading.
+  let (reopened, _) = update(
+    right_read,
+    OpenLocation("notes/b.md", 0),
+    services,
+  )
+  assert_true(active_view(reopened) is @workbench.NoteRead)
+  assert_eq(reopened.layout.active_group, 1)
 }
 
 ///|

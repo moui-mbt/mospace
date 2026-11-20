@@ -849,11 +849,22 @@ fn tab_strip(
     }
     let glyph = path_glyph(tab.path)
     let key = "tab:" + tab.path
-    let marker = if tab.pinned { "·" } else if dirty { "●" } else { "" }
+    let reading = tab.view is @workbench.NoteRead
+    let marker = if tab.pinned {
+      "·"
+    } else if dirty {
+      "●"
+    } else if reading {
+      "阅"
+    } else {
+      ""
+    }
     let marker_color = if tab.pinned {
       ui_warning
     } else if dirty {
       ui_danger
+    } else if reading {
+      ui_accent
     } else {
       ui_transparent
     }
@@ -881,11 +892,11 @@ fn tab_strip(
         @views.text(
           marker,
           role=Caption,
-          width=10.0,
+          width=if reading { 14.0 } else { 10.0 },
           height=20.0,
           align=TextCenter,
         )
-        .font(mono_font(8.5))
+        .font(if reading { ui_font(9.0) } else { mono_font(8.5) })
         .foreground(marker_color),
         @views.text(
           "×",
@@ -1199,6 +1210,13 @@ fn note_editor(
   height : Double,
 ) -> @core.View[Msg] {
   let path = doc.path
+  // Reading mode is stored on the active tab, so each split pane can read one
+  // note while editing another and keep that choice across restarts.
+  let read_mode = match
+    model.layout.groups[model.layout.active_group].active_tab() {
+    Some(tab) => tab.view is @workbench.NoteRead
+    None => false
+  }
   let session = match model.note_sessions.get(path) {
     Some(session) => session
     None => @moui_richtext.MarkdownDocumentSession::new(doc.draft)
@@ -1248,7 +1266,7 @@ fn note_editor(
     },
     @views.spacer(min_length=4.0, weight=1.0),
   ]
-  if !compact && !model.note_read_mode {
+  if !compact && !read_mode {
     toolbar_items.push(
       @views.text_field(
         model.note_find,
@@ -1280,42 +1298,48 @@ fn note_editor(
     )
     toolbar_items.push(label(matches, 10.5, ui_faint))
   }
+  // Reading mode drops edit-only chrome instead of greying it out, so the
+  // toolbar stays as calm as the page.
+  if !read_mode {
+    toolbar_items.push(
+      @views.button(
+        "撤销",
+        on_click=UndoRequested,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=if compact { 44.0 } else { 46.0 },
+        height=28.0,
+      ),
+    )
+    toolbar_items.push(
+      @views.button(
+        "重做",
+        on_click=RedoRequested,
+        variant=Ghost,
+        style=quiet_button_style(),
+        width=if compact { 44.0 } else { 46.0 },
+        height=28.0,
+      ),
+    )
+  }
   toolbar_items.push(
     @views.button(
-      "撤销",
-      on_click=UndoRequested,
-      variant=Ghost,
-      style=quiet_button_style(),
-      width=if compact { 44.0 } else { 46.0 },
-      height=28.0,
-    ).disabled(disabled=model.note_read_mode),
-  )
-  toolbar_items.push(
-    @views.button(
-      "重做",
-      on_click=RedoRequested,
-      variant=Ghost,
-      style=quiet_button_style(),
-      width=if compact { 44.0 } else { 46.0 },
-      height=28.0,
-    ).disabled(disabled=model.note_read_mode),
-  )
-  toolbar_items.push(
-    @views.button(
-      if model.note_read_mode {
+      if read_mode {
         "编辑"
       } else {
         "阅读"
       },
       on_click=ToggleReadMode,
-      variant=if model.note_read_mode { Tonal } else { Ghost },
-      style=if model.note_read_mode {
-        rail_active_style()
-      } else {
-        quiet_button_style()
-      },
+      variant=if read_mode { Tonal } else { Ghost },
+      style=if read_mode { rail_active_style() } else { quiet_button_style() },
       width=if compact { 48.0 } else { 50.0 },
       height=28.0,
+    ).accessibility_label(
+      if read_mode {
+        "返回编辑模式"
+      } else {
+        "进入阅读模式"
+      },
     ),
   )
   toolbar_items.push(
@@ -1344,8 +1368,11 @@ fn note_editor(
   )
   let inner_width = (width - 72.0).max(240.0)
   let editor_height = (height - 58.0).max(160.0)
-  let body = if model.note_read_mode {
-    markdown_pane(path, doc.draft, inner_width, editor_height, "read:")
+  // Motty-like reading measure: a wide window keeps the text column near a
+  // comfortable line length instead of stretching lines across the pane.
+  let read_width = if read_mode { inner_width.min(680.0) } else { inner_width }
+  let body = if read_mode {
+    markdown_pane(path, doc.draft, read_width, editor_height, "read:", 15.0)
   } else {
     @moui_richtext.controlled_markdown_session_editor(
       session~,
@@ -1381,7 +1408,7 @@ fn note_editor(
         @views.row(
           [
             @views.spacer(min_length=0.0, weight=1.0),
-            body.frame(width=inner_width, height=editor_height),
+            body.frame(width=read_width, height=editor_height),
             @views.spacer(min_length=0.0, weight=1.0),
           ],
           spacing=0.0,
@@ -1826,12 +1853,13 @@ fn markdown_pane(
   width : Double,
   height : Double,
   key_prefix : String,
+  font_size : Double,
 ) -> @core.View[Msg] {
   @views.scroll_view(
     @moui_richtext.markdown_viewer(
       source=display_source_with_wikilinks(source),
       size=@core.Size::new(width~, height=0.0),
-      font=ui_font(14.5),
+      font=ui_font(font_size),
       foreground=ui_text,
       background=@core.Brush::solid(ui_surface),
       on_link_click=Some(target => LinkTargetClicked(path, target)),
@@ -1861,7 +1889,7 @@ fn read_only_pane(
   let inner_width = (width - 24.0).max(160.0)
   let inner_height = (height - 58.0).max(120.0)
   let body = if doc.kind is @domain.Markdown {
-    markdown_pane(path, doc.draft, inner_width, inner_height, "preview:")
+    markdown_pane(path, doc.draft, inner_width, inner_height, "preview:", 14.0)
   } else if doc.kind is @domain.Code {
     let lines = code_lines(path, doc.draft)
     @views.virtual_list(

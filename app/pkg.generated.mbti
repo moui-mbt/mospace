@@ -150,7 +150,6 @@ pub(all) struct AppModel {
   mut hover_key : String
   mut pending_location : @workbench.Location?
   mut note_source_mode : Bool
-  mut note_read_mode : Bool
   mut code_query : String
   mut code_scroll : Double
   mut code_sel_start : Int32

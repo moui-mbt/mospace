@@ -202,7 +202,6 @@ pub(all) struct AppModel {
   mut hover_key : String
   mut pending_location : @workbench.Location?
   mut note_source_mode : Bool
-  mut note_read_mode : Bool
   mut code_query : String
   mut code_scroll : Double
   mut code_sel_start : Int32
@@ -260,7 +259,6 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     hover_key: "",
     pending_location: None,
     note_source_mode: false,
-    note_read_mode: false,
     code_query: "",
     code_scroll: 0.0,
     code_sel_start: -1,

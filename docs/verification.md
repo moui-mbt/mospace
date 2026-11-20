@@ -48,7 +48,7 @@ moon test --target native
 
 结果（最后一次完整运行）：
 
-- 127 项测试通过，0 失败（含 opt-in 的本地 AI HTTP 探针；默认无 env 时跳过）。
+- 133 项测试通过，0 失败（含 opt-in 的本地 AI HTTP 探针；默认无 env 时跳过）。
 - 覆盖：
   - 路径规范化、越界拒绝、相对链接计算、百分号编解码。
   - 资源分类、内容 revision、工作空间忽略规则。
@@ -59,7 +59,7 @@ moon test --target native
   - 双链解析、反链、断链、草稿覆盖、中文搜索、过滤器、快速打开、链接偏移命中与标题锚点。
   - 重命名计划、移动笔记相对链接、引用事务、过期快照拒绝。
   - AI 会话取消/迟到事件、引用校验、上下文预算、provider 请求形状、提案 revision 校验。
-  - 工作台文档 Store、标签、分栏、布局 JSON、导航历史。
+  - 工作台文档 Store、标签、每标签编辑/阅读视图、分栏、布局 JSON、导航历史。
   - app 模型选择文件、草稿更新、provider 状态、分栏/AI 开关、链接跳转/失效/歧义提示、回收站列表/恢复/清空与两次确认。
 
 ### macOS 真实交互
@@ -295,6 +295,38 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - 真机视觉检查（`/tmp/mospace-demo`）：**本轮未取得新截图**。采集时宿主显示器处于休眠/锁屏状态，`screencapture` 只得到桌面壁纸（无菜单栏、无 Dock），`caffeinate -u` 与 `NSRunningApplication.activate` 均未唤醒；不以此伪造视觉证据。窗口 chrome、按钮态与链接颜色由视图代码审阅 + 首帧 smoke 确认，真实截图待显示器可用时补采。
 - 截图资产保持上一轮：`docs/screenshots/mospace.png`、`mospace-files.png`、`mospace-palette.png`、`mospace-quick-open.png`、`mospace-links.png`（本轮未重新生成）。
 
+## 2026-11-20 阅读模式按面板化
+
+目标：把阅读模式从全局开关改成标签自己的视图状态，并把阅读排版、工具栏和标签标记收敛成一套可持久化的面板行为。
+
+命令（窗口 1280×800，工作空间 `/tmp/mospace-demo`）：
+
+```sh
+moon fmt
+moon info
+moon check --target native --deny-warn
+moon test --target native
+moon build --target native
+MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mospace-demo
+```
+
+结果：
+
+- `moon check --target native --deny-warn`：0 warnings / 0 errors。
+- `moon test --target native`：133 项通过、0 失败（本轮新增 2 项，另补既有断言）。
+- `moon build --target native`：通过，仅余 linker `input verification failed` 提示。
+- 首帧 smoke：退出码 0，输出 `macOS renderer presented first frame; exiting by request; title=MoSpace`。
+- 新增自动化覆盖：
+  - `reading view is a pane state that survives reopening`：`NoteRead` 标签重新以 `NoteEdit` 打开时仍保持阅读；`set_view` 对缺失路径/未变化返回 false；布局 JSON 的 `note-read` 往返为 `note-edit`；无活动标签时 `set_active_view` 返回 false。
+  - `reading mode is per pane and survives reopening and restart`：分屏右栏独立进入阅读、左栏保持编辑；序列化后仍是 `note-read`；`OpenLocation` 重开后右栏仍阅读。
+- 真机视觉检查（`/tmp/mospace-demo`）：
+  1. 用 AX 点击编辑工具条的「阅读」按钮，`defaults read macos.exe 'mospace:layout:/tmp/mospace-demo'` 中该标签由 `"note-edit"` 变为 `"note-read"`。
+  2. 阅读面板：工具栏收敛为「编辑 / 源码」，撤销/重做与查找隐藏；标签条右侧出现强调色 `阅` 标记；状态栏显示「阅读模式：正文按阅读行宽排版，链接可跳转。」。
+  3. 正文按 680pt 行宽、15pt 字号排版；滚动到底部时 `参见 研究记录 与 索引与搜索。` 以强调色链接呈现，可直接点击。
+  4. 截图：`docs/screenshots/mospace-reading.png`（阅读行宽与链接）、`docs/screenshots/mospace-reading-top.png`（「编辑」入口与 `阅` 标记）。
+- 快捷键说明：本轮用合成 `⌘⇧R` keystroke 未能触发切换，改用 AX 点击完成实机切换；快捷键仍在 `commands.mbt` 命令目录与单测中覆盖，真实键盘尚未复核。
+- 未覆盖：阅读模式内的真实鼠标链接点击、布局跨进程重启的整窗恢复、Windows/Linux。
+
 ## 已实现但未完成全量验收
 
 - **三平台运行时**：Windows/Linux 只在 macOS 上交叉编译，未启动真实系统验证。
@@ -303,7 +335,8 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 - **文件监视**：已实现事件合并状态机，但未接平台 watcher；当前依赖手动刷新和重新打开目录。
 - **笔记查找/历史**：已接入 `MarkdownDocumentSession`，查找匹配数/选区/滚动与每文档撤销重做已通过模型测试；真实 UI 的撤销/重做与选区视觉高亮尚未人工逐项复核。
 - **UI 保存路径**：窗口保存已改为同目录临时文件 + 原子 rename，并保留磁盘 revision 冲突检查；单元测试与真实 UI 保存均验证。
-- **布局恢复**：已实现 JSON 序列化与 settings 读写接线；跨重启的实际恢复未做端到端运行验证。
+- **布局恢复**：已实现 JSON 序列化与 settings 读写接线，标签的编辑/阅读视图也随布局保存；跨进程重启的整窗恢复仍未做端到端运行验证（视图状态仅有 JSON 往返与重开测试）。
+- **阅读模式**：按标签保存编辑/阅读视图，阅读行宽 680pt、字号 15pt；阅读切换已用 AX 点击实机验证，但 ⌘⇧R 合成按键未触发、阅读内链接点击未做真实鼠标复核。
 - **链接跳转**：编辑器 ⌘/Ctrl+点击、阅读模式与分栏只读栏的 WikiLink / Markdown 点击已接入；编辑预览态仍由 RichText 会话编辑器承载，WikiLink 在其中按纯文本渲染（依赖的解析器不产出 WikiLink 节点），失效/歧义链接仅状态栏提示，无悬浮预览。
 - **表格内链接偏移**：段落、标题、列表项、引用内的内联 span 已重算为文档绝对偏移并有回归测试；`mizchi/markdown` 0.8.4 的表格单元格不携带绝对 span，表格内 WikiLink 的反链上下文仍按表格块起点近似，需要在提取阶段自行扫描单元格文本才能精确到字符。
 - **回收站**：服务层与检查器第 4 页签已完成列表、恢复（冲突自动 `-1`、`-2`）、两次确认清空；真实窗口内点击按钮尚未人工复核。

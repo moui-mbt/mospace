@@ -90,6 +90,7 @@ pub fn EditorGroupState::find(Self, String) -> Int32
 pub fn EditorGroupState::new() -> Self
 pub fn EditorGroupState::not_equal(Self, Self) -> Bool
 pub fn EditorGroupState::open(Self, String, DocumentView, Bool) -> Unit
+pub fn EditorGroupState::set_view(Self, String, DocumentView) -> Bool
 pub fn EditorGroupState::to_json(Self) -> @json.Json
 pub fn EditorGroupState::to_repr(Self) -> @debug.Repr
 
@@ -124,6 +125,7 @@ pub fn LayoutState::rename_path(Self, String, String) -> Self
 pub fn LayoutState::resize_left(Self, Double) -> Self
 pub fn LayoutState::resize_right(Self, Double) -> Self
 pub fn LayoutState::resize_split(Self, Double) -> Self
+pub fn LayoutState::set_active_view(Self, DocumentView) -> Bool
 pub fn LayoutState::split(Self) -> Self
 pub fn LayoutState::to_json(Self) -> @json.Json
 pub fn LayoutState::to_repr(Self) -> @debug.Repr

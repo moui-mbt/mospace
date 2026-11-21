@@ -121,6 +121,7 @@ fn app_theme() -> @core.Theme {
       outline=ui_border,
       muted=ui_muted,
     ),
+    motion=overlay_motion(),
   )
 }
 

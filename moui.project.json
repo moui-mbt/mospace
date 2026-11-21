@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "mospace",
+  "title": "MoSpace",
+  "module": "wzzc-dev/MoSpace",
+  "mouiVersion": "0.6.2",
+  "platforms": [
+    "linux"
+  ]
+}

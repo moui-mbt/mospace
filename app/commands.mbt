@@ -137,7 +137,7 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       id: "toggle-terminal",
       label: "终端面板",
       group: "视图",
-      shortcut: Some(primary_shortcut("`")),
+      shortcut: Some(primary_shortcut("j")),
       message: TerminalToggle,
     },
     {
@@ -244,14 +244,53 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
     },
     {
       id: "split",
-      label: "拆分编辑区",
+      label: "向右拆分当前分区",
       group: "视图",
       shortcut: Some(primary_shortcut("\\")),
       message: SplitRequested,
     },
     {
+      id: "split-left",
+      label: "向左拆分当前分区",
+      group: "视图",
+      shortcut: Some(primary_alt_shortcut("ArrowLeft")),
+      message: SplitPane(@workbench.Left),
+    },
+    {
+      id: "split-down",
+      label: "向下拆分当前分区",
+      group: "视图",
+      shortcut: Some(primary_shortcut("ArrowDown", shift=true)),
+      message: SplitPane(@workbench.Down),
+    },
+    {
+      id: "split-up",
+      label: "向上拆分当前分区",
+      group: "视图",
+      shortcut: Some(primary_alt_shortcut("ArrowUp")),
+      message: SplitPane(@workbench.Up),
+    },
+    {
+      id: "maximize-pane",
+      label: if model.maximized_pane >= 0 {
+        "还原分区布局"
+      } else {
+        "最大化当前分区"
+      },
+      group: "视图",
+      shortcut: Some(primary_shortcut("m", shift=true)),
+      message: ToggleMaximizePane,
+    },
+    {
+      id: "pane-close",
+      label: "关闭当前分区",
+      group: "视图",
+      shortcut: None,
+      message: ClosePaneRequested,
+    },
+    {
       id: "split-close",
-      label: "关闭当前分栏",
+      label: "关闭当前分栏（合并标签）",
       group: "视图",
       shortcut: None,
       message: CloseSplitRequested,

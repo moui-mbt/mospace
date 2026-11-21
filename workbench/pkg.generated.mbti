@@ -10,6 +10,10 @@ import {
 // Values
 pub const MAX_GROUPS : Int32 = 4
 
+pub const MAX_PANES : Int32 = 8
+
+pub const MIN_PANE_RATIO : Double = 0.16
+
 pub fn find_offsets(String, String) -> Array[Int32]
 
 pub fn layout_from_json_string(String) -> LayoutState?
@@ -115,23 +119,35 @@ pub(all) struct LayoutState {
   mut show_right : Bool
   groups : Array[EditorGroupState]
   active_group : Int32
+  panes : PaneTree
+  active_pane : Int32
 }
 pub fn LayoutState::activate_group(Self, Int32) -> Self
+pub fn LayoutState::active_pane_kind(Self) -> PaneKind?
 pub fn LayoutState::clamp(Self) -> Self
+pub fn LayoutState::close_active_pane(Self) -> Self
 pub fn LayoutState::close_split(Self) -> Self
+pub fn LayoutState::close_terminal(Self) -> Self
 pub fn LayoutState::default() -> Self
 pub fn LayoutState::equal(Self, Self) -> Bool
+pub fn LayoutState::focus_pane(Self, Int32) -> Self
 pub fn LayoutState::forget_path(Self, String) -> Self
+pub fn LayoutState::has_terminal(Self) -> Bool
 pub fn LayoutState::not_equal(Self, Self) -> Bool
+pub fn LayoutState::open_terminal(Self) -> Self
 pub fn LayoutState::pane_shares(Self) -> Array[Double]
 pub fn LayoutState::rename_path(Self, String, String) -> Self
 pub fn LayoutState::resize_left(Self, Double) -> Self
+pub fn LayoutState::resize_pane(Self, Int32, Int32, Double) -> Self
 pub fn LayoutState::resize_right(Self, Double) -> Self
 pub fn LayoutState::resize_split(Self, Int32, Double) -> Self
 pub fn LayoutState::set_active_view(Self, DocumentView) -> Bool
 pub fn LayoutState::split(Self) -> Self
+pub fn LayoutState::split_direction(Self, SplitDirection) -> Self
+pub fn LayoutState::terminal_pane(Self) -> Int32?
 pub fn LayoutState::to_json(Self) -> @json.Json
 pub fn LayoutState::to_repr(Self) -> @debug.Repr
+pub fn LayoutState::toggle_terminal(Self) -> Self
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Location {
@@ -178,6 +194,73 @@ pub fn OpenDocument::saved_as(Self, String, @domain.Revision) -> Self
 pub fn OpenDocument::to_json(Self) -> @json.Json
 pub fn OpenDocument::to_repr(Self) -> @debug.Repr
 pub fn OpenDocument::with_draft(Self, String) -> Self
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum PaneAxis {
+  Row
+  Column
+}
+pub fn PaneAxis::label(Self) -> String
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct PaneChild {
+  node : Int32
+  ratio : Double
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum PaneKind {
+  Document(Int32)
+  Terminal
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct PaneLeaf {
+  kind : PaneKind
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum PaneNode {
+  Leaf(PaneLeaf)
+  Split(PaneAxis, Array[PaneChild])
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct PaneTree {
+  nodes : Array[PaneNode]
+  mut root : Int32
+}
+pub fn PaneTree::apply_row_ratios(Self, Array[Double]) -> Bool
+pub fn PaneTree::child_shares(Self, Int32) -> Array[Double]
+pub fn PaneTree::document_order(Self) -> Array[Int32]
+pub fn PaneTree::documents_valid(Self, Int32) -> Bool
+pub fn PaneTree::find_document(Self, Int32) -> Int32?
+pub fn PaneTree::find_terminal(Self) -> Int32?
+pub fn PaneTree::first_document(Self) -> Int32?
+pub fn PaneTree::from_groups(Int32, Array[Double]) -> Self
+pub fn PaneTree::has_terminal(Self) -> Bool
+pub fn PaneTree::leaf(Self, Int32) -> Bool
+pub fn PaneTree::leaf_count(Self) -> Int32
+pub fn PaneTree::leaf_kind(Self, Int32) -> PaneKind?
+pub fn PaneTree::node(Self, Int32) -> PaneNode?
+pub fn PaneTree::normalize_all(Self) -> Unit
+pub fn PaneTree::remove_leaf(Self, Int32) -> Int32?
+pub fn PaneTree::resize_seam(Self, Int32, Int32, Double) -> Unit
+pub fn PaneTree::root_split(Self) -> (PaneAxis, Array[PaneChild])?
+pub fn PaneTree::row_document_ratios(Self) -> Array[Double]?
+pub fn PaneTree::shift_documents(Self, Int32, Int32) -> Unit
+pub fn PaneTree::single(PaneKind) -> Self
+pub fn PaneTree::split_leaf(Self, Int32, PaneAxis, PaneKind, Double, Bool) -> Int32?
+pub fn PaneTree::split_node(Self, Int32) -> Bool
+pub fn PaneTree::valid_leaf(Self, Int32) -> Bool
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum SplitDirection {
+  Left
+  Right
+  Up
+  Down
+}
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct Tab {

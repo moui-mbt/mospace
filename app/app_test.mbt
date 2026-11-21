@@ -535,3 +535,32 @@ test "row hover follows the innermost row" {
   )
   assert_eq(cleared.hover_key, "")
 }
+
+///|
+test "code find steps through matches and wraps both ways" {
+  let model = test_model()
+  let source = "fn main {\n  let needle = 1\n}\n// needle again\n"
+  ignore(
+    model.store.open(
+      "src/demo.mbt",
+      source,
+      @domain.content_revision(source),
+      @workbench.CodeView,
+    ),
+  )
+  model.layout.groups[0].open("src/demo.mbt", @workbench.CodeView, false)
+  let services = @services.AppServices::unavailable()
+  let (found, _) = @app.update(model, CodeFindChanged("needle"), services)
+  assert_eq(found.code_find_count, 2)
+  assert_eq(found.code_find_index, 1)
+  assert_eq(found.code_sel_start, 2)
+  let (next, _) = @app.update(found, CodeFindNext, services)
+  assert_eq(next.code_find_index, 2)
+  assert_eq(next.code_sel_start, 4)
+  let (wrapped, _) = @app.update(next, CodeFindNext, services)
+  assert_eq(wrapped.code_find_index, 1)
+  assert_eq(wrapped.code_sel_start, 2)
+  let (back, _) = @app.update(wrapped, CodeFindPrev, services)
+  assert_eq(back.code_find_index, 2)
+  assert_eq(back.code_sel_start, 4)
+}

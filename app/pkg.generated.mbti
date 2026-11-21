@@ -176,6 +176,8 @@ pub(all) struct AppModel {
   mut code_scroll : Double
   mut code_sel_start : Int32
   mut code_sel_end : Int32
+  mut code_find_count : Int32
+  mut code_find_index : Int32
   mut note_sel_start : Int32
   mut note_sel_end : Int32
   mut ai_task : AiTask
@@ -205,6 +207,7 @@ pub(all) struct AppModel {
   mut workspace_config : @domain.WorkspaceConfig
   mut focus_mode : Bool
   mut terminal_open : Bool
+  mut maximized_pane : Int32
   mut terminal_running : Bool
   mut terminal_session : Int32
   mut terminal_shell_label : String
@@ -299,7 +302,12 @@ pub(all) enum Msg {
   FileSaved(String, Result[@filesystem.SaveResult, String])
   CloseTabRequested(String)
   SplitRequested
+  SplitPane(@workbench.SplitDirection)
   CloseSplitRequested
+  ClosePaneRequested
+  FocusPane(Int32)
+  ToggleMaximizePane
+  MaximizePane(Int32)
   ToggleSidebar
   ToggleInspector
   ToggleFocusMode
@@ -412,6 +420,7 @@ pub(all) enum Msg {
   RecentSaved
   CodeFindChanged(String)
   CodeFindNext
+  CodeFindPrev
   CodeLineClicked(Int32)
   CodeCopySelectionRequested
   CodeExplainRequested
@@ -456,6 +465,7 @@ pub(all) enum ResizeTarget {
   ResizeLeft
   ResizeRight
   ResizeSplit(Int32)
+  ResizePane(Int32, Int32)
   ResizeTerminal
 }
 pub fn ResizeTarget::equal(Self, Self) -> Bool

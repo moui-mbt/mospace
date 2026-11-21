@@ -371,6 +371,11 @@ pub(all) struct LayoutState {
   mut show_right : Bool
   groups : Array[EditorGroupState]
   active_group : Int32
+  /// The pane arrangement that renders the document groups and any docked
+  /// terminal. Group indexes stay the public handle for tabs; panes only say
+  /// where each group sits and how the seams divide space.
+  panes : PaneTree
+  active_pane : Int32
 }
 
 ///|
@@ -396,6 +401,8 @@ pub fn LayoutState::default() -> LayoutState {
     show_right: true,
     groups: [EditorGroupState::new()],
     active_group: 0,
+    panes: PaneTree::single(Document(0)),
+    active_pane: 0,
   }
 }
 
@@ -417,13 +424,13 @@ pub fn LayoutState::pane_shares(self : LayoutState) -> Array[Double] {
   let count = self.groups.length().max(1)
   let floor = min_pane_share(count)
   let even = 1.0 / count.to_double()
+  let source = match self.panes.row_document_ratios() {
+    Some(ratios) => ratios
+    None => self.split_ratios
+  }
   let shares : Array[Double] = []
   for index in 0..<count {
-    let value = if index < self.split_ratios.length() {
-      self.split_ratios[index]
-    } else {
-      even
-    }
+    let value = if index < source.length() { source[index] } else { even }
     shares.push(value.max(floor))
   }
   let mut total = 0.0
@@ -453,7 +460,27 @@ pub fn LayoutState::clamp(self : LayoutState) -> LayoutState {
     self.groups
   }
   let active = self.active_group.max(0).min(groups.length() - 1)
-  let staged = { ..self, groups, active_group: active, }
+  // A loaded layout can reference a group that no longer exists or carry a
+  // stale terminal pane. Rebuild from the group list only when the tree no
+  // longer describes exactly those groups; otherwise keep its arrangement.
+  let panes = if self.panes.documents_valid(groups.length()) {
+    // A loaded v2 layout still carries per-column shares. Apply them to the
+    // migrated simple row before `split_ratios` is normalized below.
+    ignore(self.panes.apply_row_ratios(self.split_ratios))
+    self.panes
+  } else {
+    PaneTree::from_groups(groups.length(), self.split_ratios)
+  }
+  panes.normalize_all()
+  let active_pane = if panes.valid_leaf(self.active_pane) {
+    self.active_pane
+  } else {
+    match panes.find_document(active) {
+      Some(id) => id
+      None => panes.first_document().unwrap_or(panes.root)
+    }
+  }
+  let staged = { ..self, groups, active_group: active, panes, active_pane, }
   {
     ..staged,
     left_width: clamp(self.left_width, 180.0, 480.0),
@@ -481,40 +508,11 @@ pub fn LayoutState::set_active_view(
 }
 
 ///|
-/// Split the active editor group, copying its active tab into a new column
-/// inserted just to its right. Up to `MAX_GROUPS` columns are supported.
+/// Split the active pane to the right, copying its document into a new group.
+/// Directional variants live in `pane_layout.mbt`; this keeps the original
+/// command and its shortcuts working.
 pub fn LayoutState::split(self : LayoutState) -> LayoutState {
-  let count = self.groups.length()
-  if count >= MAX_GROUPS {
-    return self
-  }
-  let source_index = self.active_group.max(0).min(count - 1)
-  let source = self.groups[source_index]
-  let group = EditorGroupState::new()
-  match source.active_tab() {
-    Some(tab) => group.open(tab.path, tab.view, false)
-    None => ()
-  }
-  let groups : Array[EditorGroupState] = []
-  for index, existing in self.groups {
-    groups.push(existing)
-    if index == source_index {
-      groups.push(group)
-    }
-  }
-  // The new column takes half of the source column's share, so the total
-  // width stays the same and only the existing neighbor panes reflow.
-  let shares = self.pane_shares()
-  let next_shares : Array[Double] = []
-  for index, share in shares {
-    if index == source_index {
-      next_shares.push(share / 2.0)
-      next_shares.push(share / 2.0)
-    } else {
-      next_shares.push(share)
-    }
-  }
-  { ..self, groups, split_ratios: next_shares, active_group: source_index + 1, }
+  self.split_direction(Right)
 }
 
 ///|
@@ -537,6 +535,13 @@ pub fn LayoutState::resize_split(
   let next = share.max(floor).min(limit)
   shares[boundary] = next
   shares[boundary + 1] = pair - next
+  // Keep the pane tree in step when it is still the classic row of document
+  // panes, so the renderer and the legacy seam agree on geometry.
+  match self.panes.root_split() {
+    Some((Row, children)) if children.length() >= 2 =>
+      self.panes.resize_seam(self.panes.root, boundary, next)
+    _ => ()
+  }
   { ..self, split_ratios: shares, }
 }
 
@@ -568,62 +573,11 @@ pub fn LayoutState::activate_group(
     return self
   }
   let clamped = index.max(0).min(self.groups.length() - 1)
-  { ..self, active_group: clamped, }
-}
-
-///|
-/// Close the active editor column, merging its tabs into the column on its
-/// left (or the right when the first column closes). Documents opened only in
-/// the closing pane stay reachable, and the freed width goes to the survivor.
-pub fn LayoutState::close_split(self : LayoutState) -> LayoutState {
-  let count = self.groups.length()
-  if count < 2 {
-    return self
+  let pane = match self.panes.find_document(clamped) {
+    Some(id) => id
+    None => self.active_pane
   }
-  let index = self.active_group.max(0).min(count - 1)
-  let target_index = if index == 0 { 1 } else { index - 1 }
-  let target = self.groups[target_index]
-  let active_path = match target.active_tab() {
-    Some(tab) => Some(tab.path)
-    None => None
-  }
-  for tab in self.groups[index].tabs {
-    target.open(tab.path, tab.view, tab.pinned)
-  }
-  match active_path {
-    Some(path) =>
-      match target.find(path) {
-        found if found >= 0 => target.active = found
-        _ => ()
-      }
-    None => ()
-  }
-  let shares = self.pane_shares()
-  let merged_share = shares[target_index] + shares[index]
-  let groups : Array[EditorGroupState] = []
-  let next_shares : Array[Double] = []
-  for cursor in 0..<count {
-    if cursor != index {
-      groups.push(self.groups[cursor])
-      next_shares.push(
-        if cursor == target_index {
-          merged_share
-        } else {
-          shares[cursor]
-        },
-      )
-    }
-  }
-  {
-    ..self,
-    groups,
-    split_ratios: next_shares,
-    active_group: if index == 0 {
-      0
-    } else {
-      index - 1
-    },
-  }
+  { ..self, active_group: clamped, active_pane: pane, }
 }
 
 ///|

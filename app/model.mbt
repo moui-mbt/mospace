@@ -48,6 +48,9 @@ pub(all) enum ResizeTarget {
   ResizeRight
   /// The seam between editor column `index` and column `index + 1`.
   ResizeSplit(Int32)
+  /// A seam inside the pane tree: the split node id and the child just before
+  /// the seam. Unlike `ResizeSplit`, this works for nested rows and columns.
+  ResizePane(Int32, Int32)
   /// The bottom terminal panel's top seam.
   ResizeTerminal
 }
@@ -261,6 +264,10 @@ pub(all) struct AppModel {
   mut code_scroll : Double
   mut code_sel_start : Int32
   mut code_sel_end : Int32
+  /// Matching-line count and 1-based position for the current code find, so
+  /// the viewer toolbar can show progress without rescanning the draft.
+  mut code_find_count : Int32
+  mut code_find_index : Int32
   mut note_sel_start : Int32
   mut note_sel_end : Int32
   mut ai_task : AiTask
@@ -299,6 +306,10 @@ pub(all) struct AppModel {
   /// Bottom terminal panel: open/hidden is a session-visible preference, the
   /// PTY itself lives in the terminal service.
   mut terminal_open : Bool
+  /// Pane id temporarily expanded to the whole editor area, or -1. Maximizing
+  /// is a view state, not a layout change: closing or splitting a pane clears
+  /// it rather than rewriting the user's arrangement.
+  mut maximized_pane : Int32
   mut terminal_running : Bool
   /// Id of the live PTY session, 0 when none. Output from another id belongs to
   /// a shell that is already gone and is ignored, so a restart can never mix
@@ -367,6 +378,8 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     code_scroll: 0.0,
     code_sel_start: -1,
     code_sel_end: -1,
+    code_find_count: 0,
+    code_find_index: 0,
     note_sel_start: -1,
     note_sel_end: -1,
     ai_task: Ask,
@@ -402,6 +415,7 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     workspace_config: @domain.WorkspaceConfig::default(),
     focus_mode: false,
     terminal_open: false,
+    maximized_pane: -1,
     terminal_running: false,
     terminal_session: 0,
     terminal_shell_label: "",

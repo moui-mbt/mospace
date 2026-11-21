@@ -12,7 +12,12 @@ pub(all) enum Msg {
   FileSaved(String, Result[@filesystem.SaveResult, String])
   CloseTabRequested(String)
   SplitRequested
+  SplitPane(@workbench.SplitDirection)
   CloseSplitRequested
+  ClosePaneRequested
+  FocusPane(Int32)
+  ToggleMaximizePane
+  MaximizePane(Int32)
   ToggleSidebar
   ToggleInspector
   ToggleFocusMode
@@ -125,6 +130,7 @@ pub(all) enum Msg {
   RecentSaved
   CodeFindChanged(String)
   CodeFindNext
+  CodeFindPrev
   CodeLineClicked(Int32)
   CodeCopySelectionRequested
   CodeExplainRequested
@@ -157,6 +163,66 @@ fn enqueue(model : AppModel, job : Job) -> Unit {
   if !queued {
     model.set_status("后台任务队列不可用，请稍后重试。", true)
   }
+}
+
+///|
+/// Move the code find highlight one matching line forward or backward, wrapping
+/// at either end. The selected range can be a single line or a click-drag
+/// range, so a line strictly beyond the range is used when the current
+/// highlight is not itself a match.
+fn code_find_step(
+  model : AppModel,
+  matches : Array[Int32],
+  step : Int32,
+) -> Unit {
+  let count = matches.length()
+  model.code_find_count = count
+  if count == 0 {
+    model.code_find_index = 0
+    return
+  }
+  let mut selected = if step > 0 { matches[0] } else { matches[count - 1] }
+  if step > 0 {
+    let mut found = false
+    for line in matches {
+      if line > model.code_sel_end {
+        selected = line
+        found = true
+        break
+      }
+    }
+    if !found {
+      selected = matches[0]
+    }
+  } else {
+    let mut found = false
+    for index in 0..<count {
+      let line = matches[count - 1 - index]
+      if line < model.code_sel_start {
+        selected = line
+        found = true
+        break
+      }
+    }
+    if !found {
+      selected = matches[count - 1]
+    }
+  }
+  model.code_sel_start = selected
+  model.code_sel_end = selected
+  let mut position = 1
+  for index, line in matches {
+    if line == selected {
+      position = index + 1
+      break
+    }
+  }
+  model.code_find_index = position
+  model.code_scroll = (selected - 4).max(0).to_double() * 20.0
+  model.set_status(
+    "代码匹配 " + position.to_string() + "/" + count.to_string() + " 行",
+    false,
+  )
 }
 
 ///|
@@ -798,6 +864,12 @@ fn resize_base_for(model : AppModel, target : ResizeTarget) -> Double {
         0.5
       }
     }
+    ResizePane(node, seam) =>
+      match model.layout.panes.node(node) {
+        Some(@workbench.Split(_, children)) if seam >= 0 &&
+          seam < children.length() => children[seam].ratio
+        _ => 0.5
+      }
     ResizeTerminal => model.terminal_height
     ResizeNone => 0.0
   }
@@ -817,6 +889,14 @@ fn apply_pane_resize(
     ResizeSplit(index) => {
       let delta = translation / model.resize_reference.max(1.0)
       model.layout = model.layout.resize_split(index, model.resize_base + delta)
+    }
+    ResizePane(node, seam) => {
+      let delta = translation / model.resize_reference.max(1.0)
+      model.layout = model.layout.resize_pane(
+        node,
+        seam,
+        model.resize_base + delta,
+      )
     }
     ResizeTerminal => {
       let height = (model.resize_base - translation).max(140.0).min(640.0)
@@ -1540,27 +1620,89 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     SplitRequested => {
-      // Splitting always adds a column next to the active one; closing is an
-      // explicit command so three- and four-column layouts stay reachable.
-      let before = model.layout.groups.length()
+      // The historical command splits to the right. Directional splits below
+      // use the same pane tree, so a later down-split can nest in a row.
+      let before = model.layout.panes.leaf_count()
       model.layout = model.layout.split()
-      if model.layout.groups.length() > before {
+      if model.layout.panes.leaf_count() > before {
         model.set_status(
-          "已拆分为 " + model.layout.groups.length().to_string() + " 栏。",
+          "已拆分为 " +
+          model.layout.panes.leaf_count().to_string() +
+          " 个分区。",
           false,
         )
       } else {
         model.set_status(
-          "最多支持 " + @workbench.MAX_GROUPS.to_string() + " 栏。",
+          "最多支持 " + @workbench.MAX_PANES.to_string() + " 个分区。",
           false,
         )
       }
+      model.maximized_pane = -1
+      (model, layout_effect(model, services))
+    }
+    SplitPane(direction) => {
+      let before = model.layout.panes.leaf_count()
+      model.layout = model.layout.split_direction(direction)
+      let label = match direction {
+        @workbench.Left => "左"
+        @workbench.Right => "右"
+        @workbench.Up => "上"
+        @workbench.Down => "下"
+      }
+      if model.layout.panes.leaf_count() > before {
+        model.set_status(
+          "已在当前分区" + label + "侧新建分区。",
+          false,
+        )
+      } else {
+        model.set_status(
+          "无法继续拆分（最多 " +
+          @workbench.MAX_PANES.to_string() +
+          " 个分区）。",
+          false,
+        )
+      }
+      model.maximized_pane = -1
       (model, layout_effect(model, services))
     }
     CloseSplitRequested => {
       model.layout = model.layout.close_split()
+      model.maximized_pane = -1
       model.set_status("已关闭当前分栏。", false)
       (model, layout_effect(model, services))
+    }
+    ClosePaneRequested => {
+      model.layout = model.layout.close_active_pane()
+      model.maximized_pane = -1
+      model.terminal_open = model.layout.has_terminal()
+      model.set_status("已关闭当前分区。", false)
+      (model, layout_effect(model, services))
+    }
+    FocusPane(pane_id) => {
+      model.layout = model.layout.focus_pane(pane_id)
+      model.terminal_open = model.layout.has_terminal()
+      (model, @moui.Effect::none())
+    }
+    ToggleMaximizePane => {
+      if model.maximized_pane >= 0 {
+        model.maximized_pane = -1
+        model.set_status("已恢复分区布局。", false)
+      } else if model.layout.panes.valid_leaf(model.layout.active_pane) {
+        model.maximized_pane = model.layout.active_pane
+        model.set_status("已最大化当前分区。", false)
+      }
+      (model, @moui.Effect::none())
+    }
+    MaximizePane(pane_id) => {
+      model.layout = model.layout.focus_pane(pane_id)
+      if model.maximized_pane == pane_id {
+        model.maximized_pane = -1
+        model.set_status("已恢复分区布局。", false)
+      } else if model.layout.panes.valid_leaf(pane_id) {
+        model.maximized_pane = pane_id
+        model.set_status("已最大化当前分区。", false)
+      }
+      (model, @moui.Effect::none())
     }
     ToggleSidebar => {
       if model.focus_mode {
@@ -1904,6 +2046,16 @@ pub fn update(
             )
           }
         }
+        ResizePane(node, seam) =>
+          match model.layout.panes.node(node) {
+            Some(@workbench.Split(_, children)) if seam >= 0 &&
+              seam + 1 < children.length() => {
+              let share = (children[seam].ratio + children[seam + 1].ratio) /
+                2.0
+              model.layout = model.layout.resize_pane(node, seam, share)
+            }
+            _ => ()
+          }
         ResizeTerminal => model.terminal_height = 220.0
         ResizeNone => ()
       }
@@ -2579,16 +2731,21 @@ pub fn update(
       match model.store.get(path) {
         Some(doc) if doc.kind is @domain.Code => {
           let matches = code_find_lines(doc.draft, query)
+          model.code_find_count = matches.length()
           if matches.length() > 0 {
             model.code_sel_start = matches[0]
             model.code_sel_end = matches[0]
+            model.code_find_index = 1
             model.code_scroll = (matches[0] - 4).max(0).to_double() * 20.0
             model.set_status(
               "代码匹配 " + matches.length().to_string() + " 行",
               false,
             )
-          } else if query != "" {
-            model.set_status("代码中未找到匹配。", false)
+          } else {
+            model.code_find_index = 0
+            if query != "" {
+              model.set_status("代码中未找到匹配。", false)
+            }
           }
         }
         _ => ()
@@ -2600,18 +2757,18 @@ pub fn update(
       match model.store.get(path) {
         Some(doc) if doc.kind is @domain.Code => {
           let matches = code_find_lines(doc.draft, model.code_query)
-          if matches.length() > 0 {
-            let mut next = matches[0]
-            for line in matches {
-              if line > model.code_sel_end {
-                next = line
-                break
-              }
-            }
-            model.code_sel_start = next
-            model.code_sel_end = next
-            model.code_scroll = (next - 4).max(0).to_double() * 20.0
-          }
+          code_find_step(model, matches, 1)
+        }
+        _ => ()
+      }
+      (model, @moui.Effect::none())
+    }
+    CodeFindPrev => {
+      let path = model.active_path()
+      match model.store.get(path) {
+        Some(doc) if doc.kind is @domain.Code => {
+          let matches = code_find_lines(doc.draft, model.code_query)
+          code_find_step(model, matches, -1)
         }
         _ => ()
       }
@@ -2834,6 +2991,8 @@ pub fn update(
           match @workbench.layout_from_json_string(text) {
             Some(layout) => {
               model.layout = layout
+              model.maximized_pane = -1
+              model.terminal_open = layout.has_terminal()
               model.inspector_tab = InspectorTab::Outline
             }
             None => ()
@@ -2916,21 +3075,30 @@ pub fn update(
     }
     RecentSaved => (model, @moui.Effect::none())
     TerminalToggle => {
-      // One surface at a time: opening the panel from the settings sheet
-      // dismisses the sheet instead of hiding the panel behind it.
+      // The terminal is a pane in the same tree as documents, so toggling it
+      // docks beside them instead of opening a separate bottom strip.
       model.settings_open = false
-      if model.terminal_open {
-        model.terminal_open = false
-      } else {
-        model.terminal_open = true
-        if model.terminal_session == 0 {
-          start_terminal_session(model)
-        }
+      let had_terminal = model.layout.has_terminal()
+      model.layout = model.layout.toggle_terminal()
+      model.terminal_open = model.layout.has_terminal()
+      if !model.layout.panes.valid_leaf(model.maximized_pane) {
+        model.maximized_pane = -1
+      }
+      if model.terminal_open && model.terminal_session == 0 {
+        start_terminal_session(model)
+      }
+      if model.terminal_open && !had_terminal {
+        model.set_status("终端分区已打开。", false)
+      } else if !model.terminal_open && had_terminal {
+        model.set_status("终端分区已关闭。", false)
+      } else if model.terminal_open {
+        model.set_status("已定位到终端分区。", false)
       }
       (model, terminal_poll_effect(model))
     }
     TerminalStartRequested => {
       model.settings_open = false
+      model.layout = model.layout.open_terminal()
       model.terminal_open = true
       if model.terminal_session != 0 {
         model.set_status(

@@ -280,40 +280,30 @@ fn short_label(text : String, limit : Int32) -> String {
 }
 
 ///|
-/// MoUI sizes a button as `max(width, glyph advance + control_padding_x * 2)`,
-/// and the desktop theme keeps `control_padding_x` at 12pt. A glyph-only button
-/// therefore never reaches the requested 26–30pt slot: ☰ ▦ ▤ ＋ measure about
-/// 33pt and ‹ › about 30pt. Reserving the width argument instead of the measured
-/// box is what pushed the file-view and inspector toggles past their rows and
-/// clipped their right edge at the card border.
+/// Reserved width for a square icon slot in the tab strip and sidebar header.
+/// Every consumer draws the same 34pt box, so a row of icon controls never
+/// drifts past the card edge when a label would otherwise make MoUI measure a
+/// wider button than its declared slot.
 const ICON_SLOT_WIDTH : Double = 34.0
 
 ///|
 fn file_view_toggle(model : AppModel) -> @core.View[Msg] {
   let grid = model.file_view_mode is Grid
-  @views.button(
+  icon_button(
+    model,
     if grid {
-      "☰"
+      "list"
     } else {
-      "▦"
+      "grid-3x3"
     },
-    on_click=SetFileViewMode(
-      if grid {
-        FileViewMode::List
-      } else {
-        FileViewMode::Grid
-      },
-    ),
-    variant=Ghost,
-    style=quiet_button_style(),
-    width=ICON_SLOT_WIDTH,
-    height=26.0,
-  ).accessibility_label(
+    SetFileViewMode(if grid { FileViewMode::List } else { FileViewMode::Grid }),
     if grid {
       "切换文件列表视图"
     } else {
       "切换文件图标视图"
     },
+    ICON_SLOT_WIDTH,
+    26.0,
   )
 }
 
@@ -344,13 +334,15 @@ fn file_grid_panel(
   }
   let header = @views.row(
     [
-      @views.button(
-        "‹",
-        on_click=GridFolderUp,
-        variant=Outline,
-        width=26.0,
-        height=26.0,
-      ).disabled(disabled=folder == ""),
+      icon_button(
+        model,
+        "chevron-left",
+        GridFolderUp,
+        "返回上一级目录",
+        26.0,
+        26.0,
+        enabled=folder != "",
+      ),
       @views.text(
         folder_label,
         role=Caption,
@@ -602,22 +594,22 @@ fn sidebar(
       .font(ui_font(12.5))
       .foreground(ui_text()),
       @views.spacer(min_length=4.0, weight=1.0),
-      @views.button(
-        "导入",
-        on_click=ImportFileRequested,
-        variant=Ghost,
-        style=quiet_button_style(),
-        width=40.0,
-        height=26.0,
+      icon_button(
+        model,
+        "download",
+        ImportFileRequested,
+        "导入文件",
+        28.0,
+        26.0,
       ),
-      @views.button(
-        "⟳",
-        on_click=RefreshRequested,
-        variant=Ghost,
-        style=quiet_button_style(),
-        width=26.0,
-        height=26.0,
-      ).accessibility_label("刷新工作空间"),
+      icon_button(
+        model,
+        "refresh-cw",
+        RefreshRequested,
+        "刷新工作空间",
+        28.0,
+        26.0,
+      ),
     ],
     spacing=2.0,
     align=Center,
@@ -753,6 +745,79 @@ fn sidebar(
 }
 
 ///|
+/// A square icon control for titlebar, tab strips and the terminal header.
+/// Lucide vectors hold their weight at 14–18pt far better than text glyphs,
+/// and a real hover wash makes icon-only chrome feel clickable rather than
+/// decorative. The accessibility label carries the full verb.
+fn icon_button(
+  model : AppModel,
+  icon : String,
+  message : Msg,
+  label : String,
+  width : Double,
+  height : Double,
+  enabled~ : Bool = true,
+) -> @core.View[Msg] {
+  let key = "icon:" + label
+  let hovered = model.hover_key == key
+  let glyph = @views.lucide_icon(
+    icon,
+    size=(height - 8.0).max(12.0),
+    color=if hovered { ui_text() } else { ui_muted() },
+    label~,
+  )
+  let view = @views.container(
+      glyph,
+      width~,
+      height~,
+      background=if hovered { ui_hover() } else { ui_transparent() },
+      corner_radius=6.0,
+      padding=0.0,
+    )
+    .on_tap(message)
+    .on_hover(inside => RowHover(key, inside))
+    .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+    .accessibility_label(label)
+  if enabled {
+    view
+  } else {
+    view.disabled(disabled=true)
+  }
+}
+
+///|
+/// Selected variant of `icon_button`: accent glyph on a soft accent wash.
+fn icon_button_active(
+  model : AppModel,
+  icon : String,
+  message : Msg,
+  label : String,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let key = "icon:" + label
+  let hovered = model.hover_key == key
+  let glyph = @views.lucide_icon(
+    icon,
+    size=(height - 8.0).max(12.0),
+    color=ui_accent(),
+    label~,
+  )
+  @views.container(
+    glyph,
+    width~,
+    height~,
+    background=if hovered { ui_accent_soft_hover() } else { ui_accent_soft() },
+    corner_radius=6.0,
+    padding=0.0,
+  )
+  .on_tap(message)
+  .on_hover(inside => RowHover(key, inside))
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+  .accessibility_label(label)
+}
+
+///|
 /// One activity-rail destination: a crisp 20pt Lucide glyph in a roomy 38pt
 /// hit target, with a leading accent mark for the current location. Vector
 /// icons replace the old text glyphs (`⌂`, `◫`, `▤`), whose font rendering was
@@ -860,11 +925,31 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           SplitRequested,
           model.layout.groups.length() > 1,
           if model.layout.groups.length() < @workbench.MAX_GROUPS {
-            "新增分栏（最多 " +
-            @workbench.MAX_GROUPS.to_string() +
-            " 栏）"
+            "向右拆分当前分区"
           } else {
-            "已达最大分栏数"
+            "已达最大分区数"
+          },
+        ),
+        rail_item(
+          model,
+          "table",
+          SplitPane(@workbench.Down),
+          model.layout.panes.leaf_count() > 1,
+          "向下拆分当前分区",
+        ),
+        rail_item(
+          model,
+          if model.maximized_pane >= 0 {
+            "minimize"
+          } else {
+            "maximize"
+          },
+          ToggleMaximizePane,
+          model.maximized_pane >= 0,
+          if model.maximized_pane >= 0 {
+            "还原分区布局"
+          } else {
+            "最大化当前分区（终端可作为主分区）"
           },
         ),
         rail_item(
@@ -929,14 +1014,25 @@ fn tab_strip(
   } else {
     "显示检查器"
   }
-  let toggle_button = @views.button(
-    "▤",
-    on_click=ToggleInspector,
-    variant=Ghost,
-    style=quiet_button_style(),
-    width=ICON_SLOT_WIDTH,
-    height=28.0,
-  ).accessibility_label(toggle_label)
+  let toggle_button = if model.layout.show_right {
+    icon_button_active(
+      model,
+      "panel-right",
+      ToggleInspector,
+      toggle_label,
+      ICON_SLOT_WIDTH,
+      28.0,
+    )
+  } else {
+    icon_button(
+      model,
+      "panel-right",
+      ToggleInspector,
+      toggle_label,
+      ICON_SLOT_WIDTH,
+      28.0,
+    )
+  }
   let toggle_width = if show_toggle { ICON_SLOT_WIDTH } else { 0.0 }
   if tab_count == 0 {
     let empty_items : Array[@core.View[Msg]] = [
@@ -962,7 +1058,7 @@ fn tab_strip(
       height=40.0,
       background=strip_background,
       padding=4.0,
-    )
+    ).on_tap(FocusGroup(group_index))
   }
   let active_index = group.active.max(0).min(tab_count - 1)
   let add_width = ICON_SLOT_WIDTH
@@ -1010,14 +1106,14 @@ fn tab_strip(
   let tabs : Array[@core.View[Msg]] = []
   if start > 0 {
     tabs.push(
-      @views.button(
-        "‹",
-        on_click=PrevTabRequested,
-        variant=Ghost,
-        style=quiet_button_style(),
-        width=30.0,
-        height=28.0,
-      ).accessibility_label("上一组标签"),
+      icon_button(
+        model,
+        "chevron-left",
+        PrevTabRequested,
+        "上一组标签",
+        30.0,
+        28.0,
+      ),
     )
   }
   for offset in 0..<visible_count {
@@ -1087,16 +1183,18 @@ fn tab_strip(
         )
         .font(if reading { ui_font(9.0) } else { mono_font(8.5) })
         .foreground(marker_color),
-        @views.text(
-          "×",
-          role=Caption,
+        @views.container(
+          @views.lucide_icon(
+            "x",
+            size=10.0,
+            color=if active { ui_muted() } else { ui_faint() },
+            label="关闭标签",
+          ),
           width=14.0,
           height=20.0,
-          align=TextCenter,
-        )
-        .font(ui_font(12.0))
-        .foreground(if active { ui_muted() } else { ui_faint() })
-        .on_tap(CloseTabRequested(tab.path)),
+          background=ui_transparent(),
+          padding=0.0,
+        ).on_tap(CloseTabRequested(tab.path)),
       ],
       spacing=1.5,
       align=Center,
@@ -1150,28 +1248,28 @@ fn tab_strip(
   }
   if end < tab_count {
     tabs.push(
-      @views.button(
-        "›",
-        on_click=NextTabRequested,
-        variant=Ghost,
-        style=quiet_button_style(),
-        width=30.0,
-        height=28.0,
-      ).accessibility_label("下一组标签"),
+      icon_button(
+        model,
+        "chevron-right",
+        NextTabRequested,
+        "下一组标签",
+        30.0,
+        28.0,
+      ),
     )
   }
   // Keep the add/toggle cluster pinned to the right edge: slack belongs to the
   // gap between the last tab and the controls, never to the trailing buttons.
   tabs.push(@views.spacer(min_length=0.0, weight=1.0))
   tabs.push(
-    @views.button(
-      "＋",
-      on_click=NewNoteRequested,
-      variant=Ghost,
-      style=quiet_button_style(),
-      width=add_width,
-      height=28.0,
-    ).accessibility_label("新建笔记"),
+    icon_button(
+      model,
+      "plus",
+      NewNoteRequested,
+      "新建笔记",
+      add_width,
+      28.0,
+    ),
   )
   if show_toggle {
     tabs.push(toggle_button)
@@ -1185,7 +1283,7 @@ fn tab_strip(
     height=40.0,
     background=strip_background,
     padding=4.0,
-  )
+  ).on_tap(FocusGroup(group_index))
 }
 
 ///|
@@ -1213,6 +1311,50 @@ fn token_color(token : @moui_richtext.CodeHighlightToken) -> @core.Color {
     CodeAnnotation => rgb(160, 82, 45)
     CodeEscape => rgb(190, 130, 40)
     CodePlain => ui_text()
+  }
+}
+
+///|
+/// Tokenized lines for at most a few recently viewed sources. Scrolling,
+/// selecting, find navigation and resizing a pane all rebuild the viewer; the
+/// highlight pass over a large file is far more expensive than the digest
+/// that tells us the draft has not changed. The cache is process-local and
+/// bounded, so opening many files cannot retain every tokenized draft.
+priv struct CodeCacheEntry {
+  digest : UInt64
+  lines : Array[CodeLine]
+}
+
+///|
+const CODE_CACHE_LIMIT : Int32 = 4
+
+///|
+let code_line_cache : Ref[Map[String, CodeCacheEntry]] = Ref(Map([]))
+
+///|
+fn code_cache_digest(source : String) -> UInt64 {
+  let mut hash = 0xcbf29ce484222325UL
+  hash = (hash ^ source.length().to_uint64()) * 0x100000001b3UL
+  for character in source {
+    hash = (hash ^ character.to_int().to_uint64()) * 0x100000001b3UL
+  }
+  hash
+}
+
+///|
+fn cached_code_lines(path : String, source : String) -> Array[CodeLine] {
+  let digest = code_cache_digest(source)
+  let cache = code_line_cache.val
+  match cache.get(path) {
+    Some(entry) if entry.digest == digest => entry.lines
+    _ => {
+      let lines = code_lines(path, source)
+      if cache.length() >= CODE_CACHE_LIMIT && cache.get(path) is None {
+        cache.clear()
+      }
+      cache.set(path, { digest, lines, })
+      lines
+    }
   }
 }
 
@@ -1257,7 +1399,7 @@ fn code_line_view(
   let runs : Array[@core.View[Msg]] = []
   for run in line.runs {
     runs.push(
-      @views.text(run.text, role=Body, width=0.0, height=19.0)
+      @views.text(run.text, role=Body, width=0.0, height=19.0, align=TextStart)
       .font(mono_font(12.5))
       .foreground(run.color),
     )
@@ -1274,7 +1416,7 @@ fn code_line_view(
         )
         .font(mono_font(11.0))
         .foreground(if selected { ui_accent() } else { ui_faint() }),
-        @views.row(runs, spacing=0.0).frame(
+        @views.row(runs, spacing=0.0, justify=@style.Start).frame(
           width=(width - 60.0).max(120.0),
           height=19.0,
         ),
@@ -1296,7 +1438,7 @@ fn code_viewer(
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
-  let lines = code_lines(doc.path, doc.draft)
+  let lines = cached_code_lines(doc.path, doc.draft)
   let low = if model.code_sel_start >= 1 { model.code_sel_start } else { -1 }
   let high = if model.code_sel_end >= low { model.code_sel_end } else { low }
   let list = @views.virtual_list(
@@ -1312,9 +1454,10 @@ fn code_viewer(
     offset=@core.Point::new(x=0.0, y=model.code_scroll),
     on_scroll=offset => CodeScrolled(offset.y),
   )
-  // The 编辑 entry point lives in the header, so the toolbar needs room for
-  // one more button before it starts dropping the search cluster.
-  let compact = width < 780.0
+  // Icon controls make the full find cluster fit a normal editor pane. Only a
+  // narrow split (under 560pt) drops search and selection copying, keeping the
+  // path, edit and copy-all actions on one row.
+  let compact = width < 560.0
   let header_items : Array[@core.View[Msg]] = [
     @views.text(
       doc.path,
@@ -1337,33 +1480,50 @@ fn code_viewer(
       ),
     )
     header_items.push(
-      @views.button(
-        "上",
-        on_click=CodeFindNext,
-        variant=Outline,
-        width=34.0,
-        height=28.0,
+      icon_button(
+        model,
+        "chevron-up",
+        CodeFindPrev,
+        "上一个匹配",
+        28.0,
+        28.0,
       ),
     )
     header_items.push(
-      @views.button(
-        "复制选中",
-        on_click=CodeCopySelectionRequested,
-        variant=Outline,
-        width=78.0,
-        height=28.0,
+      icon_button(
+        model,
+        "chevron-down",
+        CodeFindNext,
+        "下一个匹配",
+        28.0,
+        28.0,
+      ),
+    )
+    if model.code_find_count > 0 {
+      header_items.push(
+        label(
+          model.code_find_index.to_string() +
+          "/" +
+          model.code_find_count.to_string(),
+          10.5,
+          ui_faint(),
+        ),
+      )
+    }
+    header_items.push(
+      icon_button(
+        model,
+        "copy",
+        CodeCopySelectionRequested,
+        "复制选中行",
+        28.0,
+        28.0,
       ),
     )
   }
   if !is_remote_path(doc.path) {
     header_items.push(
-      @views.button(
-        "编辑",
-        on_click=ToggleCodeMode,
-        variant=Tonal,
-        width=56.0,
-        height=28.0,
-      ),
+      icon_button(model, "pencil", ToggleCodeMode, "编辑代码", 28.0, 28.0),
     )
   } else {
     header_items.push(
@@ -1379,12 +1539,13 @@ fn code_viewer(
     )
   }
   header_items.push(
-    @views.button(
+    icon_button(
+      model,
+      "copy",
+      ClipboardWriteRequested(doc.draft),
       "复制全文",
-      on_click=ClipboardWriteRequested(doc.draft),
-      variant=Outline,
-      width=if compact { 70.0 } else { 78.0 },
-      height=28.0,
+      28.0,
+      28.0,
     ),
   )
   let header = @views.row(
@@ -1420,6 +1581,7 @@ fn code_viewer(
 /// each keystroke round-trips through `DraftChanged` and the same dirty/save
 /// path that notes use. ⌘S writes the draft back to the original file.
 fn code_editor(
+  model : AppModel,
   doc : @workbench.OpenDocument,
   width : Double,
   height : Double,
@@ -1461,22 +1623,17 @@ fn code_editor(
   }
   toolbar_items.push(@views.spacer(min_length=4.0, weight=1.0))
   toolbar_items.push(
-    @views.button(
-      "保存",
-      on_click=SaveRequested(doc.path),
-      variant=Tonal,
-      width=56.0,
-      height=28.0,
+    icon_button(
+      model,
+      "save",
+      SaveRequested(doc.path),
+      "保存代码",
+      28.0,
+      28.0,
     ),
   )
   toolbar_items.push(
-    @views.button(
-      "预览",
-      on_click=ToggleCodeMode,
-      variant=Outline,
-      width=56.0,
-      height=28.0,
-    ),
+    icon_button(model, "eye", ToggleCodeMode, "代码预览", 28.0, 28.0),
   )
   let toolbar = @views.row(
     toolbar_items,
@@ -1583,15 +1740,12 @@ fn note_editor(
   // card edge and clipped it, so below 206pt the header stacks: the name keeps
   // a full row and the mode buttons move to a second row under it.
   let narrow = note_header_stacks(inner_width)
-  let dense = width < 430.0
   let dirty = doc.is_dirty()
-  // A stacked header only has 154pt for controls, and a MoUI button cannot be
-  // thinner than its label plus 24pt of control padding, so the undo pair is
-  // dropped there (⌘Z still works) and the two mode buttons stay readable.
-  let show_undo = !read_mode && !narrow
-  let undo_width = if dense { 32.0 } else if compact { 44.0 } else { 46.0 }
-  // 阅读/源码 need two CJK glyphs at 11.5pt: 48pt clears the 47.5pt hug.
-  let mode_width = if compact { 48.0 } else { 50.0 }
+  // Four 28pt controls and three 4pt gaps fit a stacked 154pt header. Only a
+  // pane narrower than 140pt drops undo/redo (⌘Z/⌘⇧Z still work).
+  let show_undo = !read_mode && inner_width >= 140.0
+  let undo_width = 28.0
+  let mode_width = 28.0
   let control_width = (if show_undo { 2.0 * undo_width } else { 0.0 }) +
     2.0 * mode_width
   // Path, dirty dot, flexible spacer, undo pair and two mode buttons; every
@@ -1644,24 +1798,24 @@ fn note_editor(
       ),
     )
     control_items.push(
-      @views.button(
-        "‹",
-        on_click=NoteFindPrev,
-        variant=Ghost,
-        style=quiet_button_style(),
-        width=26.0,
-        height=28.0,
-      ).accessibility_label("上一个匹配"),
+      icon_button(
+        model,
+        "chevron-left",
+        NoteFindPrev,
+        "上一个匹配",
+        26.0,
+        28.0,
+      ),
     )
     control_items.push(
-      @views.button(
-        "›",
-        on_click=NoteFindNext,
-        variant=Ghost,
-        style=quiet_button_style(),
-        width=26.0,
-        height=28.0,
-      ).accessibility_label("下一个匹配"),
+      icon_button(
+        model,
+        "chevron-right",
+        NoteFindNext,
+        "下一个匹配",
+        26.0,
+        28.0,
+      ),
     )
     control_items.push(label(matches, 10.5, ui_faint()))
   }
@@ -1670,11 +1824,7 @@ fn note_editor(
   if show_undo {
     control_items.push(
       @views.button(
-        if dense {
-          "↶"
-        } else {
-          "撤销"
-        },
+        "↶",
         on_click=UndoRequested,
         variant=Ghost,
         style=quiet_button_style(),
@@ -1684,11 +1834,7 @@ fn note_editor(
     )
     control_items.push(
       @views.button(
-        if dense {
-          "↷"
-        } else {
-          "重做"
-        },
+        "↷",
         on_click=RedoRequested,
         variant=Ghost,
         style=quiet_button_style(),
@@ -1698,42 +1844,46 @@ fn note_editor(
     )
   }
   control_items.push(
-    @views.button(
-      if read_mode {
-        "编辑"
-      } else {
-        "阅读"
-      },
-      on_click=ToggleReadMode,
-      variant=if read_mode { Tonal } else { Ghost },
-      style=if read_mode { rail_active_style() } else { quiet_button_style() },
-      width=mode_width,
-      height=28.0,
-    ).accessibility_label(
-      if read_mode {
-        "返回编辑模式"
-      } else {
-        "进入阅读模式"
-      },
-    ),
+    if read_mode {
+      icon_button_active(
+        model,
+        "eye",
+        ToggleReadMode,
+        "返回编辑模式",
+        mode_width,
+        28.0,
+      )
+    } else {
+      icon_button(
+        model,
+        "eye",
+        ToggleReadMode,
+        "进入阅读模式",
+        mode_width,
+        28.0,
+      )
+    },
   )
   control_items.push(
-    @views.button(
-      if model.note_source_mode {
-        "预览"
-      } else {
-        "源码"
-      },
-      on_click=ToggleSourceMode,
-      variant=if model.note_source_mode { Tonal } else { Ghost },
-      style=if model.note_source_mode {
-        rail_active_style()
-      } else {
-        quiet_button_style()
-      },
-      width=mode_width,
-      height=28.0,
-    ),
+    if model.note_source_mode {
+      icon_button_active(
+        model,
+        "file-text",
+        ToggleSourceMode,
+        "切换到预览",
+        mode_width,
+        28.0,
+      )
+    } else {
+      icon_button(
+        model,
+        "file-text",
+        ToggleSourceMode,
+        "切换到源码",
+        mode_width,
+        28.0,
+      )
+    },
   )
   // A single row keeps the name left and the controls right; once the content
   // box is narrower than that row the header stacks so nothing leaves the card.
@@ -1785,8 +1935,19 @@ fn note_editor(
   } else {
     inner_width.min(model.settings.reading_width)
   }
+  // Narrow split panes keep the same measure but use a smaller base size:
+  // a 30pt heading in a 154pt card wraps after six characters and makes the
+  // note look broken, while 12.5pt prose still reads comfortably.
+  let note_font_size = if body_width < 260.0 { 12.5 } else { 15.0 }
   let body = if read_mode {
-    markdown_pane(path, doc.draft, body_width, editor_height, "read:", 15.0)
+    markdown_pane(
+      path,
+      doc.draft,
+      body_width,
+      editor_height,
+      "read:",
+      note_font_size,
+    )
   } else {
     @moui_richtext.controlled_markdown_session_editor(
       session~,
@@ -1795,7 +1956,7 @@ fn note_editor(
       on_command_click=Some(offset => LinkAtOffsetClicked(path, offset)),
       placeholder="开始记录…",
       size=@core.Size::new(width=inner_width, height=editor_height),
-      font=ui_font(15.0),
+      font=ui_font(note_font_size),
       foreground=ui_text(),
       placeholder_color=ui_faint(),
       background=@core.Brush::solid(ui_surface()),
@@ -2010,7 +2171,7 @@ fn code_preview_line(line : CodeLine, width : Double) -> @core.View[Msg] {
   let runs : Array[@core.View[Msg]] = []
   for run in line.runs {
     runs.push(
-      @views.text(run.text, role=Body, width=0.0, height=19.0)
+      @views.text(run.text, role=Body, width=0.0, height=19.0, align=TextStart)
       .font(mono_font(12.5))
       .foreground(run.color),
     )
@@ -2027,7 +2188,7 @@ fn code_preview_line(line : CodeLine, width : Double) -> @core.View[Msg] {
         )
         .font(mono_font(11.0))
         .foreground(ui_faint()),
-        @views.row(runs, spacing=0.0).frame(
+        @views.row(runs, spacing=0.0, justify=@style.Start).frame(
           width=(width - 60.0).max(120.0),
           height=19.0,
         ),
@@ -2168,11 +2329,15 @@ fn read_only_pane(
       body_width,
       body_height,
       "preview:",
-      15.0,
+      if body_width < 240.0 {
+        12.5
+      } else {
+        15.0
+      },
       group=group_index,
     )
   } else if doc.kind is @domain.Code {
-    let lines = code_lines(path, doc.draft)
+    let lines = cached_code_lines(path, doc.draft)
     @views.virtual_list(
       lines,
       line => line.number.to_string(),
@@ -2351,35 +2516,174 @@ fn editor_card(
 }
 
 ///|
+/// A draggable seam between two children of one split. Row splits resize with
+/// horizontal drags and column splits with vertical drags, so the cursor and
+/// the translation axis follow the split axis instead of the window edge.
+fn pane_seam(
+  model : AppModel,
+  node_id : Int32,
+  seam : Int32,
+  axis : @workbench.PaneAxis,
+  reference : Double,
+  length : Double,
+) -> @core.View[Msg] {
+  let target = ResizeTarget::ResizePane(node_id, seam)
+  let active = model.hovered_resize == target || model.resize_target == target
+  match axis {
+    @workbench.Row =>
+      @views.container(
+        @views.container(
+          @views.empty(),
+          width=1.0,
+          height=length,
+          background=if active { ui_accent() } else { ui_border() },
+          padding=0.0,
+        ),
+        width=8.0,
+        height=length,
+        background=if active { ui_accent_soft() } else { ui_background() },
+        padding=0.0,
+      )
+      .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorColResize))
+      .on_hover(inside => PaneHover(target, inside))
+      .on_drag(event => {
+        PaneResize(target, event.phase, event.translation.x, reference)
+      })
+    @workbench.Column =>
+      @views.container(
+        @views.container(
+          @views.empty(),
+          width=length,
+          height=1.0,
+          background=if active { ui_accent() } else { ui_border() },
+          padding=0.0,
+        ),
+        width=length,
+        height=8.0,
+        background=if active { ui_accent_soft() } else { ui_background() },
+        padding=0.0,
+      )
+      .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorRowResize))
+      .on_hover(inside => PaneHover(target, inside))
+      .on_drag(event => {
+        PaneResize(target, event.phase, event.translation.y, reference)
+      })
+  }
+}
+
+///|
+/// Render one split as a row or column of child panes with seams. Children get
+/// exact frame sizes from normalized shares; the seam is an 8pt hit target,
+/// not a 1px line, so nesting stays easy to grab on a trackpad.
+fn pane_split_view(
+  model : AppModel,
+  node_id : Int32,
+  axis : @workbench.PaneAxis,
+  children : Array[@workbench.PaneChild],
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  if children.length() == 0 {
+    return @views.empty().frame(width~, height~)
+  }
+  let seam = 8.0
+  let count = children.length()
+  let along = if axis is @workbench.Row {
+    (width - seam * (count - 1).to_double()).max(120.0)
+  } else {
+    (height - seam * (count - 1).to_double()).max(120.0)
+  }
+  let shares = model.layout.panes.child_shares(node_id)
+  let items : Array[@core.View[Msg]] = []
+  for index, child in children {
+    if index > 0 {
+      items.push(
+        pane_seam(
+          model,
+          node_id,
+          index - 1,
+          axis,
+          along,
+          if axis is @workbench.Row {
+            height
+          } else {
+            width
+          },
+        ),
+      )
+    }
+    let share = if index < shares.length() { shares[index] } else { 0.0 }
+    if axis is @workbench.Row {
+      items.push(
+        pane_tree_view(model, child.node, along * share, height).frame(
+          width=along * share,
+          height~,
+        ),
+      )
+    } else {
+      items.push(
+        pane_tree_view(model, child.node, width, along * share).frame(
+          width~,
+          height=along * share,
+        ),
+      )
+    }
+  }
+  match axis {
+    @workbench.Row =>
+      @views.row(items, spacing=0.0, align=@style.Stretch).expanded()
+    @workbench.Column => @views.column(items, spacing=0.0).expanded()
+  }
+}
+
+///|
+fn pane_leaf_view(
+  model : AppModel,
+  pane_id : Int32,
+  kind : @workbench.PaneKind,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  match kind {
+    @workbench.Document(group_index) =>
+      if group_index < 0 || group_index >= model.layout.groups.length() {
+        @views.empty().frame(width~, height~)
+      } else {
+        editor_card(model, group_index, width, height)
+      }
+    @workbench.Terminal => terminal_pane(model, pane_id, width, height)
+  }
+}
+
+///|
+fn pane_tree_view(
+  model : AppModel,
+  node_id : Int32,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  match model.layout.panes.node(node_id) {
+    Some(@workbench.Leaf(leaf)) =>
+      pane_leaf_view(model, node_id, leaf.kind, width, height)
+    Some(@workbench.Split(axis, children)) =>
+      pane_split_view(model, node_id, axis, children, width, height)
+    None => @views.empty().frame(width~, height~)
+  }
+}
+
+///|
 fn editor_workspace(
   model : AppModel,
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
-  let count = model.layout.groups.length()
-  if count < 2 {
-    editor_card(model, 0, width, height).expanded()
+  let panes = model.layout.panes
+  let focused = if panes.valid_leaf(model.maximized_pane) {
+    model.maximized_pane
   } else {
-    let gutter = 8.0
-    let available = (width - gutter * (count - 1).to_double()).max(200.0)
-    let shares = model.layout.pane_shares()
-    let cards : Array[@core.View[Msg]] = []
-    for index in 0..<count {
-      if index > 0 {
-        cards.push(
-          resize_handle(
-            model,
-            ResizeTarget::ResizeSplit(index - 1),
-            width,
-            height,
-          ),
-        )
-      }
-      let share = if index < shares.length() { shares[index] } else { 0.0 }
-      cards.push(editor_card(model, index, available * share, height))
-    }
-    @views.row(cards, spacing=0.0, align=@style.Stretch).expanded()
+    panes.root
   }
+  pane_tree_view(model, focused, width, height).expanded()
 }
 
 ///|
@@ -2408,7 +2712,7 @@ fn editor_area(
         note_editor(model, doc, width, height)
       } else if @domain.classify_path(path) is @domain.Code {
         if active_view is Some(@workbench.CodeEdit) {
-          code_editor(doc, width, height)
+          code_editor(model, doc, width, height)
         } else {
           code_viewer(model, doc, width, height)
         }
@@ -2446,26 +2750,24 @@ fn editor_area(
 ///|
 fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
   let path = model.active_path()
-  let back = @views.button(
-      "‹",
-      on_click=BackRequested,
-      variant=Ghost,
-      style=quiet_button_style(),
-      width=30.0,
-      height=28.0,
-    )
-    .disabled(disabled=!model.history.can_go_back())
-    .accessibility_label("后退")
-  let forward = @views.button(
-      "›",
-      on_click=ForwardRequested,
-      variant=Ghost,
-      style=quiet_button_style(),
-      width=30.0,
-      height=28.0,
-    )
-    .disabled(disabled=!model.history.can_go_forward())
-    .accessibility_label("前进")
+  let back = icon_button(
+    model,
+    "chevron-left",
+    BackRequested,
+    "后退",
+    30.0,
+    28.0,
+    enabled=model.history.can_go_back(),
+  )
+  let forward = icon_button(
+    model,
+    "chevron-right",
+    ForwardRequested,
+    "前进",
+    30.0,
+    28.0,
+    enabled=model.history.can_go_forward(),
+  )
   let nav_group = @views.container(
     @views.row([back, forward], spacing=0.0, align=Center),
     width=64.0,
@@ -2483,15 +2785,12 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
   let search = @views.container(
     @views.row(
       [
-        @views.text(
-          "⌕",
-          role=Caption,
-          width=16.0,
-          height=18.0,
-          align=TextCenter,
-        )
-        .font(ui_font(13.0))
-        .foreground(ui_faint()),
+        @views.lucide_icon(
+          "search",
+          size=14.0,
+          color=ui_faint(),
+          label="搜索",
+        ),
         @views.text(
           "搜索或跳转…",
           role=Caption,
@@ -2592,74 +2891,83 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           background=ui_border_soft(),
           padding=0.0,
         ),
-        @views.button(
-          if model.focus_mode {
-            "退出专注"
-          } else {
-            "专注"
-          },
-          on_click=ToggleFocusMode,
-          variant=if model.focus_mode { Outline } else { Ghost },
-          style=quiet_button_style(),
-          width=72.0,
-          height=30.0,
-        ).accessibility_label(
-          if model.focus_mode {
-            "退出专注模式"
-          } else {
-            "进入专注模式"
-          },
-        ),
-        @views.button(
-          "▤",
-          on_click=TerminalToggle,
-          variant=if model.terminal_open { Outline } else { Ghost },
-          style=quiet_button_style(),
-          width=32.0,
-          height=30.0,
-        ).accessibility_label("终端面板"),
-        @views.button(
-          "⇄",
-          on_click=RemoteToggle,
-          variant=if model.sidebar_tab is Remote &&
-            model.layout.show_left &&
-            !model.focus_mode {
-            Outline
-          } else {
-            Ghost
-          },
-          style=quiet_button_style(),
-          width=32.0,
-          height=30.0,
-        ).accessibility_label("远程文件夹"),
-        @views.button(
-          "⚙",
-          on_click=SettingsOpen,
-          variant=Ghost,
-          style=quiet_button_style(),
-          width=32.0,
-          height=30.0,
-        ).accessibility_label("设置"),
-        @views.button(
-          "新建",
-          on_click=NewNoteRequested,
-          variant=Tonal,
-          width=58.0,
-          height=30.0,
-        ),
-        @views.button(
+        if model.focus_mode {
+          icon_button_active(
+            model,
+            "maximize",
+            ToggleFocusMode,
+            "退出专注模式",
+            30.0,
+            30.0,
+          )
+        } else {
+          icon_button(
+            model,
+            "maximize",
+            ToggleFocusMode,
+            "进入专注模式",
+            30.0,
+            30.0,
+          )
+        },
+        if model.terminal_open {
+          icon_button_active(
+            model,
+            "terminal",
+            TerminalToggle,
+            "隐藏终端",
+            30.0,
+            30.0,
+          )
+        } else {
+          icon_button(
+            model,
+            "terminal",
+            TerminalToggle,
+            "打开终端",
+            30.0,
+            30.0,
+          )
+        },
+        if model.sidebar_tab is Remote &&
+          model.layout.show_left &&
+          !model.focus_mode {
+          icon_button_active(
+            model,
+            "globe",
+            RemoteToggle,
+            "远程文件夹",
+            30.0,
+            30.0,
+          )
+        } else {
+          icon_button(
+            model,
+            "globe",
+            RemoteToggle,
+            "远程文件夹",
+            30.0,
+            30.0,
+          )
+        },
+        icon_button(model, "settings", SettingsOpen, "设置", 30.0, 30.0),
+        icon_button(model, "plus", NewNoteRequested, "新建笔记", 30.0, 30.0),
+        icon_button(
+          model,
+          "save",
+          SaveRequested(path),
           "保存",
-          on_click=SaveRequested(path),
-          variant=Outline,
-          width=56.0,
-          height=30.0,
-        ).disabled(disabled=path == ""),
-        @views.button(
+          30.0,
+          30.0,
+          enabled=path != "",
+        ),
+        icon_button(
+          model,
+          "folder-open",
+          OpenFolderRequested,
           "打开目录",
-          on_click=OpenFolderRequested,
-          variant=Primary,
-          width=84.0,
-          height=30.0,
+          30.0,
+          30.0,
         ),
       ],
       spacing=8.0,
@@ -2849,18 +3157,9 @@ pub fn root(
   viewport_width : Double,
   viewport_height : Double,
 ) -> @core.View[Msg] {
-  let terminal_height = if model.terminal_open {
-    model.terminal_height
-  } else {
-    0.0
-  }
-  let terminal_seam = if model.terminal_open { 8.0 } else { 0.0 }
-  let main_height = (viewport_height -
-  48.0 -
-  26.0 -
-  2.0 -
-  terminal_height -
-  terminal_seam).max(240.0)
+  // The terminal is a pane inside the workspace tree now, so the window has no
+  // separate bottom strip: the status bar sits directly under the islands.
+  let main_height = (viewport_height - 48.0 - 26.0 - 2.0).max(240.0)
   let pad = 8.0
   let gutter = 8.0
   let focus = model.focus_mode
@@ -2947,12 +3246,6 @@ pub fn root(
     @views.divider(axis=Horizontal, color=ui_border(), inset=0.0),
     main,
   ]
-  if model.terminal_open {
-    content_children.push(terminal_resize_handle(model, viewport_width))
-    content_children.push(
-      terminal_panel(model, viewport_width, terminal_height),
-    )
-  }
   content_children.push(
     @views.divider(axis=Horizontal, color=ui_border(), inset=0.0),
   )

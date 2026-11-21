@@ -27,7 +27,7 @@ pub(all) enum Command {
     shell~ : String,
     cwd~ : String,
     cols~ : Int32,
-    rows~ : Int32
+    rows~ : Int32,
   )
   Write(id~ : Int32, bytes~ : Bytes)
   Resize(id~ : Int32, cols~ : Int32, rows~ : Int32)

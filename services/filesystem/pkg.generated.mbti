@@ -137,7 +137,7 @@ pub(all) enum LineEnding {
   CrLf
 }
 pub fn LineEnding::equal(Self, Self) -> Bool
-pub fn LineEnding::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
+pub fn LineEnding::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
 pub fn LineEnding::not_equal(Self, Self) -> Bool
 pub fn LineEnding::to_json(Self) -> @json.Json
 pub fn LineEnding::to_repr(Self) -> @debug.Repr
@@ -174,7 +174,7 @@ pub(all) enum TextEncoding {
   Utf8Bom
 }
 pub fn TextEncoding::equal(Self, Self) -> Bool
-pub fn TextEncoding::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
+pub fn TextEncoding::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
 pub fn TextEncoding::not_equal(Self, Self) -> Bool
 pub fn TextEncoding::to_json(Self) -> @json.Json
 pub fn TextEncoding::to_repr(Self) -> @debug.Repr

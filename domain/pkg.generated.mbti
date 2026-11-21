@@ -251,7 +251,7 @@ pub fn ResourceKind::to_repr(Self) -> @debug.Repr
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) struct Revision(UInt64)
 pub fn Revision::equal(Self, Self) -> Bool
-pub fn Revision::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
+pub fn Revision::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
 pub fn Revision::is_zero(Self) -> Bool
 pub fn Revision::not_equal(Self, Self) -> Bool
 pub fn Revision::to_json(Self) -> @json.Json

@@ -10,14 +10,14 @@ pub(all) enum Job {
     path~ : String,
     text~ : String,
     revision~ : @domain.Revision,
-    emit~ : (Msg) -> Unit
+    emit~ : (Msg) -> Unit,
   )
   Trash(root~ : String, path~ : String, stamp~ : String, emit~ : (Msg) -> Unit)
   ListTrash(root~ : String, emit~ : (Msg) -> Unit)
   RestoreTrash(
     root~ : String,
     entry~ : @filesystem.TrashEntry,
-    emit~ : (Msg) -> Unit
+    emit~ : (Msg) -> Unit,
   )
   EmptyTrash(root~ : String, emit~ : (Msg) -> Unit)
   Rename(
@@ -25,7 +25,7 @@ pub(all) enum Job {
     plan~ : @refactor.RenamePlan,
     index~ : @index.SearchIndex,
     operation_id~ : String,
-    emit~ : (Msg) -> Unit
+    emit~ : (Msg) -> Unit,
   )
   NewNote(root~ : String, path~ : String, text~ : String, emit~ : (Msg) -> Unit)
   LoadWorkspaceConfig(root~ : String, emit~ : (Msg) -> Unit)
@@ -34,7 +34,7 @@ pub(all) enum Job {
     config~ : @ai.ProviderConfig,
     messages~ : Array[@ai.ChatMessage],
     request_id~ : UInt64,
-    emit~ : (Msg) -> Unit
+    emit~ : (Msg) -> Unit,
   )
   /// Remote folder work runs here so the window never waits on ssh latency.
   RemoteList(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)

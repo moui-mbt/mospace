@@ -63,7 +63,7 @@ pub(all) enum Msg {
   CodeScrolled(Double)
   ToggleSourceMode
   ToggleReadMode
-  ToggleAiPanel
+  ToggleCodeMode
   ProviderEndpointChanged(String)
   ProviderModelChanged(String)
   ProviderKeyChanged(String)
@@ -73,6 +73,9 @@ pub(all) enum Msg {
   AppSettingsLoaded(String?)
   AppSettingsSaved
   SetNoteOpenMode(@domain.NoteOpenMode)
+  SetThemeMode(@domain.ThemeMode)
+  ThemeAccentChanged(String)
+  ThemeAccentReset
   ReadingWidthStep(Int32)
   TerminalShellChanged(String)
   TerminalFontStep(Int32)
@@ -88,8 +91,8 @@ pub(all) enum Msg {
   TerminalToggle
   TerminalStartRequested
   TerminalStopRequested
-  TerminalInputChanged(String)
-  TerminalSubmit
+  TerminalKey(@core.KeyboardEvent)
+  TerminalTextInput(String)
   TerminalInterrupt
   TerminalClear
   TerminalPoll
@@ -103,7 +106,6 @@ pub(all) enum Msg {
   RemoteOpenEntry(Int32)
   RemoteUpRequested
   RemoteFileLoaded(String, Result[String, String])
-  RemoteClose
   RenameChanged(String)
   RenameApplyRequested
   RenameApplied(Result[String, String])
@@ -264,6 +266,15 @@ fn app_settings_read_effect(
 }
 
 ///|
+/// Push the stored appearance into the runtime palette and repaint open notes.
+/// Views read palette accessors each frame, so this is all a mode/accent switch
+/// needs before the next render.
+fn apply_settings_theme(model : AppModel) -> Unit {
+  apply_theme(model.settings.theme)
+  refresh_note_palettes(model.note_sessions)
+}
+
+///|
 fn save_app_settings_effect(
   model : AppModel,
   services : @services.AppServices,
@@ -302,8 +313,85 @@ fn save_workspace_config_effect(model : AppModel) -> @moui.Effect[Msg] {
 /// matters for the shell's own layout (prompts, `ls` columns, pagers).
 fn terminal_rows_for(height : Double, font_size : Double) -> Int32 {
   let line_height = (font_size * 1.45).max(12.0)
-  let usable = (height - 96.0).max(80.0)
+  let usable = (height - 60.0).max(80.0)
   (usable / line_height).to_int().max(6)
+}
+
+///|
+/// Translate a focused-surface key event into the bytes a VT100 shell expects.
+/// Printable characters are deliberately *not* taken from `event.text`: the
+/// host delivers every typed character twice, once as a keyboard event and
+/// again as the IME commit (`TerminalTextInput`), so forwarding both echoes
+/// `ls` as `lsls`. Text input owns printable characters; this function only
+/// maps the keys a terminal treats as control codes. Meta combinations are app
+/// shortcuts, not terminal input, so they are left alone.
+fn terminal_key_bytes(event : @core.KeyboardEvent) -> String {
+  if !event.pressed || event.modifiers.meta {
+    return ""
+  }
+  if event.modifiers.control {
+    match terminal_control_key(event.key) {
+      Some(bytes) => return bytes
+      None => ()
+    }
+  }
+  match event.key {
+    "Enter" => "\r"
+    "Backspace" => "\u{7F}"
+    "Tab" => "\t"
+    "Escape" => "\u{1B}"
+    "ArrowUp" => "\u{1B}[A"
+    "ArrowDown" => "\u{1B}[B"
+    "ArrowRight" => "\u{1B}[C"
+    "ArrowLeft" => "\u{1B}[D"
+    "Home" => "\u{1B}[H"
+    "End" => "\u{1B}[F"
+    "PageUp" => "\u{1B}[5~"
+    "PageDown" => "\u{1B}[6~"
+    "Insert" => "\u{1B}[2~"
+    "Delete" => "\u{1B}[3~"
+    _ => ""
+  }
+}
+
+///|
+/// Ctrl+letter follows the ASCII `letter & 0x1F` convention (Ctrl+A is SOH,
+/// Ctrl+C is ETX). The handful of punctuation combinations that terminals use
+/// as aliases are mapped too; anything else with Control is not terminal input.
+fn terminal_control_key(key : String) -> String? {
+  if key.length() != 1 {
+    return None
+  }
+  match key.get_char(0) {
+    Some(c) => {
+      if c.is_ascii_alphabetic() {
+        return Some(
+          (c.to_ascii_lowercase().to_int() - 96).unsafe_to_char().to_string(),
+        )
+      }
+      match key {
+        "@" => Some("\u{0}")
+        "[" => Some("\u{1B}")
+        "\\" => Some("\u{1C}")
+        "]" => Some("\u{1D}")
+        "^" => Some("\u{1E}")
+        "_" => Some("\u{1F}")
+        _ => None
+      }
+    }
+    None => None
+  }
+}
+
+///|
+/// Only committed text is shell input. IME composition previews stay with the
+/// input method until `CompositionEnd` or `InsertText` confirms them.
+fn terminal_text_input(event : @core.TextInputEvent) -> String {
+  match event {
+    InsertText(text) => text
+    CompositionEnd(text) => text
+    _ => ""
+  }
 }
 
 ///|
@@ -332,7 +420,7 @@ fn terminal_poll_effect(model : AppModel) -> @moui.Effect[Msg] {
 /// applied verbatim: the scroll container does not clamp an offset to its
 /// content, so "go to the bottom" has to be computed here.
 fn terminal_transcript_height(panel_height : Double) -> Double {
-  (panel_height - 30.0 - 34.0 - 40.0).max(56.0)
+  (panel_height - 60.0).max(56.0)
 }
 
 ///|
@@ -702,7 +790,14 @@ fn resize_base_for(model : AppModel, target : ResizeTarget) -> Double {
   match target {
     ResizeLeft => model.layout.left_width
     ResizeRight => model.layout.right_width
-    ResizeSplit => model.layout.split_ratio
+    ResizeSplit(index) => {
+      let shares = model.layout.pane_shares()
+      if index >= 0 && index.to_int() < shares.length() {
+        shares[index.to_int()]
+      } else {
+        0.5
+      }
+    }
     ResizeTerminal => model.terminal_height
     ResizeNone => 0.0
   }
@@ -719,9 +814,9 @@ fn apply_pane_resize(
       model.layout = model.layout.resize_left(model.resize_base + translation)
     ResizeRight =>
       model.layout = model.layout.resize_right(model.resize_base - translation)
-    ResizeSplit => {
+    ResizeSplit(index) => {
       let delta = translation / model.resize_reference.max(1.0)
-      model.layout = model.layout.resize_split(model.resize_base + delta)
+      model.layout = model.layout.resize_split(index, model.resize_base + delta)
     }
     ResizeTerminal => {
       let height = (model.resize_base - translation).max(140.0).min(640.0)
@@ -1060,6 +1155,30 @@ fn apply_ai_answer(model : AppModel) -> Unit {
 }
 
 ///|
+/// Remote tabs are read-only previews of another machine: they never belong in
+/// the persisted layout, so a relaunch cannot restore a stale `ssh://` path.
+fn persistable_layout(model : AppModel) -> @workbench.LayoutState {
+  let groups : Array[@workbench.EditorGroupState] = []
+  for group in model.layout.groups {
+    let tabs : Array[@workbench.Tab] = []
+    let mut active = -1
+    for index, tab in group.tabs {
+      if !is_remote_path(tab.path) {
+        if index == group.active {
+          active = tabs.length()
+        }
+        tabs.push(tab)
+      }
+    }
+    if active < 0 {
+      active = tabs.length() - 1
+    }
+    groups.push({ tabs, active, })
+  }
+  { ..model.layout, groups, }
+}
+
+///|
 fn layout_effect(
   model : AppModel,
   services : @services.AppServices,
@@ -1068,7 +1187,7 @@ fn layout_effect(
   .settings()
   .write(
     "mospace:layout:" + model.root,
-    @workbench.layout_to_json_string(model.layout),
+    @workbench.layout_to_json_string(persistable_layout(model)),
   )
   .effect(map=_ => LayoutSaved)
 }
@@ -1369,7 +1488,15 @@ pub fn update(
       }
       (model, @moui.Effect::none())
     }
-    SaveRequested(path) => (model, save_file_effect(model, path))
+    SaveRequested(path) =>
+      if is_remote_path(path) {
+        model.set_status(
+          "远端文件为只读预览，未写入磁盘。", false,
+        )
+        (model, @moui.Effect::none())
+      } else {
+        (model, save_file_effect(model, path))
+      }
     FileSaved(path, result) => {
       match result {
         Ok(saved) => {
@@ -1395,6 +1522,15 @@ pub fn update(
       match model.store.close(path, false) {
         @workbench.Closed => {
           ignore(model.layout.forget_path(path))
+          if is_remote_path(path) {
+            let remaining : Array[String] = []
+            for remote_path in model.remote_docs {
+              if remote_path != path {
+                remaining.push(remote_path)
+              }
+            }
+            model.remote_docs = remaining
+          }
           model.set_status("已关闭 " + path, false)
         }
         @workbench.RefusedDirty =>
@@ -1404,19 +1540,26 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     SplitRequested => {
-      // The rail glyph is a toggle: once the workspace is split, the same
-      // button merges the panes again instead of being a dead end.
-      if model.layout.groups.length() > 1 {
-        model.layout = model.layout.close_split()
-        model.set_status("已关闭分栏。", false)
+      // Splitting always adds a column next to the active one; closing is an
+      // explicit command so three- and four-column layouts stay reachable.
+      let before = model.layout.groups.length()
+      model.layout = model.layout.split()
+      if model.layout.groups.length() > before {
+        model.set_status(
+          "已拆分为 " + model.layout.groups.length().to_string() + " 栏。",
+          false,
+        )
       } else {
-        model.layout = model.layout.split()
-        model.set_status("已拆分编辑区。", false)
+        model.set_status(
+          "最多支持 " + @workbench.MAX_GROUPS.to_string() + " 栏。",
+          false,
+        )
       }
       (model, layout_effect(model, services))
     }
     CloseSplitRequested => {
       model.layout = model.layout.close_split()
+      model.set_status("已关闭当前分栏。", false)
       (model, layout_effect(model, services))
     }
     ToggleSidebar => {
@@ -1679,11 +1822,7 @@ pub fn update(
         model.layout.show_right = true
         model.set_status("已显示检查器。", false)
       }
-      model.layout.show_ai = tab is Ai
       model.trash_confirm_empty = false
-      if tab is Ai && model.layout.right_width < 360.0 {
-        model.layout = model.layout.resize_right(380.0)
-      }
       let layout = layout_effect(model, services)
       if tab is Trash {
         let list = @moui.Effect::task(key="trash:list", start=emit => {
@@ -1755,7 +1894,16 @@ pub fn update(
       match target {
         ResizeLeft => model.layout = model.layout.resize_left(260.0)
         ResizeRight => model.layout = model.layout.resize_right(320.0)
-        ResizeSplit => model.layout = model.layout.resize_split(0.5)
+        ResizeSplit(index) => {
+          let shares = model.layout.pane_shares()
+          let boundary = index.to_int()
+          if boundary >= 0 && boundary + 1 < shares.length() {
+            model.layout = model.layout.resize_split(
+              index,
+              (shares[boundary] + shares[boundary + 1]) / 2.0,
+            )
+          }
+        }
         ResizeTerminal => model.terminal_height = 220.0
         ResizeNone => ()
       }
@@ -2032,7 +2180,10 @@ pub fn update(
       let group = model.layout.groups[model.layout.active_group]
       match group.active_tab() {
         Some(tab) =>
-          if !@domain.is_markdown_path(tab.path) {
+          if is_remote_path(tab.path) {
+            model.set_status("远端文件为只读预览。", false)
+            (model, @moui.Effect::none())
+          } else if !@domain.is_markdown_path(tab.path) {
             model.set_status(
               "阅读模式仅适用于 Markdown 笔记。", false,
             )
@@ -2061,34 +2212,41 @@ pub fn update(
         None => (model, @moui.Effect::none())
       }
     }
-    ToggleAiPanel => {
-      // A hidden inspector cannot be toggled off, so the first press always
-      // opens the AI page instead of flipping it back to Links. Focus mode also
-      // hides the panel, so the AI command leaves focus rather than updating an
-      // invisible tab.
-      let hidden = !model.layout.show_right || model.focus_mode
-      let next = if model.inspector_tab is Ai && !hidden {
-        InspectorTab::Links
-      } else {
-        InspectorTab::Ai
+    ToggleCodeMode => {
+      let group = model.layout.groups[model.layout.active_group]
+      match group.active_tab() {
+        Some(tab) =>
+          if is_remote_path(tab.path) {
+            model.set_status(
+              "远端文件为只读预览，不能编辑。", false,
+            )
+            (model, @moui.Effect::none())
+          } else if @domain.classify_path(tab.path) is @domain.Code {
+            let next = if tab.view is @workbench.CodeEdit {
+              @workbench.CodeView
+            } else {
+              @workbench.CodeEdit
+            }
+            if model.layout.set_active_view(next) {
+              if next is @workbench.CodeEdit {
+                model.set_status(
+                  "代码编辑：⌘S 保存，编辑会写回原文件。", false,
+                )
+              } else {
+                model.set_status(
+                  "代码预览：点击行可选中，只读。", false,
+                )
+              }
+              (model, layout_effect(model, services))
+            } else {
+              (model, @moui.Effect::none())
+            }
+          } else {
+            model.set_status("当前标签不是代码文件。", false)
+            (model, @moui.Effect::none())
+          }
+        None => (model, @moui.Effect::none())
       }
-      model.inspector_tab = next
-      model.layout.show_ai = next is Ai
-      if hidden {
-        model.layout.show_right = true
-        if model.focus_mode {
-          model.focus_mode = false
-          model.set_status(
-            "已退出专注模式，检查器已显示。", false,
-          )
-        } else {
-          model.set_status("已显示检查器。", false)
-        }
-      }
-      if next is Ai && model.layout.right_width < 360.0 {
-        model.layout = model.layout.resize_right(380.0)
-      }
-      (model, layout_effect(model, services))
     }
     ProviderEndpointChanged(value) => {
       model.provider.endpoint = value
@@ -2112,7 +2270,6 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     SettingsOpen => {
-      model.remote_open = false
       model.settings_open = true
       (model, @moui.Effect::none())
     }
@@ -2136,6 +2293,8 @@ pub fn update(
       model.terminal_transcript.set_max_lines(
         model.settings.terminal.scrollback,
       )
+      model.accent_draft = model.settings.theme.accent
+      apply_settings_theme(model)
       if model.provider.endpoint == "" {
         model.provider.endpoint = model.settings.ai.endpoint
       }
@@ -2147,6 +2306,40 @@ pub fn update(
     AppSettingsSaved => (model, @moui.Effect::none())
     SetNoteOpenMode(mode) => {
       model.settings = { ..model.settings, open_mode: mode, }
+      (model, save_app_settings_effect(model, services))
+    }
+    SetThemeMode(mode) => {
+      model.settings = {
+        ..model.settings,
+        theme: { ..model.settings.theme, mode, },
+      }
+      apply_settings_theme(model)
+      (model, save_app_settings_effect(model, services))
+    }
+    ThemeAccentChanged(value) => {
+      model.accent_draft = value
+      match @domain.normalize_accent_color(value) {
+        Some(accent) => {
+          model.settings = {
+            ..model.settings,
+            theme: { ..model.settings.theme, accent, },
+          }
+          apply_settings_theme(model)
+          (model, save_app_settings_effect(model, services))
+        }
+        // Keep the draft so the field can show the in-progress text; the
+        // applied palette stays on the last valid accent.
+        None => (model, @moui.Effect::none())
+      }
+    }
+    ThemeAccentReset => {
+      let accent = @domain.ThemePrefs::default().accent
+      model.accent_draft = accent
+      model.settings = {
+        ..model.settings,
+        theme: { ..model.settings.theme, accent, },
+      }
+      apply_settings_theme(model)
       (model, save_app_settings_effect(model, services))
     }
     ReadingWidthStep(delta) => {
@@ -2641,14 +2834,7 @@ pub fn update(
           match @workbench.layout_from_json_string(text) {
             Some(layout) => {
               model.layout = layout
-              model.inspector_tab = if layout.show_ai {
-                InspectorTab::Ai
-              } else {
-                InspectorTab::Outline
-              }
-              if model.inspector_tab is Ai && model.layout.right_width < 360.0 {
-                model.layout = model.layout.resize_right(380.0)
-              }
+              model.inspector_tab = InspectorTab::Outline
             }
             None => ()
           }
@@ -2733,7 +2919,6 @@ pub fn update(
       // One surface at a time: opening the panel from the settings sheet
       // dismisses the sheet instead of hiding the panel behind it.
       model.settings_open = false
-      model.remote_open = false
       if model.terminal_open {
         model.terminal_open = false
       } else {
@@ -2746,7 +2931,6 @@ pub fn update(
     }
     TerminalStartRequested => {
       model.settings_open = false
-      model.remote_open = false
       model.terminal_open = true
       if model.terminal_session != 0 {
         model.set_status(
@@ -2766,19 +2950,20 @@ pub fn update(
       }
       (model, @moui.Effect::none())
     }
-    TerminalInputChanged(value) => {
-      model.terminal_input = value
+    TerminalKey(event) => {
+      if model.terminal_session != 0 {
+        let bytes = terminal_key_bytes(event)
+        if bytes != "" {
+          ignore(@terminal.write_text(id=model.terminal_session, text=bytes))
+          model.terminal_stick = true
+          terminal_scroll_to_bottom(model)
+        }
+      }
       (model, @moui.Effect::none())
     }
-    TerminalSubmit => {
-      if model.terminal_session != 0 {
-        ignore(
-          @terminal.write_text(
-            id=model.terminal_session,
-            text=model.terminal_input + "\n",
-          ),
-        )
-        model.terminal_input = ""
+    TerminalTextInput(value) => {
+      if model.terminal_session != 0 && value != "" {
+        ignore(@terminal.write_text(id=model.terminal_session, text=value))
         model.terminal_stick = true
         terminal_scroll_to_bottom(model)
       }
@@ -2861,11 +3046,15 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     RemoteToggle => {
-      if !model.remote_open {
-        model.settings_open = false
-      }
-      model.remote_open = !model.remote_open
-      (model, @moui.Effect::none())
+      // The rail glyph reveals the sidebar's remote page instead of opening a
+      // separate dialog, so browsing remote folders feels like browsing local
+      // ones.
+      model.settings_open = false
+      model.palette_open = false
+      model.focus_mode = false
+      model.layout.show_left = true
+      model.sidebar_tab = SidebarTab::Remote
+      (model, layout_effect(model, services))
     }
     RemoteHostChanged(value) => {
       model.remote_host = value
@@ -2875,14 +3064,18 @@ pub fn update(
       model.remote_path = value
       (model, @moui.Effect::none())
     }
-    RemoteConnectRequested => {
-      let path = if model.remote_path == "" { "." } else { model.remote_path }
-      model.remote_path = path
-      model.remote_loading = true
-      model.remote_error = ""
-      model.remote_entries = []
-      (model, remote_list_effect(model, path))
-    }
+    RemoteConnectRequested =>
+      if model.remote_host == "" {
+        model.remote_error = "请先填写 user@host 或 ssh 别名。"
+        (model, @moui.Effect::none())
+      } else {
+        let path = if model.remote_path == "" { "." } else { model.remote_path }
+        model.remote_path = path
+        model.remote_loading = true
+        model.remote_error = ""
+        model.remote_entries = []
+        (model, remote_list_effect(model, path))
+      }
     RemoteListed(result) => {
       model.remote_loading = false
       match result {
@@ -2931,15 +3124,41 @@ pub fn update(
     RemoteFileLoaded(path, result) => {
       model.remote_loading = false
       model.remote_file_path = path
-      match result {
-        Ok(text) => model.remote_file_text = text
-        Err(message) => model.remote_error = message
+      let effects = match result {
+        Ok(text) => {
+          model.remote_file_text = text
+          let store_path = remote_store_path(model.remote_host, path)
+          if @domain.classify_path(store_path) is @domain.Image {
+            model.remote_error = "远端图片暂不支持预览。"
+            @moui.Effect::none()
+          } else {
+            let revision = @domain.content_revision(text)
+            if model.store.is_open(store_path) {
+              ignore(model.store.replace_saved(store_path, text, revision))
+            } else {
+              ignore(
+                model.store.open(
+                  store_path,
+                  text,
+                  revision,
+                  @workbench.CodeView,
+                ),
+              )
+              model.remote_docs.push(store_path)
+            }
+            let group = model.layout.groups[model.layout.active_group]
+            group.open(store_path, @workbench.CodeView, false)
+            model.remote_error = ""
+            model.set_status("已打开远端预览 " + path, false)
+            layout_effect(model, services)
+          }
+        }
+        Err(message) => {
+          model.remote_error = message
+          @moui.Effect::none()
+        }
       }
-      (model, @moui.Effect::none())
-    }
-    RemoteClose => {
-      model.remote_open = false
-      (model, @moui.Effect::none())
+      (model, effects)
     }
     StatusMessage(message) => {
       model.set_status(message, false)

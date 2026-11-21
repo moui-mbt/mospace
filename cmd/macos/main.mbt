@@ -22,7 +22,14 @@ async fn main {
   let window : async () -> Unit = async fn() {
     @apphost.run_app(
       "MoSpace",
-      @app.program(queue, root, @macos_backend.app_environment()),
+      @app.program(
+        queue,
+        root,
+        @macos_backend.app_environment(),
+        // macOS: Command is the primary accelerator. Control stays free for
+        // terminal bytes (Ctrl+C, Ctrl+R, Ctrl+I …) and editor bindings.
+        primary_modifier=@app.PrimaryModifier::Meta,
+      ),
     )
     .render_all(@render_skia.from_env(platform=MacOS))
     .backend(
@@ -30,6 +37,12 @@ async fn main {
         options=@macos_backend.MacosHostAppOptions::new(
           transparent_titlebar=true,
           show_after_first_present=false,
+          // A unified toolbar gives the window a taller, inset titlebar whose
+          // traffic lights sit in the toolbar row instead of hugging the very
+          // top edge of a transparent full-size content view.
+          platform_attributes=@window_core.PlatformWindowAttributes::default().with_unified_titlebar(
+            true,
+          ),
           window_background=Some(@app.window_background_color()),
           min_window_size=Some(@dpi.LogicalSize::LogicalSize(960.0, 600.0)),
         ),

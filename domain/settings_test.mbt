@@ -7,6 +7,7 @@ test "app settings round trip" {
     terminal: { shell: "/bin/zsh", font_size: 15.0, scrollback: 5_000, },
     remote: { port: 2_222, identity: "~/.ssh/id_ed25519", timeout_seconds: 30, },
     ai: { endpoint: "http://127.0.0.1:8080/v1", model: "local-model", },
+    theme: { mode: @domain.DarkMode, accent: "#B35A2F", },
   }
   let encoded = @domain.app_settings_to_json_string(settings)
   let decoded = @domain.app_settings_from_json_string(encoded).unwrap()
@@ -36,6 +37,25 @@ test "app settings clamp out-of-range values" {
   assert_eq(decoded.terminal.scrollback, 200)
   assert_eq(decoded.remote.port, 65_535)
   assert_eq(decoded.remote.timeout_seconds, 3)
+}
+
+///|
+test "accent colors normalize to canonical hex" {
+  assert_eq(@domain.normalize_accent_color("#2d6a5a"), Some("#2D6A5A"))
+  assert_eq(@domain.normalize_accent_color("2D6A5A"), Some("#2D6A5A"))
+  assert_eq(@domain.normalize_accent_color("#abc"), Some("#AABBCC"))
+  assert_eq(@domain.normalize_accent_color("  #fff  "), Some("#FFFFFF"))
+  assert_true(@domain.normalize_accent_color("#12") is None)
+  assert_true(@domain.normalize_accent_color("teal") is None)
+}
+
+///|
+test "theme falls back to the default accent when damaged" {
+  let decoded = @domain.app_settings_from_json_string(
+    "{\"version\":1,\"theme\":{\"mode\":\"dark\",\"accent\":\"nope\"}}",
+  ).unwrap()
+  assert_eq(decoded.theme.mode, @domain.DarkMode)
+  assert_eq(decoded.theme.accent, @domain.ThemePrefs::default().accent)
 }
 
 ///|

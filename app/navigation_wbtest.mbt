@@ -352,11 +352,6 @@ test "inspector visibility toggles and reopens from inspector commands" {
   assert_true(revealed.layout.show_right)
   assert_true(revealed.inspector_tab is Trash)
   assert_eq(revealed.status, "已显示检查器。")
-  // The AI rail button is a second path back to a hidden inspector.
-  let (ai_revealed, _) = update(hidden_again, ToggleAiPanel, services)
-  assert_true(ai_revealed.layout.show_right)
-  assert_true(ai_revealed.inspector_tab is Ai)
-  assert_eq(ai_revealed.status, "已显示检查器。")
 }
 
 ///|
@@ -383,16 +378,6 @@ test "column commands leave focus mode before revealing panels" {
   assert_true(revealed.layout.show_right)
   assert_true(revealed.inspector_tab is Links)
   assert_eq(revealed.status, "已退出专注模式，检查器已显示。")
-  // The AI rail entry also leaves focus and opens directly on AI.
-  let model3 = navigation_test_model()
-  model3.layout.show_right = false
-  model3.inspector_tab = InspectorTab::Links
-  let (focused3, _) = update(model3, ToggleFocusMode, services)
-  let (ai, _) = update(focused3, ToggleAiPanel, services)
-  assert_false(ai.focus_mode)
-  assert_true(ai.layout.show_right)
-  assert_true(ai.inspector_tab is Ai)
-  assert_eq(ai.status, "已退出专注模式，检查器已显示。")
   // The file column follows the same rule: an explicit column command is a
   // request to see the column, not to flip a flag hidden by focus mode.
   let model4 = navigation_test_model()

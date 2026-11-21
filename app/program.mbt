@@ -8,6 +8,7 @@ pub fn program(
   queue : @aqueue.Queue[Job],
   initial_root : String,
   environment : @services.AppEnvironment,
+  primary_modifier~ : PrimaryModifier = Control,
 ) -> @runtime.AppRuntime {
   let services = environment.services()
   let model = AppModel::new(initial_root, queue)
@@ -28,7 +29,9 @@ pub fn program(
       let size = environment.viewport_size()
       root(current, size.width, size.height)
     },
-  ).with_commands(commands=current => app_program_commands(current))
+  ).with_commands(commands=current => {
+    app_program_commands(current, primary_modifier~)
+  })
   @runtime.AppRuntime::new_program(
     program~,
     size=@core.Size::new(width=1280.0, height=800.0),

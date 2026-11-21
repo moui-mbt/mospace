@@ -58,14 +58,14 @@ fn inspector_tab_button(
       align=TextCenter,
     )
     .font(ui_font(11.5))
-    .foreground(if active { ui_accent } else { ui_muted }),
+    .foreground(if active { ui_accent() } else { ui_muted() }),
     width~,
     height=26.0,
-    background=if active { ui_surface } else { ui_transparent },
+    background=if active { ui_surface() } else { ui_transparent() },
     border=if active {
       Some(
         @core.BorderStyle::new(
-          brush=@core.Brush::solid(ui_border_soft),
+          brush=@core.Brush::solid(ui_border_soft()),
           width=1.0,
         ),
       )
@@ -79,7 +79,7 @@ fn inspector_tab_button(
 
 ///|
 fn inspector_tabs(model : AppModel, width : Double) -> @core.View[Msg] {
-  let tab_width = ((width - 12.0) / 4.0).max(42.0)
+  let tab_width = ((width - 12.0) / 3.0).max(42.0)
   @views.container(
     @views.row(
       [
@@ -94,11 +94,6 @@ fn inspector_tabs(model : AppModel, width : Double) -> @core.View[Msg] {
           model.inspector_tab is Links,
         ),
         inspector_tab_button(
-          InspectorTab::Ai,
-          tab_width,
-          model.inspector_tab is Ai,
-        ),
-        inspector_tab_button(
           InspectorTab::Trash,
           tab_width,
           model.inspector_tab is Trash,
@@ -109,7 +104,7 @@ fn inspector_tabs(model : AppModel, width : Double) -> @core.View[Msg] {
     ),
     width~,
     height=32.0,
-    background=ui_surface_alt,
+    background=ui_surface_alt(),
     corner_radius=7.0,
     padding=3.0,
   )
@@ -119,7 +114,7 @@ fn inspector_tabs(model : AppModel, width : Double) -> @core.View[Msg] {
 fn inspector_hint(text : String, width : Double) -> @core.View[Msg] {
   @views.text(text, role=Caption, width~, height=36.0, align=TextStart)
   .font(ui_font(11.5))
-  .foreground(ui_faint)
+  .foreground(ui_faint())
 }
 
 ///|
@@ -175,7 +170,7 @@ fn outline_panel(
           align=TextStart,
         )
         .font(ui_font(11.0))
-        .foreground(ui_muted),
+        .foreground(ui_muted()),
         @views.spacer(min_length=4.0, weight=1.0),
         @views.text(
           session.word_count.to_string() +
@@ -188,7 +183,7 @@ fn outline_panel(
           align=TextEnd,
         )
         .font(ui_font(10.0))
-        .foreground(ui_faint),
+        .foreground(ui_faint()),
       ],
       spacing=4.0,
       align=Center,
@@ -203,7 +198,7 @@ fn outline_panel(
       [
         @views.text(marker, role=Caption, width=22.0, height=20.0)
         .font(mono_font(9.5))
-        .foreground(if selected { ui_accent } else { ui_faint }),
+        .foreground(if selected { ui_accent() } else { ui_faint() }),
         @views.text(
           item.title,
           role=Body,
@@ -212,7 +207,7 @@ fn outline_panel(
           align=TextStart,
         )
         .font(ui_font(12.0))
-        .foreground(if selected { ui_accent } else { ui_text }),
+        .foreground(if selected { ui_accent() } else { ui_text() }),
       ],
       spacing=4.0,
       align=Center,
@@ -223,11 +218,11 @@ fn outline_panel(
         width~,
         height=24.0,
         background=if selected {
-          ui_accent_soft
+          ui_accent_soft()
         } else if model.hover_key == key {
-          ui_hover
+          ui_hover()
         } else {
-          ui_surface
+          ui_surface()
         },
         corner_radius=4.0,
         padding=0.0,
@@ -256,7 +251,7 @@ fn tag_row(tag : TagSummary, width : Double, hovered : Bool) -> @core.View[Msg] 
           align=TextStart,
         )
         .font(ui_font(12.0))
-        .foreground(ui_text),
+        .foreground(ui_text()),
         @views.spacer(min_length=4.0, weight=1.0),
         @views.text(
           tag.count.to_string(),
@@ -266,14 +261,14 @@ fn tag_row(tag : TagSummary, width : Double, hovered : Bool) -> @core.View[Msg] 
           align=TextEnd,
         )
         .font(mono_font(10.0))
-        .foreground(ui_faint),
+        .foreground(ui_faint()),
       ],
       spacing=4.0,
       align=Center,
     ).frame(width=(width - 4.0).max(80.0), height=20.0),
     width~,
     height=24.0,
-    background=if hovered { ui_hover } else { ui_surface },
+    background=if hovered { ui_hover() } else { ui_surface() },
     corner_radius=4.0,
     padding=2.0,
   )
@@ -314,7 +309,7 @@ fn link_row(
     .foreground(color),
     width~,
     height=24.0,
-    background=if hovered { ui_hover } else { ui_transparent },
+    background=if hovered { ui_hover() } else { ui_transparent() },
     corner_radius=4.0,
     padding=3.0,
   )
@@ -345,7 +340,7 @@ fn backlink_card(
         align=TextStart,
       )
       .font(ui_font(12.5))
-      .foreground(ui_text),
+      .foreground(ui_text()),
       @views.spacer(min_length=8.0, weight=1.0),
       @views.text(
         fit_text(
@@ -359,7 +354,7 @@ fn backlink_card(
         align=TextEnd,
       )
       .font(mono_font(9.5))
-      .foreground(ui_faint),
+      .foreground(ui_faint()),
     ],
     spacing=4.0,
     align=Center,
@@ -375,7 +370,7 @@ fn backlink_card(
         align=TextStart,
       )
       .font(ui_font(10.5))
-      .foreground(ui_muted),
+      .foreground(ui_muted()),
     ],
     spacing=2.0,
     justify=@style.Start,
@@ -383,10 +378,10 @@ fn backlink_card(
   @views.container(
     @views.padding_xy(content, horizontal=8.0, vertical=5.0),
     width~,
-    background=if hovered { ui_hover } else { ui_surface_alt },
+    background=if hovered { ui_hover() } else { ui_surface_alt() },
     border=if hovered {
       Some(
-        @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
+        @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
       )
     } else {
       None
@@ -437,7 +432,7 @@ fn links_panel(
   }
   let outgoing = model.index.outgoing(path)
   if outgoing.length() > 0 {
-    rows.push(@views.divider(axis=Horizontal, color=ui_border, inset=0.0))
+    rows.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
     rows.push(section_label("出链 · " + outgoing.length().to_string()))
     for i, occurrence in outgoing {
       let key = "outlink:" + i.to_string()
@@ -450,7 +445,7 @@ fn links_panel(
         link_row(
           text,
           width,
-          ui_accent,
+          ui_accent(),
           model.hover_key == key,
           key,
           LinkAtOffsetClicked(path, occurrence.span_from),
@@ -461,7 +456,7 @@ fn links_panel(
   match model.index.get(path) {
     Some(record) =>
       if record.tags.length() > 0 {
-        rows.push(@views.divider(axis=Horizontal, color=ui_border, inset=0.0))
+        rows.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
         rows.push(
           section_label("标签 · " + record.tags.length().to_string()),
         )
@@ -471,7 +466,7 @@ fn links_panel(
             link_row(
               "#" + tag,
               width,
-              ui_accent,
+              ui_accent(),
               model.hover_key == key,
               key,
               SearchTag(tag),
@@ -483,7 +478,7 @@ fn links_panel(
   }
   let broken = model.index.broken_links(path)
   if broken.length() > 0 {
-    rows.push(@views.divider(axis=Horizontal, color=ui_border, inset=0.0))
+    rows.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
     rows.push(section_label("需要修复 · " + broken.length().to_string()))
     for item in broken {
       let key = "broken:" + item.occurrence.target
@@ -491,7 +486,7 @@ fn links_panel(
         link_row(
           broken_status_label(item.status) + "：" + item.occurrence.target,
           width,
-          ui_danger,
+          ui_danger(),
           model.hover_key == key,
           key,
           LinkAtOffsetClicked(path, item.occurrence.span_from),
@@ -499,7 +494,7 @@ fn links_panel(
       )
     }
   }
-  rows.push(@views.divider(axis=Horizontal, color=ui_border, inset=0.0))
+  rows.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
   rows.push(section_label("文档操作"))
   rows.push(
     @views.text(
@@ -510,7 +505,7 @@ fn links_panel(
       align=TextStart,
     )
     .font(mono_font(10.0))
-    .foreground(ui_faint),
+    .foreground(ui_faint()),
   )
   rows.push(
     @views.text_field(
@@ -571,7 +566,7 @@ fn trash_entry_row(
                   align=TextStart,
                 )
                 .font(mono_font(10.0))
-                .foreground(ui_faint),
+                .foreground(ui_faint()),
                 @views.text(
                   entry.path,
                   role=Body,
@@ -580,7 +575,7 @@ fn trash_entry_row(
                   align=TextStart,
                 )
                 .font(mono_font(11.0))
-                .foreground(ui_text),
+                .foreground(ui_text()),
               ],
               spacing=2.0,
               align=Center,
@@ -593,7 +588,7 @@ fn trash_entry_row(
               align=TextStart,
             )
             .font(mono_font(9.5))
-            .foreground(ui_faint),
+            .foreground(ui_faint()),
           ],
           spacing=1.0,
         ),
@@ -611,10 +606,10 @@ fn trash_entry_row(
     ),
     width~,
     height=46.0,
-    background=if hovered { ui_hover } else { ui_surface },
+    background=if hovered { ui_hover() } else { ui_surface() },
     border=Some(
       @core.BorderStyle::new(
-        brush=@core.Brush::solid(ui_border_soft),
+        brush=@core.Brush::solid(ui_border_soft()),
         width=1.0,
       ),
     ),
@@ -707,7 +702,7 @@ pub fn tag_panel(
           align=TextEnd,
         )
         .font(mono_font(10.0))
-        .foreground(ui_faint),
+        .foreground(ui_faint()),
       ],
       spacing=4.0,
       align=Center,

@@ -54,6 +54,9 @@ pub fn classify_path(path : String) -> ResourceKind {
       "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "sql", "graphql", "gql",
       "proto", "css", "scss", "sass", "less", "html", "htm", "xml", "json", "jsonc",
       "json5", "toml", "yaml", "yml", "ini", "conf", "env", "gradle", "cmake", "dockerfile",
+      // MoonBit package descriptors (`moon.pkg`, `moon.mod`) are code rather
+      // than opaque attachments, so they open with the code/editor layout.
+       "pkg", "mod",
     ]) {
     return Code
   }

@@ -24,8 +24,13 @@ fn settings_row(
   detail : String,
   control : @core.View[Msg],
   width : Double,
+  control_width~ : Double = 160.0,
 ) -> @core.View[Msg] {
-  let text_width = (width - 190.0).max(140.0)
+  // Row math: text column + spacing + spacer minimum + spacing + control must
+  // fit exactly in the content width. Deriving the text column from the real
+  // control width keeps wide fields and button groups inside the dialog instead
+  // of letting them clip at its trailing padding.
+  let text_width = (width - control_width - 36.0).max(140.0)
   let items : Array[@core.View[Msg]] = [
     @views.text(
       title,
@@ -35,7 +40,7 @@ fn settings_row(
       align=TextStart,
     )
     .font(ui_font(13.0))
-    .foreground(ui_text),
+    .foreground(ui_text()),
   ]
   if detail != "" {
     items.push(
@@ -48,7 +53,7 @@ fn settings_row(
         wrap=true,
       )
       .font(ui_font(11.0))
-      .foreground(ui_muted),
+      .foreground(ui_muted()),
     )
   }
   @views.row(
@@ -87,7 +92,7 @@ fn settings_stepper(
         align=TextCenter,
       )
       .font(ui_font(12.0))
-      .foreground(ui_text),
+      .foreground(ui_text()),
       @views.button(
         "+",
         on_click=increment,
@@ -164,15 +169,131 @@ fn settings_general(model : AppModel, width : Double) -> @core.View[Msg] {
       align=TextEnd,
     )
     .font(ui_font(11.0))
-    .foreground(ui_muted),
+    .foreground(ui_muted()),
     width,
   )
   @views.column(
     [
       section_label("界面"),
       mode_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       root_row,
+    ],
+    spacing=10.0,
+    justify=@style.Start,
+  ).frame(width~)
+}
+
+///|
+/// Accent presets offered by appearance settings. Every entry is a canonical
+/// `#RRGGBB` seed; the label only feeds the accessibility name.
+fn accent_presets() -> Array[(String, String)] {
+  [
+    ("#2D6A5A", "青绿"),
+    ("#2F5EA8", "靛蓝"),
+    ("#6B4FA3", "紫罗兰"),
+    ("#B35A2F", "陶土"),
+    ("#A66A1E", "琥珀"),
+    ("#8A3B4A", "酒红"),
+  ]
+}
+
+///|
+fn settings_appearance(model : AppModel, width : Double) -> @core.View[Msg] {
+  let mode_items = [
+    @views.choice_item("light", "浅色"),
+    @views.choice_item("dark", "深色"),
+  ]
+  let mode_row = settings_row(
+    "明暗模式",
+    "浅色是暖纸底色，深色是墨色底；切换立即应用到窗口、对话框和笔记正文。",
+    @views.segmented_control(
+      mode_items,
+      selected=model.settings.theme.mode.label(),
+      on_select=label => SetThemeMode(@domain.theme_mode_from_label(label)),
+      size=Compact,
+      width=160.0,
+    ),
+    width,
+  )
+  let applied = @domain.normalize_accent_color(model.settings.theme.accent).unwrap_or(
+    @domain.ThemePrefs::default().accent,
+  )
+  let swatches : Array[@core.View[Msg]] = []
+  for preset in accent_presets() {
+    let (hex, name) = preset
+    let selected = applied == hex
+    swatches.push(
+      @views.button(
+        if selected {
+          "✓"
+        } else {
+          ""
+        },
+        on_click=ThemeAccentChanged(hex),
+        style=swatch_button_style(seed_color(hex), selected),
+        width=26.0,
+        height=26.0,
+      ).accessibility_label("强调色：" + name + " " + hex),
+    )
+  }
+  let accent_row = settings_row(
+    "强调色",
+    "预设只替换强调色，明暗底色保持不变；当前 " +
+    applied +
+    "。",
+    @views.row(swatches, spacing=4.0, align=Center, justify=@style.End),
+    width,
+    control_width=176.0,
+  )
+  let custom_row = settings_row(
+    "自定义颜色",
+    "支持 #RGB 与 #RRGGBB；输入合法时才应用，未完成的草稿不会改变当前主题。",
+    @views.row(
+      [
+        @views.container(
+          @views.text("", role=Caption, width=1.0, height=1.0),
+          width=22.0,
+          height=22.0,
+          background=ui_accent(),
+          corner_radius=6.0,
+          border=Some(
+            @core.BorderStyle::new(
+              brush=@core.Brush::solid(ui_border()),
+              width=1.0,
+            ),
+          ),
+          padding=0.0,
+        ),
+        @views.text_field(
+          model.accent_draft,
+          on_input=value => ThemeAccentChanged(value),
+          placeholder="#2D6A5A",
+          width=96.0,
+          height=26.0,
+        ),
+        @views.button(
+          "恢复",
+          on_click=ThemeAccentReset,
+          variant=Outline,
+          width=46.0,
+          height=26.0,
+        ).accessibility_label("恢复默认强调色"),
+      ],
+      spacing=6.0,
+      align=Center,
+      justify=@style.End,
+    ),
+    width,
+    control_width=176.0,
+  )
+  @views.column(
+    [
+      section_label("主题"),
+      mode_row,
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
+      accent_row,
+      custom_row,
     ],
     spacing=10.0,
     justify=@style.Start,
@@ -217,7 +338,7 @@ fn settings_reading(model : AppModel, width : Double) -> @core.View[Msg] {
     [
       section_label("排版"),
       width_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       focus_row,
     ],
     spacing=10.0,
@@ -238,6 +359,7 @@ fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
       height=26.0,
     ),
     width,
+    control_width=200.0,
   )
   let font_row = settings_row(
     "字号",
@@ -296,15 +418,16 @@ fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
       justify=@style.End,
     ),
     width,
+    control_width=186.0,
   )
   @views.column(
     [
       section_label("会话"),
       shell_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       font_row,
       scrollback_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       open_row,
     ],
     spacing=10.0,
@@ -336,6 +459,7 @@ fn settings_remote(model : AppModel, width : Double) -> @core.View[Msg] {
       height=26.0,
     ),
     width,
+    control_width=200.0,
   )
   let timeout_row = settings_row(
     "连接超时",
@@ -348,22 +472,20 @@ fn settings_remote(model : AppModel, width : Double) -> @core.View[Msg] {
     ),
     width,
   )
+  let remote_visible = model.sidebar_tab is Remote &&
+    model.layout.show_left &&
+    !model.focus_mode
+  let host_suffix = if model.remote_host == "" {
+    ""
+  } else {
+    " 当前主机：" + model.remote_host + " " + model.remote_path
+  }
   let open_row = settings_row(
     "远程浏览器",
-    if model.remote_open {
-      "已打开：" +
-      (if model.remote_host == "" {
-        "未填写主机"
-      } else {
-        model.remote_host
-      }) +
-      " " +
-      model.remote_path
-    } else {
-      "通过本机 ssh 打开远端目录，在本地查看远端文件。"
-    },
+    "左侧栏的「远程」页可通过本机 ssh 浏览远端目录，并以只读标签预览文件。" +
+    host_suffix,
     @views.button(
-      if model.remote_open {
+      if remote_visible {
         "聚焦远程浏览器"
       } else {
         "打开远程浏览器"
@@ -379,10 +501,10 @@ fn settings_remote(model : AppModel, width : Double) -> @core.View[Msg] {
     [
       section_label("连接"),
       port_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       identity_row,
       timeout_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       open_row,
     ],
     spacing=10.0,
@@ -403,6 +525,7 @@ fn settings_ai(model : AppModel, width : Double) -> @core.View[Msg] {
       height=26.0,
     ),
     width,
+    control_width=220.0,
   )
   let model_row = settings_row(
     "模型名称",
@@ -415,6 +538,7 @@ fn settings_ai(model : AppModel, width : Double) -> @core.View[Msg] {
       height=26.0,
     ),
     width,
+    control_width=220.0,
   )
   let key_row = settings_row(
     "API 密钥",
@@ -427,12 +551,13 @@ fn settings_ai(model : AppModel, width : Double) -> @core.View[Msg] {
       height=26.0,
     ),
     width,
+    control_width=220.0,
   )
   @views.column(
     [
       section_label("提供方"),
       endpoint_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       model_row,
       key_row,
     ],
@@ -460,7 +585,7 @@ fn settings_shortcuts(model : AppModel, width : Double) -> @core.View[Msg] {
             align=TextStart,
           )
           .font(ui_font(12.0))
-          .foreground(ui_text),
+          .foreground(ui_text()),
           @views.spacer(min_length=8.0, weight=1.0),
           @views.text(
             command.group,
@@ -470,7 +595,7 @@ fn settings_shortcuts(model : AppModel, width : Double) -> @core.View[Msg] {
             align=TextEnd,
           )
           .font(ui_font(11.0))
-          .foreground(ui_faint),
+          .foreground(ui_faint()),
           @views.text(
             keys,
             role=Caption,
@@ -479,7 +604,7 @@ fn settings_shortcuts(model : AppModel, width : Double) -> @core.View[Msg] {
             align=TextEnd,
           )
           .font(mono_font(11.0))
-          .foreground(ui_muted),
+          .foreground(ui_muted()),
         ],
         spacing=8.0,
         align=Center,
@@ -507,7 +632,7 @@ fn settings_workspace(model : AppModel, width : Double) -> @core.View[Msg] {
         align=TextStart,
       )
       .font(ui_font(13.0))
-      .foreground(ui_text),
+      .foreground(ui_text()),
       @views.text(
         "每行一个 glob，写入 .mospace/workspace.json，重新扫描工作空间时生效。",
         role=Caption,
@@ -516,7 +641,7 @@ fn settings_workspace(model : AppModel, width : Double) -> @core.View[Msg] {
         align=TextStart,
       )
       .font(ui_font(11.0))
-      .foreground(ui_muted),
+      .foreground(ui_muted()),
       @views.text_area(
         ignore_text,
         on_input=value => WorkspaceIgnoreChanged(value),
@@ -557,9 +682,9 @@ fn settings_workspace(model : AppModel, width : Double) -> @core.View[Msg] {
     [
       section_label("作用域"),
       ignore_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       follow_row,
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       path_row,
     ],
     spacing=10.0,
@@ -592,7 +717,7 @@ fn settings_about(model : AppModel, width : Double) -> @core.View[Msg] {
       align=TextEnd,
     )
     .font(ui_font(11.0))
-    .foreground(ui_muted),
+    .foreground(ui_muted()),
     width,
   )
   @views.column(
@@ -606,7 +731,7 @@ fn settings_about(model : AppModel, width : Double) -> @core.View[Msg] {
         align=TextStart,
       )
       .font(ui_font(13.0))
-      .foreground(ui_text),
+      .foreground(ui_text()),
       @views.text(
         "笔记、代码阅读、双向链接、AI 助手、终端与远程浏览共用一套工作空间。",
         role=Caption,
@@ -616,8 +741,8 @@ fn settings_about(model : AppModel, width : Double) -> @core.View[Msg] {
         wrap=true,
       )
       .font(ui_font(11.0))
-      .foreground(ui_muted),
-      @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+      .foreground(ui_muted()),
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       root_row,
       settings_row_value,
     ],
@@ -630,6 +755,7 @@ fn settings_about(model : AppModel, width : Double) -> @core.View[Msg] {
 fn settings_content(model : AppModel, width : Double) -> @core.View[Msg] {
   match model.settings_section {
     GeneralSettings => settings_general(model, width)
+    AppearanceSettings => settings_appearance(model, width)
     ReadingSettings => settings_reading(model, width)
     TerminalSettings => settings_terminal(model, width)
     RemoteSettings => settings_remote(model, width)
@@ -648,8 +774,26 @@ fn settings_content(model : AppModel, width : Double) -> @core.View[Msg] {
 pub fn settings_view(model : AppModel) -> @core.View[Msg] {
   let sheet_width = 880.0
   let sheet_height = 600.0
-  let rail_width = 164.0
-  let content_width = sheet_width - rail_width - 64.0
+  let sheet_padding = 20.0
+  // The sheet body is exactly the padded inner width. Deriving the content
+  // column from the real rail width, row gaps and divider width keeps the
+  // scroll viewport flush with the body's trailing edge, so its scroll
+  // indicator is drawn inside the dialog instead of past the padding.
+  let body_width = sheet_width - sheet_padding * 2.0
+  let body_gap = 16.0
+  let rail_width = 148.0
+  let body_divider_width = 1.0
+  // The scroll indicator is painted over the viewport's trailing edge, so
+  // controls stop short of it by a gutter while the viewport itself still
+  // ends at the body's edge. That keeps the indicator inside the dialog and
+  // clear of right-aligned controls.
+  let scroll_gutter = 10.0
+  let content_width = (body_width -
+  rail_width -
+  body_gap * 2.0 -
+  body_divider_width -
+  scroll_gutter).max(320.0)
+  let scroll_width = content_width + scroll_gutter
   let header = @views.row(
     [
       @views.text(
@@ -660,7 +804,7 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
         align=TextStart,
       )
       .font(ui_font(18.0))
-      .foreground(ui_text),
+      .foreground(ui_text()),
       @views.spacer(min_length=8.0, weight=1.0),
       @views.button(
         "完成",
@@ -673,11 +817,11 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
     spacing=8.0,
     align=Center,
     justify=@style.Start,
-  ).frame(width=content_width + rail_width, height=32.0)
+  ).frame(width=body_width, height=32.0)
   let body = @views.row(
     [
       settings_rail(model, sheet_height - 150.0),
-      @views.divider(axis=Vertical, color=ui_border_soft, inset=0.0),
+      @views.divider(axis=Vertical, color=ui_border_soft(), inset=0.0),
       @views.scroll_view(
         @views.column(
           [
@@ -689,31 +833,32 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
               align=TextStart,
             )
             .font(ui_font(15.0))
-            .foreground(ui_text),
+            .foreground(ui_text()),
             settings_content(model, content_width),
           ],
           spacing=12.0,
           justify=@style.Start,
         ).frame(width=content_width),
-        width=content_width,
+        width=scroll_width,
         height=sheet_height - 150.0,
-      ),
+        shows_indicator=true,
+      ).key("settings-scroll-" + model.settings_section.label()),
     ],
-    spacing=16.0,
+    spacing=body_gap,
     align=@style.Start,
     justify=@style.Start,
-  ).frame(width=content_width + rail_width, height=sheet_height - 150.0)
+  ).frame(width=body_width, height=sheet_height - 150.0)
   let footer = @views.row(
     [
       @views.text(
         "设置保存到平台设置存储，立即生效。",
         role=Caption,
-        width=content_width + rail_width - 96.0,
+        width=body_width - 96.0,
         height=18.0,
         align=TextStart,
       )
       .font(ui_font(11.0))
-      .foreground(ui_faint),
+      .foreground(ui_faint()),
       @views.spacer(min_length=8.0, weight=1.0),
       @views.button(
         "关闭",
@@ -725,14 +870,14 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
     ],
     spacing=8.0,
     align=Center,
-  ).frame(width=content_width + rail_width, height=26.0)
+  ).frame(width=body_width, height=26.0)
   @views.container(
     @views.column(
       [
         header,
-        @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+        @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
         body,
-        @views.divider(axis=Horizontal, color=ui_border_soft, inset=0.0),
+        @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
         footer,
       ],
       spacing=12.0,
@@ -740,11 +885,11 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
     ),
     width=sheet_width,
     height=sheet_height,
-    background=ui_surface,
+    background=ui_surface(),
     corner_radius=12.0,
     border=Some(
-      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
     ),
-    padding=20.0,
+    padding=sheet_padding,
   )
 }

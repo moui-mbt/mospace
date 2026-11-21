@@ -56,8 +56,6 @@ test "layout toggles and split are reflected in the model" {
   assert_eq(next.layout.groups.length(), 2)
   let (closed, _) = @app.update(next, CloseSplitRequested, services)
   assert_eq(closed.layout.groups.length(), 1)
-  let (ai, _) = @app.update(closed, ToggleAiPanel, services)
-  assert_true(ai.layout.show_ai)
 }
 
 ///|

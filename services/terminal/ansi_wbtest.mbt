@@ -33,9 +33,42 @@ test "OSC title sequences may end with ST" {
 }
 
 ///|
-test "carriage returns do not reach the transcript" {
+test "carriage returns survive so the transcript can replay redraws" {
   let filter = AnsiFilter::new()
-  assert_eq(filter.feed(@utf8.encode("first\r\nsecond\r\n")), "first\nsecond\n")
+  assert_eq(
+    filter.feed(@utf8.encode("first\r\nsecond\r\n")),
+    "first\r\nsecond\r\n",
+  )
+  assert_eq(filter.feed(@utf8.encode("working\r")), "working\r")
+}
+
+///|
+test "a carriage return overwrites the current line instead of appending" {
+  let transcript = Transcript::new(max_lines=10)
+  transcript.feed(@utf8.encode("working...\rdone\n"))
+  assert_eq(transcript.rows(), ["done"])
+}
+
+///|
+test "a shell prompt redraw leaves one clean line" {
+  let transcript = Transcript::new(max_lines=10)
+  // A right prompt is erased and redrawn from column zero with CR.
+  transcript.feed(@utf8.encode("%          \r\r% ready\n"))
+  assert_eq(transcript.rows(), ["% ready"])
+}
+
+///|
+test "backspaces move the cursor so progress bars settle on the last frame" {
+  let transcript = Transcript::new(max_lines=10)
+  transcript.feed(@utf8.encode("abcd\b\bXY\n"))
+  assert_eq(transcript.rows(), ["abXY"])
+}
+
+///|
+test "tabs expand to the next eight-column stop" {
+  let transcript = Transcript::new(max_lines=10)
+  transcript.feed(@utf8.encode("a\tb\n"))
+  assert_eq(transcript.rows(), ["a       b"])
 }
 
 ///|

@@ -29,6 +29,7 @@ fn view_label(view : DocumentView) -> String {
     NoteEdit => "note-edit"
     NoteRead => "note-read"
     CodeView => "code-view"
+    CodeEdit => "code-edit"
     ImageView => "image-view"
     Unsupported => "unsupported"
   }
@@ -42,6 +43,8 @@ fn view_from_label(label : String) -> DocumentView? {
     Some(NoteRead)
   } else if label == "code-view" {
     Some(CodeView)
+  } else if label == "code-edit" {
+    Some(CodeEdit)
   } else if label == "image-view" {
     Some(ImageView)
   } else if label == "unsupported" {
@@ -80,14 +83,17 @@ pub fn layout_to_json_string(layout : LayoutState) -> String {
   for group in layout.groups {
     groups.push(group_to_json(group))
   }
+  let ratios : Array[Json] = []
+  for share in layout.pane_shares() {
+    ratios.push(Json::number(share))
+  }
   let obj : Map[String, Json] = Map([])
-  obj["version"] = Json::number(1.0)
+  obj["version"] = Json::number(2.0)
   obj["left_width"] = Json::number(layout.left_width)
   obj["right_width"] = Json::number(layout.right_width)
-  obj["split_ratio"] = Json::number(layout.split_ratio)
+  obj["split_ratios"] = Json::array(ratios)
   obj["show_left"] = Json::boolean(layout.show_left)
   obj["show_right"] = Json::boolean(layout.show_right)
-  obj["show_ai"] = Json::boolean(layout.show_ai)
   obj["groups"] = Json::array(groups)
   obj["active_group"] = Json::number(layout.active_group.to_double())
   Json::object(obj).stringify(indent=2)
@@ -158,6 +164,39 @@ pub fn layout_from_json_string(text : String) -> LayoutState? {
           }
         _ => ()
       }
+      let resolved_groups : Array[EditorGroupState] = if groups.length() == 0 {
+        base.groups
+      } else {
+        groups
+      }
+      // Version 2 stores one share per column. Version 1 layouts keep the
+      // right-hand split ratio; older single-pane layouts need no hint.
+      let stored_ratios : Array[Double] = match obj.get("split_ratios") {
+        Some(Json::Array(items)) => {
+          let values : Array[Double] = []
+          for item in items {
+            match item {
+              Json::Number(value, ..) => values.push(value)
+              _ => ()
+            }
+          }
+          values
+        }
+        _ => []
+      }
+      let split_ratios : Array[Double] = if stored_ratios.length() > 0 {
+        stored_ratios
+      } else {
+        match layout_number_field(obj, "split_ratio") {
+          Some(ratio) =>
+            if resolved_groups.length() == 2 {
+              [ratio, 1.0 - ratio]
+            } else {
+              [1.0]
+            }
+          None => base.split_ratios
+        }
+      }
       let layout = {
         left_width: layout_number_field(obj, "left_width").unwrap_or(
           base.left_width,
@@ -165,19 +204,12 @@ pub fn layout_from_json_string(text : String) -> LayoutState? {
         right_width: layout_number_field(obj, "right_width").unwrap_or(
           base.right_width,
         ),
-        split_ratio: layout_number_field(obj, "split_ratio").unwrap_or(
-          base.split_ratio,
-        ),
+        split_ratios,
         show_left: layout_bool_field(obj, "show_left").unwrap_or(base.show_left),
         show_right: layout_bool_field(obj, "show_right").unwrap_or(
           base.show_right,
         ),
-        show_ai: layout_bool_field(obj, "show_ai").unwrap_or(base.show_ai),
-        groups: if groups.length() == 0 {
-          base.groups
-        } else {
-          groups
-        },
+        groups: resolved_groups,
         active_group: layout_number_field(obj, "active_group")
         .map(value => value.to_int())
         .unwrap_or(0),

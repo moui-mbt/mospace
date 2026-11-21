@@ -4,8 +4,8 @@ import {
   "wzzc-dev/moui/apphost",
   "wzzc-dev/moui/backend/macos" @macos_backend,
   "wzzc-dev/moui_skia_renderer" @render_skia,
+  "wzzc-dev/window/core" @window_core,
   "wzzc-dev/window/dpi",
-  "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/core/env",
 }

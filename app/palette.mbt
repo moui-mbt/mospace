@@ -133,17 +133,17 @@ fn palette_group_glyph(group : String) -> String {
 fn palette_text_style() -> @style.TextFieldStyle {
   let clear = @core.Brush::solid(@core.Color::rgba(r=0.0, g=0.0, b=0.0, a=0.0))
   let normal = @views.new_control_state_style(
-    foreground=ui_text,
+    foreground=ui_text(),
     background=clear,
     radius=0.0,
   )
   let focused = @views.new_control_state_style(
-    foreground=ui_text,
+    foreground=ui_text(),
     background=clear,
     radius=0.0,
   )
   let disabled = @views.new_control_state_style(
-    foreground=ui_faint,
+    foreground=ui_faint(),
     background=clear,
     radius=0.0,
   )
@@ -151,8 +151,8 @@ fn palette_text_style() -> @style.TextFieldStyle {
     normal~,
     focused~,
     disabled~,
-    placeholder_color=ui_faint,
-    cursor_color=ui_accent,
+    placeholder_color=ui_faint(),
+    cursor_color=ui_accent(),
     font=ui_font(13.0),
   )
 }
@@ -170,7 +170,7 @@ fn palette_row(
     @views.empty(),
     width=2.0,
     height=(height - 18.0).max(8.0),
-    background=if selected { ui_accent } else { ui_transparent },
+    background=if selected { ui_accent() } else { ui_transparent() },
     corner_radius=1.0,
     padding=0.0,
   )
@@ -183,11 +183,11 @@ fn palette_row(
     width=608.0,
     height~,
     background=if selected {
-      ui_accent_soft
+      ui_accent_soft()
     } else if hovered {
-      ui_hover
+      ui_hover()
     } else {
-      ui_transparent
+      ui_transparent()
     },
     corner_radius=6.0,
     padding=0.0,
@@ -241,7 +241,7 @@ fn palette_hit_row(
       align=TextEnd,
     )
     .font(mono_font(10.0))
-    .foreground(ui_faint)
+    .foreground(ui_faint())
   } else {
     @views.text(
       palette_kind_label(hit.path),
@@ -251,7 +251,7 @@ fn palette_hit_row(
       align=TextEnd,
     )
     .font(ui_font(10.5))
-    .foreground(ui_accent)
+    .foreground(ui_accent())
   }
   let title_line = @views.row(
     [
@@ -263,7 +263,7 @@ fn palette_hit_row(
         align=TextCenter,
       )
       .font(mono_font(11.0))
-      .foreground(if selected { ui_accent } else { ui_faint }),
+      .foreground(if selected { ui_accent() } else { ui_faint() }),
       @views.text(
         fit_text(
           hit.title,
@@ -280,7 +280,7 @@ fn palette_hit_row(
         align=TextStart,
       )
       .font(ui_font(13.0))
-      .foreground(ui_text),
+      .foreground(ui_text()),
       @views.spacer(min_length=8.0, weight=1.0),
       trailing,
     ],
@@ -297,7 +297,7 @@ fn palette_hit_row(
       align=TextStart,
     )
     .font(ui_font(11.0))
-    .foreground(ui_muted)
+    .foreground(ui_muted())
   } else {
     @views.row(
       [
@@ -309,7 +309,7 @@ fn palette_hit_row(
           align=TextStart,
         )
         .font(mono_font(10.0))
-        .foreground(ui_faint),
+        .foreground(ui_faint()),
         @views.spacer(min_length=6.0, weight=1.0),
         @views.text(
           if hit.line > 0 {
@@ -323,7 +323,7 @@ fn palette_hit_row(
           align=TextEnd,
         )
         .font(mono_font(9.5))
-        .foreground(ui_accent),
+        .foreground(ui_accent()),
       ],
       spacing=6.0,
       align=Center,
@@ -364,7 +364,7 @@ fn palette_command_row(
         align=TextCenter,
       )
       .font(mono_font(11.0))
-      .foreground(if selected { ui_accent } else { ui_faint }),
+      .foreground(if selected { ui_accent() } else { ui_faint() }),
       @views.text(
         command.label,
         role=Body,
@@ -373,7 +373,7 @@ fn palette_command_row(
         align=TextStart,
       )
       .font(ui_font(13.0))
-      .foreground(ui_text),
+      .foreground(ui_text()),
       @views.spacer(min_length=8.0, weight=1.0),
       @views.text(
         command.group,
@@ -383,7 +383,7 @@ fn palette_command_row(
         align=TextEnd,
       )
       .font(ui_font(10.5))
-      .foreground(ui_muted),
+      .foreground(ui_muted()),
       @views.text(
         shortcut,
         role=Caption,
@@ -392,7 +392,7 @@ fn palette_command_row(
         align=TextEnd,
       )
       .font(mono_font(9.5))
-      .foreground(ui_faint),
+      .foreground(ui_faint()),
     ],
     spacing=8.0,
     align=Center,
@@ -430,21 +430,21 @@ fn palette_tab(
       align=TextCenter,
     )
     .font(ui_font(11.5))
-    .foreground(if active { ui_accent } else { ui_muted }),
+    .foreground(if active { ui_accent() } else { ui_muted() }),
     width~,
     height=26.0,
     background=if active {
-      ui_surface
+      ui_surface()
     } else if hovered {
-      ui_hover
+      ui_hover()
     } else {
-      ui_transparent
+      ui_transparent()
     },
     corner_radius=5.0,
     border=if active {
       Some(
         @core.BorderStyle::new(
-          brush=@core.Brush::solid(ui_border_soft),
+          brush=@core.Brush::solid(ui_border_soft()),
           width=1.0,
         ),
       )
@@ -487,7 +487,7 @@ fn palette_tabs(model : AppModel) -> @core.View[Msg] {
     ),
     width=232.0,
     height=32.0,
-    background=ui_surface_alt,
+    background=ui_surface_alt(),
     corner_radius=7.0,
     padding=3.0,
   )
@@ -511,10 +511,10 @@ fn palette_empty_row(
             align=TextCenter,
           )
           .font(serif_font(18.0))
-          .foreground(ui_faint),
+          .foreground(ui_faint()),
           width=34.0,
           height=34.0,
-          background=ui_surface_alt,
+          background=ui_surface_alt(),
           corner_radius=17.0,
           padding=0.0,
         ),
@@ -526,7 +526,7 @@ fn palette_empty_row(
           align=TextCenter,
         )
         .font(ui_font(12.5))
-        .foreground(ui_muted),
+        .foreground(ui_muted()),
         @views.text(
           hint,
           role=Caption,
@@ -535,7 +535,7 @@ fn palette_empty_row(
           align=TextCenter,
         )
         .font(ui_font(11.0))
-        .foreground(ui_faint),
+        .foreground(ui_faint()),
       ],
       spacing=6.0,
       align=Center,
@@ -649,7 +649,7 @@ fn palette_hint(
       keycap(keys, key_width),
       @views.text(label, role=Caption, width=26.0, height=18.0, align=TextStart)
       .font(ui_font(10.5))
-      .foreground(ui_faint),
+      .foreground(ui_faint()),
     ],
     spacing=4.0,
     align=Center,
@@ -680,7 +680,7 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
             align=TextCenter,
           )
           .font(ui_font(13.0))
-          .foreground(ui_faint),
+          .foreground(ui_faint()),
           @views.text_field(
             model.palette_query,
             on_input=query => PaletteQueryChanged(query),
@@ -702,7 +702,7 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
             align=TextCenter,
           )
           .font(ui_font(12.0))
-          .foreground(ui_faint)
+          .foreground(ui_faint())
           .on_tap(PaletteQueryChanged("")),
         ],
         spacing=6.0,
@@ -713,15 +713,15 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
     ),
     width=608.0,
     height=42.0,
-    background=ui_surface,
+    background=ui_surface(),
     corner_radius=7.0,
     border=Some(
       @core.BorderStyle::new(
         brush=@core.Brush::solid(
           if model.palette_query == "" {
-            ui_border
+            ui_border()
           } else {
-            ui_accent
+            ui_accent()
           },
         ),
         width=1.0,
@@ -754,7 +754,7 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
         align=TextStart,
       )
       .font(ui_font(10.5))
-      .foreground(ui_faint),
+      .foreground(ui_faint()),
       @views.spacer(min_length=6.0, weight=1.0),
       @views.text(
         position,
@@ -764,7 +764,7 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
         align=TextEnd,
       )
       .font(ui_font(10.5))
-      .foreground(ui_muted),
+      .foreground(ui_muted()),
       palette_hint("↑↓", 24.0, "选择"),
       palette_hint("↵", 20.0, "打开"),
       palette_hint("esc", 28.0, "关闭"),
@@ -779,10 +779,10 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
       justify=@style.Start,
     ),
     width=640.0,
-    background=ui_surface,
+    background=ui_surface(),
     corner_radius=9.0,
     border=Some(
-      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border), width=1.0),
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
     ),
     padding=16.0,
   )
@@ -819,19 +819,6 @@ pub fn app_overlay_host(
         message=Some(SettingsClose),
       ),
       presented=model.settings_open,
-    ),
-  )
-  specs.push(
-    @views.PresentationSpec::new(
-      id="mospace-remote",
-      kind=@views.PresentationKind::Dialog,
-      content=remote_sheet(model),
-      modality=@views.PresentationModality::Modal,
-      dismiss=@views.PresentationDismissPolicy::new(
-        outside_tap=true,
-        message=Some(RemoteClose),
-      ),
-      presented=model.remote_open,
     ),
   )
   @views.overlay_host(base, specs)

@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub const MAX_GROUPS : Int32 = 4
+
 pub fn find_offsets(String, String) -> Array[Int32]
 
 pub fn layout_from_json_string(String) -> LayoutState?
@@ -69,6 +71,7 @@ pub(all) enum DocumentView {
   NoteEdit
   NoteRead
   CodeView
+  CodeEdit
   ImageView
   Unsupported
 }
@@ -107,10 +110,9 @@ pub fn HistoryEntry::to_repr(Self) -> @debug.Repr
 pub(all) struct LayoutState {
   left_width : Double
   right_width : Double
-  split_ratio : Double
+  split_ratios : Array[Double]
   mut show_left : Bool
   mut show_right : Bool
-  mut show_ai : Bool
   groups : Array[EditorGroupState]
   active_group : Int32
 }
@@ -121,10 +123,11 @@ pub fn LayoutState::default() -> Self
 pub fn LayoutState::equal(Self, Self) -> Bool
 pub fn LayoutState::forget_path(Self, String) -> Self
 pub fn LayoutState::not_equal(Self, Self) -> Bool
+pub fn LayoutState::pane_shares(Self) -> Array[Double]
 pub fn LayoutState::rename_path(Self, String, String) -> Self
 pub fn LayoutState::resize_left(Self, Double) -> Self
 pub fn LayoutState::resize_right(Self, Double) -> Self
-pub fn LayoutState::resize_split(Self, Double) -> Self
+pub fn LayoutState::resize_split(Self, Int32, Double) -> Self
 pub fn LayoutState::set_active_view(Self, DocumentView) -> Bool
 pub fn LayoutState::split(Self) -> Self
 pub fn LayoutState::to_json(Self) -> @json.Json

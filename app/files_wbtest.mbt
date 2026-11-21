@@ -140,15 +140,22 @@ test "pane resize drags update and clamp layout widths" {
     services,
   )
   assert_eq(right.layout.right_width, 380.0)
+  let split_model = {
+    let next = files_test_model()
+    next.layout = next.layout.split()
+    next
+  }
   let (split_start, _) = update(
-    model,
-    PaneResize(ResizeTarget::ResizeSplit, left_start, 0.0, 1000.0),
+    split_model,
+    PaneResize(ResizeTarget::ResizeSplit(0), left_start, 0.0, 1000.0),
     services,
   )
   let (split, _) = update(
     split_start,
-    PaneResize(ResizeTarget::ResizeSplit, left_changed, 100.0, 1000.0),
+    PaneResize(ResizeTarget::ResizeSplit(0), left_changed, 100.0, 1000.0),
     services,
   )
-  assert_eq(split.layout.split_ratio, 0.6)
+  let shares = split.layout.pane_shares()
+  assert_eq(shares.length(), 2)
+  assert_true(shares[0] > 0.59 && shares[0] < 0.61)
 }

@@ -1,12 +1,22 @@
 ///|
-/// A platform-neutral shortcut declaration. `primary` binds both Meta (macOS)
-/// and Control (Windows/Linux) so one catalog serves every host.
+/// A platform-neutral shortcut declaration. `primary` binds the host's primary
+/// accelerator: Meta on macOS, Control on Windows/Linux.
 pub(all) struct ShortcutSpec {
   key : String
   shift : Bool
   alt : Bool
   primary : Bool
   control_only : Bool
+}
+
+///|
+/// Which modifier the host treats as its primary accelerator. Registering a
+/// primary shortcut under both Meta and Control would make Control
+/// combinations (Ctrl+R, Ctrl+W, Ctrl+P, Ctrl+I, …) unreachable by the focused
+/// terminal and the editor, so each entry point picks exactly one.
+pub(all) enum PrimaryModifier {
+  Meta
+  Control
 }
 
 ///|
@@ -215,6 +225,13 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: ToggleReadMode,
     },
     {
+      id: "code-edit",
+      label: "切换代码编辑 / 预览",
+      group: "视图",
+      shortcut: Some(primary_shortcut("e")),
+      message: ToggleCodeMode,
+    },
+    {
       id: "focus-mode",
       label: if model.focus_mode {
         "退出专注模式"
@@ -227,18 +244,17 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
     },
     {
       id: "split",
-      label: if model.layout.groups.length() > 1 {
-        "关闭分栏"
-      } else {
-        "拆分编辑区"
-      },
+      label: "拆分编辑区",
       group: "视图",
       shortcut: Some(primary_shortcut("\\")),
-      message: if model.layout.groups.length() > 1 {
-        CloseSplitRequested
-      } else {
-        SplitRequested
-      },
+      message: SplitRequested,
+    },
+    {
+      id: "split-close",
+      label: "关闭当前分栏",
+      group: "视图",
+      shortcut: None,
+      message: CloseSplitRequested,
     },
     {
       id: "inspector-outline",
@@ -253,13 +269,6 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       group: "视图",
       shortcut: None,
       message: SetInspectorTab(InspectorTab::Links),
-    },
-    {
-      id: "inspector-ai",
-      label: "切换 AI 助手",
-      group: "AI",
-      shortcut: Some(primary_shortcut("a", shift=true)),
-      message: ToggleAiPanel,
     },
     {
       id: "inspector-trash",
@@ -312,13 +321,6 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       group: "编辑",
       shortcut: None,
       message: CodeCopySelectionRequested,
-    },
-    {
-      id: "explain-code",
-      label: "解释选中的代码",
-      group: "AI",
-      shortcut: None,
-      message: CodeExplainRequested,
     },
     {
       id: "undo",
@@ -450,35 +452,41 @@ fn app_program_command(
 }
 
 ///|
-/// Registers one catalog shortcut under the requested platform modifier flags.
-/// Primary shortcuts get both Meta (macOS) and Control (Windows/Linux) variants.
+/// Registers one catalog shortcut under the platform's primary modifier.
+/// Windows/Linux keep Control; macOS registers Meta only so plain Control
+/// combinations stay available for terminal input and editor bindings.
 fn push_shortcut_commands(
   commands : Array[@moui.ProgramCommand[Msg]],
   command : AppCommand,
   key : String,
   shortcut : ShortcutSpec,
+  primary_modifier~ : PrimaryModifier = Control,
 ) -> Unit {
   if shortcut.primary {
-    commands.push(
-      app_program_command(
-        command,
-        key,
-        meta=true,
-        control=false,
-        shift=shortcut.shift,
-        alt=shortcut.alt,
-      ),
-    )
-    commands.push(
-      app_program_command(
-        command,
-        key,
-        meta=false,
-        control=true,
-        shift=shortcut.shift,
-        alt=shortcut.alt,
-      ),
-    )
+    match primary_modifier {
+      PrimaryModifier::Meta =>
+        commands.push(
+          app_program_command(
+            command,
+            key,
+            meta=true,
+            control=false,
+            shift=shortcut.shift,
+            alt=shortcut.alt,
+          ),
+        )
+      PrimaryModifier::Control =>
+        commands.push(
+          app_program_command(
+            command,
+            key,
+            meta=false,
+            control=true,
+            shift=shortcut.shift,
+            alt=shortcut.alt,
+          ),
+        )
+    }
   } else if shortcut.control_only {
     commands.push(
       app_program_command(
@@ -517,11 +525,12 @@ fn shifted_key_variant(key : String) -> String? {
 }
 
 ///|
-/// Host-visible command table. Primary shortcuts register both Meta and
-/// Control variants; arrow commands exist only while the palette is open so
-/// they cannot shadow editor navigation.
+/// Host-visible command table. `primary_modifier` picks the accelerator the
+/// host reserves for primary shortcuts; arrow commands exist only while the
+/// palette is open so they cannot shadow editor navigation.
 pub fn app_program_commands(
   model : AppModel,
+  primary_modifier~ : PrimaryModifier = Control,
 ) -> Array[@moui.ProgramCommand[Msg]] {
   let commands : Array[@moui.ProgramCommand[Msg]] = []
   // The palette is modal: keep only its own mode switches while open, so
@@ -538,11 +547,23 @@ pub fn app_program_commands(
   for command in catalog {
     match command.shortcut {
       Some(shortcut) => {
-        push_shortcut_commands(commands, command, shortcut.key, shortcut)
+        push_shortcut_commands(
+          commands,
+          command,
+          shortcut.key,
+          shortcut,
+          primary_modifier~,
+        )
         if shortcut.shift {
           match shifted_key_variant(shortcut.key) {
             Some(upper) =>
-              push_shortcut_commands(commands, command, upper, shortcut)
+              push_shortcut_commands(
+                commands,
+                command,
+                upper,
+                shortcut,
+                primary_modifier~,
+              )
             None => ()
           }
         }

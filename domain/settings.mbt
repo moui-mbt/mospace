@@ -24,6 +24,120 @@ pub fn note_open_mode_from_label(label : String) -> NoteOpenMode {
 }
 
 ///|
+/// Base appearance. Custom accents apply in both modes; dark mode keeps the
+/// same hue but raises its lightness for contrast on dark surfaces.
+#derive(Eq, Debug)
+pub(all) enum ThemeMode {
+  LightMode
+  DarkMode
+}
+
+///|
+pub fn ThemeMode::label(self : ThemeMode) -> String {
+  match self {
+    LightMode => "light"
+    DarkMode => "dark"
+  }
+}
+
+///|
+pub fn theme_mode_from_label(label : String) -> ThemeMode {
+  if label == "dark" {
+    DarkMode
+  } else {
+    LightMode
+  }
+}
+
+///|
+/// Appearance preferences. `accent` is a canonical `#RRGGBB` string; malformed
+/// values fall back to the default teal when clamped.
+#derive(Eq, Debug)
+pub(all) struct ThemePrefs {
+  mode : ThemeMode
+  accent : String
+}
+
+///|
+pub fn ThemePrefs::default() -> ThemePrefs {
+  { mode: LightMode, accent: "#2D6A5A", }
+}
+
+///|
+pub fn ThemePrefs::clamp(self : ThemePrefs) -> ThemePrefs {
+  {
+    ..self,
+    accent: normalize_accent_color(self.accent).unwrap_or(
+      ThemePrefs::default().accent,
+    ),
+  }
+}
+
+///|
+fn accent_hex_pair(chars : Array[Char], start : Int32) -> Int32? {
+  match (hex_value(chars[start]), hex_value(chars[start + 1])) {
+    (Some(high), Some(low)) => Some(high * 16 + low)
+    _ => None
+  }
+}
+
+///|
+fn accent_hex_text(value : Int32) -> String {
+  let digits = "0123456789ABCDEF"
+  let high = match digits.get_char(value / 16) {
+    Some(ch) => ch
+    None => '0'
+  }
+  let low = match digits.get_char(value % 16) {
+    Some(ch) => ch
+    None => '0'
+  }
+  let out = StringBuilder()
+  out.write_char(high)
+  out.write_char(low)
+  out.to_string()
+}
+
+///|
+/// Normalize a user-entered accent color to canonical `#RRGGBB`. Accepts
+/// `#RGB`, `#RRGGBB`, and the same digits without a leading `#`; anything
+/// else is rejected so the UI can keep an in-progress draft without applying
+/// a broken palette.
+pub fn normalize_accent_color(text : String) -> String? {
+  let chars = text.trim().to_array()
+  let offset = if chars.length() > 0 && chars[0] == '#' { 1 } else { 0 }
+  let count = chars.length() - offset
+  let channels : (Int32, Int32, Int32)? = match count {
+    3 =>
+      match
+        (
+          hex_value(chars[offset]),
+          hex_value(chars[offset + 1]),
+          hex_value(chars[offset + 2]),
+        ) {
+        (Some(r), Some(g), Some(b)) => Some((r * 17, g * 17, b * 17))
+        _ => None
+      }
+    6 =>
+      match
+        (
+          accent_hex_pair(chars, offset),
+          accent_hex_pair(chars, offset + 2),
+          accent_hex_pair(chars, offset + 4),
+        ) {
+        (Some(r), Some(g), Some(b)) => Some((r, g, b))
+        _ => None
+      }
+    _ => None
+  }
+  match channels {
+    Some((r, g, b)) =>
+      Some("#" + accent_hex_text(r) + accent_hex_text(g) + accent_hex_text(b))
+    None => None
+  }
+}
+
+///|
 /// Terminal preferences. `shell` is the program the PTY bridge starts; an
 /// empty string means the platform default (`$SHELL`, then `/bin/sh`).
 #derive(Eq, Debug)
@@ -100,6 +214,7 @@ pub(all) struct AppSettings {
   terminal : TerminalPrefs
   remote : RemotePrefs
   ai : AiPrefs
+  theme : ThemePrefs
 }
 
 ///|
@@ -111,6 +226,7 @@ pub fn AppSettings::default() -> AppSettings {
     terminal: TerminalPrefs::default(),
     remote: RemotePrefs::default(),
     ai: AiPrefs::default(),
+    theme: ThemePrefs::default(),
   }
 }
 
@@ -121,6 +237,7 @@ pub fn AppSettings::clamp(self : AppSettings) -> AppSettings {
     reading_width: self.reading_width.max(520.0).min(900.0),
     terminal: self.terminal.clamp(),
     remote: self.remote.clamp(),
+    theme: self.theme.clamp(),
   }
 }
 
@@ -246,6 +363,32 @@ fn ai_prefs_from_json(json : Json, base : AiPrefs) -> AiPrefs {
 }
 
 ///|
+fn theme_prefs_to_json(prefs : ThemePrefs) -> Json {
+  let obj : Map[String, Json] = Map([])
+  obj["mode"] = Json::string(prefs.mode.label())
+  obj["accent"] = Json::string(prefs.accent)
+  Json::object(obj)
+}
+
+///|
+fn theme_prefs_from_json(json : Json, base : ThemePrefs) -> ThemePrefs {
+  match json {
+    Json::Object(obj) =>
+      {
+        mode: match settings_string_field(obj, "mode") {
+          Some(label) => theme_mode_from_label(label)
+          None => base.mode
+        },
+        accent: match settings_string_field(obj, "accent") {
+          Some(value) => normalize_accent_color(value).unwrap_or(base.accent)
+          None => base.accent
+        },
+      }
+    _ => base
+  }
+}
+
+///|
 /// Serialize application preferences. Versioned and content-free: it holds
 /// window and tool preferences, never note text or credentials.
 pub fn app_settings_to_json_string(settings : AppSettings) -> String {
@@ -256,6 +399,7 @@ pub fn app_settings_to_json_string(settings : AppSettings) -> String {
   obj["terminal"] = terminal_prefs_to_json(settings.terminal)
   obj["remote"] = remote_prefs_to_json(settings.remote)
   obj["ai"] = ai_prefs_to_json(settings.ai)
+  obj["theme"] = theme_prefs_to_json(settings.theme)
   Json::object(obj).stringify(indent=2)
 }
 
@@ -283,6 +427,10 @@ pub fn app_settings_from_json_string(text : String) -> AppSettings? {
         obj.get("ai").unwrap_or(Json::string("")),
         base.ai,
       )
+      let theme = theme_prefs_from_json(
+        obj.get("theme").unwrap_or(Json::string("")),
+        base.theme,
+      )
       Some(
         {
           version: settings_number_field(obj, "version")
@@ -295,6 +443,7 @@ pub fn app_settings_from_json_string(text : String) -> AppSettings? {
           terminal,
           remote,
           ai,
+          theme,
         }.clamp(),
       )
     }

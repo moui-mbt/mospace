@@ -2,9 +2,10 @@
 /// MoSpace visual system.
 ///
 /// The palette follows Winc's warm paper tokens (paper / ink / soft / rule /
-/// card) and keeps a single teal accent. Motty contributes the dense,
-/// grouped navigation rhythm: full-width rows, a quiet rail, and a selected
-/// state that reads as a tinted surface rather than a border.
+/// card) in light mode and an ink-dark counterpart in dark mode. The accent is
+/// user-selectable: every tinted surface (`accent_soft`, `selected`) is derived
+/// from the chosen seed, so a custom color propagates through tabs, rails and
+/// focus rings without repainting call sites.
 fn rgb(r : Int32, g : Int32, b : Int32) -> @core.Color {
   @core.Color::rgba(
     r=r.to_double() / 255.0,
@@ -15,61 +16,241 @@ fn rgb(r : Int32, g : Int32, b : Int32) -> @core.Color {
 }
 
 ///|
-let ui_background : @core.Color = rgb(243, 241, 235)
+/// One resolved set of visual tokens. The UI reads these through the `ui_*`
+/// accessors below so a theme switch only swaps the `palette_state` cell.
+priv struct Palette {
+  background : @core.Color
+  surface : @core.Color
+  surface_alt : @core.Color
+  text : @core.Color
+  muted : @core.Color
+  faint : @core.Color
+  accent : @core.Color
+  accent_soft : @core.Color
+  accent_soft_hover : @core.Color
+  on_accent : @core.Color
+  hover : @core.Color
+  selected : @core.Color
+  border : @core.Color
+  border_soft : @core.Color
+  danger : @core.Color
+  warning : @core.Color
+  code_bg : @core.Color
+  transparent : @core.Color
+  is_dark : Bool
+}
 
 ///|
-let ui_surface : @core.Color = rgb(255, 255, 255)
+let palette_state : Ref[Palette] = Ref(
+  palette_for(@domain.ThemePrefs::default()),
+)
 
 ///|
-let ui_surface_alt : @core.Color = rgb(248, 246, 241)
+fn digit_value(ch : Char) -> Int32 {
+  if ch >= '0' && ch <= '9' {
+    ch.to_int() - '0'.to_int()
+  } else if ch >= 'a' && ch <= 'f' {
+    ch.to_int() - 'a'.to_int() + 10
+  } else {
+    ch.to_int() - 'A'.to_int() + 10
+  }
+}
 
 ///|
-let ui_text : @core.Color = rgb(36, 34, 31)
+/// Decode the canonical `#RRGGBB` form produced by
+/// `@domain.normalize_accent_color`. A malformed value degrades to the default
+/// teal instead of panicking, which keeps hand-edited settings harmless.
+fn accent_color(prefs : @domain.ThemePrefs) -> @core.Color {
+  let hex = @domain.normalize_accent_color(prefs.accent).unwrap_or(
+    @domain.ThemePrefs::default().accent,
+  )
+  let chars = hex.to_array()
+  let channel = fn(index : Int32) {
+    digit_value(chars[index]) * 16 + digit_value(chars[index + 1])
+  }
+  rgb(channel(1), channel(3), channel(5))
+}
 
 ///|
-let ui_muted : @core.Color = rgb(122, 116, 106)
+/// Resolve a canonical `#RRGGBB` seed into a paint. Used by the appearance
+/// settings to show presets and the live preview before they are applied.
+fn seed_color(hex : String) -> @core.Color {
+  accent_color({ mode: @domain.LightMode, accent: hex, })
+}
 
 ///|
-let ui_faint : @core.Color = rgb(158, 151, 140)
+/// Readable foreground for an accent fill: white on dark seeds, near-black on
+/// light ones (same rule MoUI's palette uses).
+fn on_fill(fill : @core.Color) -> @core.Color {
+  let lum = fill.r * 0.299 + fill.g * 0.587 + fill.b * 0.114
+  if lum < 0.55 {
+    @core.Color::white()
+  } else {
+    @core.Color::rgba(r=0.10, g=0.10, b=0.12)
+  }
+}
 
 ///|
-let ui_accent : @core.Color = rgb(45, 106, 90)
+fn palette_for(prefs : @domain.ThemePrefs) -> Palette {
+  let seed = accent_color(prefs)
+  match prefs.mode {
+    @domain.LightMode => {
+      let surface = rgb(255, 255, 255)
+      {
+        background: rgb(243, 241, 235),
+        surface,
+        surface_alt: rgb(248, 246, 241),
+        text: rgb(36, 34, 31),
+        muted: rgb(122, 116, 106),
+        faint: rgb(158, 151, 140),
+        accent: seed,
+        accent_soft: seed.mix(surface, 0.86),
+        accent_soft_hover: seed.mix(surface, 0.78),
+        on_accent: on_fill(seed),
+        hover: rgb(245, 242, 236),
+        selected: seed.mix(surface, 0.92),
+        border: rgb(224, 218, 208),
+        border_soft: rgb(236, 231, 224),
+        danger: rgb(176, 64, 55),
+        warning: rgb(164, 116, 28),
+        code_bg: rgb(251, 250, 246),
+        transparent: @core.Color::transparent(),
+        is_dark: false,
+      }
+    }
+    @domain.DarkMode => {
+      // Dark seeds need a lift before they can carry text on an ink surface;
+      // the tinted containers are then mixed toward that surface.
+      let surface = rgb(35, 38, 41)
+      let accent = seed.lighten(0.32)
+      {
+        background: rgb(24, 26, 28),
+        surface,
+        surface_alt: rgb(42, 46, 50),
+        text: rgb(232, 230, 225),
+        muted: rgb(166, 160, 150),
+        faint: rgb(116, 111, 103),
+        accent,
+        accent_soft: accent.mix(surface, 0.78),
+        accent_soft_hover: accent.mix(surface, 0.68),
+        on_accent: on_fill(accent),
+        hover: rgb(31, 34, 37),
+        selected: accent.mix(surface, 0.88),
+        border: rgb(56, 61, 66),
+        border_soft: rgb(47, 52, 56),
+        danger: rgb(224, 122, 110),
+        warning: rgb(217, 168, 78),
+        code_bg: rgb(30, 33, 36),
+        transparent: @core.Color::transparent(),
+        is_dark: true,
+      }
+    }
+  }
+}
 
 ///|
-let ui_accent_soft : @core.Color = rgb(222, 237, 231)
+/// Swap the runtime palette. Every view reads the tokens through accessors, so
+/// the next painted frame picks up the new mode and accent; note sessions get
+/// re-paletted by the settings handler because they own a copy.
+pub fn apply_theme(prefs : @domain.ThemePrefs) -> Unit {
+  palette_state.val = palette_for(prefs.clamp())
+}
 
 ///|
-let ui_accent_soft_hover : @core.Color = rgb(210, 230, 223)
+fn ui_background() -> @core.Color {
+  palette_state.val.background
+}
 
 ///|
-let ui_hover : @core.Color = rgb(245, 242, 236)
+fn ui_surface() -> @core.Color {
+  palette_state.val.surface
+}
 
 ///|
-let ui_selected : @core.Color = rgb(233, 242, 238)
+fn ui_surface_alt() -> @core.Color {
+  palette_state.val.surface_alt
+}
 
 ///|
-let ui_border : @core.Color = rgb(224, 218, 208)
+fn ui_text() -> @core.Color {
+  palette_state.val.text
+}
 
 ///|
-let ui_border_soft : @core.Color = rgb(236, 231, 224)
+fn ui_muted() -> @core.Color {
+  palette_state.val.muted
+}
 
 ///|
-let ui_danger : @core.Color = rgb(176, 64, 55)
+fn ui_faint() -> @core.Color {
+  palette_state.val.faint
+}
 
 ///|
-let ui_warning : @core.Color = rgb(164, 116, 28)
+fn ui_accent() -> @core.Color {
+  palette_state.val.accent
+}
 
 ///|
-let ui_code_bg : @core.Color = rgb(251, 250, 246)
+fn ui_accent_soft() -> @core.Color {
+  palette_state.val.accent_soft
+}
 
 ///|
-let ui_transparent : @core.Color = @core.Color::rgba(r=0.0, g=0.0, b=0.0, a=0.0)
+fn ui_accent_soft_hover() -> @core.Color {
+  palette_state.val.accent_soft_hover
+}
+
+///|
+fn ui_on_accent() -> @core.Color {
+  palette_state.val.on_accent
+}
+
+///|
+fn ui_hover() -> @core.Color {
+  palette_state.val.hover
+}
+
+///|
+fn ui_selected() -> @core.Color {
+  palette_state.val.selected
+}
+
+///|
+fn ui_border() -> @core.Color {
+  palette_state.val.border
+}
+
+///|
+fn ui_border_soft() -> @core.Color {
+  palette_state.val.border_soft
+}
+
+///|
+fn ui_danger() -> @core.Color {
+  palette_state.val.danger
+}
+
+///|
+fn ui_warning() -> @core.Color {
+  palette_state.val.warning
+}
+
+///|
+fn ui_code_bg() -> @core.Color {
+  palette_state.val.code_bg
+}
+
+///|
+fn ui_transparent() -> @core.Color {
+  palette_state.val.transparent
+}
 
 ///|
 /// Window background used by the macOS transparent-titlebar host so the native
 /// titlebar and the app canvas share one color.
 pub fn window_background_color() -> @core.Color {
-  ui_background
+  ui_background()
 }
 
 ///|
@@ -105,50 +286,70 @@ fn overlay_motion() -> @core.MotionScale {
 }
 
 ///|
-/// The app palette: warm paper surfaces, ink text, one teal accent. Seeding
-/// MoUI's control tokens from the same colors keeps buttons, focus rings and
-/// text fields in step with the hand-painted surfaces.
+/// The app palette: paper or ink surfaces, contrast text, one user accent.
+/// Seeding MoUI's control tokens from the same colors keeps buttons, focus
+/// rings and text fields in step with the hand-painted surfaces.
 fn app_theme() -> @core.Theme {
+  let palette = palette_state.val
+  let base = if palette.is_dark {
+    @views.desktop_dark_theme()
+  } else {
+    @views.desktop_light_theme()
+  }
   @views.theme(
-    base=@views.desktop_light_theme(),
+    base~,
     palette=@core.ColorPalette::from_seed(
-      primary=ui_accent,
-      Light,
-      foreground=ui_text,
-      background=ui_background,
-      surface=ui_surface,
-      surface_variant=ui_surface_alt,
-      outline=ui_border,
-      muted=ui_muted,
+      primary=palette.accent,
+      if palette.is_dark {
+        Dark
+      } else {
+        Light
+      },
+      foreground=palette.text,
+      background=palette.background,
+      surface=palette.surface,
+      surface_variant=palette.surface_alt,
+      outline=palette.border,
+      muted=palette.muted,
     ),
     motion=overlay_motion(),
   )
 }
 
 ///|
+/// The code editor reuses the app theme but swaps the body face for the
+/// monospace stack. MoUI's `text_area` takes no font argument — it resolves
+/// its input font from `typography.body` — so overriding that tier is what
+/// makes the editable code surface monospace.
+fn code_editor_theme(size : Double) -> @core.Theme {
+  let base = app_theme()
+  base.with_typography({ ..base.typography, body: mono_font(size), })
+}
+
+///|
 /// A quiet control style for icon rails, tab bars and document toolbars:
-/// transparent at rest, a warm wash on hover, a teal-tinted wash while
-/// pressed. The default Ghost variant would use ink foreground, which is too
-/// loud for repeated chrome.
+/// transparent at rest, a wash on hover, an accent-tinted wash while pressed.
+/// The default Ghost variant would use ink foreground, which is too loud for
+/// repeated chrome.
 fn quiet_button_style() -> @views.ButtonStyle {
-  let clear = @core.Brush::solid(@core.Color::rgba(r=0.0, g=0.0, b=0.0, a=0.0))
+  let clear = @core.Brush::solid(ui_transparent())
   let normal = @views.new_control_state_style(
-    foreground=ui_muted,
+    foreground=ui_muted(),
     background=clear,
     radius=7.0,
   )
   let hovered = @views.new_control_state_style(
-    foreground=ui_text,
-    background=@core.Brush::solid(ui_hover),
+    foreground=ui_text(),
+    background=@core.Brush::solid(ui_hover()),
     radius=7.0,
   )
   let pressed = @views.new_control_state_style(
-    foreground=ui_text,
-    background=@core.Brush::solid(ui_selected),
+    foreground=ui_text(),
+    background=@core.Brush::solid(ui_selected()),
     radius=7.0,
   )
   let disabled = @views.new_control_state_style(
-    foreground=ui_faint,
+    foreground=ui_faint(),
     background=clear,
     radius=7.0,
   )
@@ -156,29 +357,69 @@ fn quiet_button_style() -> @views.ButtonStyle {
 }
 
 ///|
-/// Selected-state rail control: tinted teal surface, accent label, slightly
+/// Selected-state rail control: tinted accent surface, accent label, slightly
 /// deeper tint on hover. Reads as a current location, not a pressed button.
 fn rail_active_style() -> @views.ButtonStyle {
   let normal = @views.new_control_state_style(
-    foreground=ui_accent,
-    background=@core.Brush::solid(ui_accent_soft),
+    foreground=ui_accent(),
+    background=@core.Brush::solid(ui_accent_soft()),
     radius=7.0,
   )
   let hovered = @views.new_control_state_style(
-    foreground=ui_accent,
-    background=@core.Brush::solid(ui_accent_soft_hover),
+    foreground=ui_accent(),
+    background=@core.Brush::solid(ui_accent_soft_hover()),
     radius=7.0,
   )
   let pressed = @views.new_control_state_style(
-    foreground=ui_accent,
-    background=@core.Brush::solid(ui_accent_soft_hover),
+    foreground=ui_accent(),
+    background=@core.Brush::solid(ui_accent_soft_hover()),
     radius=7.0,
   )
   let disabled = @views.new_control_state_style(
-    foreground=ui_accent,
-    background=@core.Brush::solid(ui_accent_soft),
+    foreground=ui_accent(),
+    background=@core.Brush::solid(ui_accent_soft()),
     radius=7.0,
   )
+  @views.ButtonStyle::new(normal~, hovered~, pressed~, disabled~)
+}
+
+///|
+/// A clickable accent swatch for the appearance settings: filled with the
+/// candidate seed, a check mark in the readable foreground while selected, and
+/// a two-pixel ink rim on the active choice so close hues stay distinguishable.
+fn swatch_button_style(
+  color : @core.Color,
+  selected : Bool,
+) -> @views.ButtonStyle {
+  let rim = @core.BorderStyle::new(
+    brush=@core.Brush::solid(
+      if selected {
+        ui_text()
+      } else {
+        ui_border_soft()
+      },
+    ),
+    width=if selected { 2.0 } else { 1.0 },
+  )
+  let normal = @views.new_control_state_style(
+    foreground=on_fill(color),
+    background=@core.Brush::solid(color),
+    border=rim,
+    radius=8.0,
+  )
+  let hovered = @views.new_control_state_style(
+    foreground=on_fill(color),
+    background=@core.Brush::solid(color.lighten(0.06)),
+    border=rim,
+    radius=8.0,
+  )
+  let pressed = @views.new_control_state_style(
+    foreground=on_fill(color),
+    background=@core.Brush::solid(color.darken(0.06)),
+    border=rim,
+    radius=8.0,
+  )
+  let disabled = normal
   @views.ButtonStyle::new(normal~, hovered~, pressed~, disabled~)
 }
 
@@ -188,29 +429,29 @@ fn brand_mark(size : Double) -> @core.View[Msg] {
   @views.container(
     @views.text("M", role=Title, width=size, height=size, align=TextCenter)
     .font(serif_font(size * 0.62))
-    .foreground(@core.Color::white()),
+    .foreground(ui_on_accent()),
     width=size,
     height=size,
-    background=ui_accent,
+    background=ui_accent(),
     corner_radius=size * 0.28,
     padding=0.0,
   )
 }
 
 ///|
-/// A keyboard keycap: white face, hairline edge, monospace legend.
+/// A keyboard keycap: raised face, hairline edge, monospace legend.
 fn keycap(text : String, width : Double) -> @core.View[Msg] {
   @views.container(
     @views.text(text, role=Caption, width~, height=14.0, align=TextCenter)
     .font(mono_font(9.5))
-    .foreground(ui_faint),
+    .foreground(ui_faint()),
     width~,
     height=18.0,
-    background=ui_surface,
+    background=ui_surface(),
     corner_radius=4.0,
     border=Some(
       @core.BorderStyle::new(
-        brush=@core.Brush::solid(ui_border_soft),
+        brush=@core.Brush::solid(ui_border_soft()),
         width=1.0,
       ),
     ),
@@ -229,7 +470,7 @@ fn shortcut_hint(
       keycap(keys, width),
       @views.text(text, role=Caption, width=64.0, height=18.0, align=TextStart)
       .font(ui_font(10.5))
-      .foreground(ui_faint),
+      .foreground(ui_faint()),
     ],
     spacing=6.0,
     align=Center,
@@ -241,22 +482,27 @@ fn count_pill(text : String, active : Bool) -> @core.View[Msg] {
   @views.container(
     @views.text(text, role=Caption, width=28.0, height=16.0, align=TextCenter)
     .font(mono_font(9.5))
-    .foreground(if active { ui_accent } else { ui_faint }),
+    .foreground(if active { ui_accent() } else { ui_faint() }),
     width=28.0,
     height=18.0,
-    background=if active { ui_accent_soft } else { ui_surface_alt },
+    background=if active { ui_accent_soft() } else { ui_surface_alt() },
     corner_radius=9.0,
     padding=0.0,
   )
 }
 
 ///|
-/// Markdown links and WikiLinks carry the single teal accent instead of the
-/// editor library's default blue, so reading and WYSIWYG sheets use the same
-/// actionable color as tabs and selected rows.
+/// Markdown links and WikiLinks carry the accent instead of the editor
+/// library's default blue, so reading and WYSIWYG sheets use the same
+/// actionable color as tabs and selected rows. The base sheet follows the
+/// light/dark mode.
 pub fn rich_text_palette() -> @moui_richtext.MarkdownRichTextPalette {
-  let base = @moui_richtext.MarkdownRichTextPalette::light()
-  { ..base, link: ui_accent, }
+  let base = if palette_state.val.is_dark {
+    @moui_richtext.MarkdownRichTextPalette::dark()
+  } else {
+    @moui_richtext.MarkdownRichTextPalette::light()
+  }
+  { ..base, link: ui_accent(), }
 }
 
 ///|
@@ -266,4 +512,25 @@ pub fn note_session(source : String) -> @moui_richtext.MarkdownDocumentSession {
   @moui_richtext.MarkdownDocumentSession::new(source).with_rich_text_palette(
     Some(rich_text_palette()),
   )
+}
+
+///|
+/// Re-apply links and inline styles to every open note session. Sessions own a
+/// copy of the palette, so a mode or accent switch must refresh them or open
+/// notes keep the previous theme until they are reopened.
+pub fn refresh_note_palettes(
+  sessions : Map[String, @moui_richtext.MarkdownDocumentSession],
+) -> Unit {
+  let palette = rich_text_palette()
+  let keys : Array[String] = []
+  for key, _ in sessions.iter2() {
+    keys.push(key)
+  }
+  for key in keys {
+    match sessions.get(key) {
+      Some(session) =>
+        sessions.set(key, session.with_rich_text_palette(Some(palette)))
+      None => ()
+    }
+  }
 }

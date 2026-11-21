@@ -26,9 +26,11 @@ pub fn app_commands(AppModel) -> Array[AppCommand]
 
 pub fn app_overlay_host(@core.View[Msg], AppModel) -> @core.View[Msg]
 
-pub fn app_program_commands(AppModel) -> Array[@core.ProgramCommand[Msg]]
+pub fn app_program_commands(AppModel, primary_modifier? : PrimaryModifier) -> Array[@core.ProgramCommand[Msg]]
 
 pub fn app_settings_key() -> String
+
+pub fn apply_theme(@domain.ThemePrefs) -> Unit
 
 pub fn code_find_lines(String, String) -> Array[Int32]
 
@@ -48,6 +50,8 @@ pub fn ignore_patterns_to_text(Array[String]) -> String
 
 pub fn inspector_width(AppModel) -> Double
 
+pub fn is_remote_path(String) -> Bool
+
 pub fn layout_settings_key(String) -> String
 
 pub fn note_session(String) -> @moui_richtext.MarkdownDocumentSession
@@ -66,7 +70,7 @@ pub fn palette_view(AppModel) -> @core.View[Msg]
 
 pub fn palette_window(AppModel) -> PaletteWindow
 
-pub fn program(@aqueue.Queue[Job], String, @services.AppEnvironment) -> @runtime.AppRuntime
+pub fn program(@aqueue.Queue[Job], String, @services.AppEnvironment, primary_modifier? : PrimaryModifier) -> @runtime.AppRuntime
 
 pub fn recent_paths_from_text(String) -> Array[String]
 
@@ -77,6 +81,10 @@ pub fn recent_paths_push(Array[String], String, Int32) -> Array[String]
 pub fn recent_paths_text(Array[String]) -> String
 
 pub fn recent_settings_key(String) -> String
+
+pub fn refresh_note_palettes(Map[String, @moui_richtext.MarkdownDocumentSession]) -> Unit
+
+pub fn remote_store_path(String, String) -> String
 
 pub fn rich_text_palette() -> @moui_richtext.MarkdownRichTextPalette
 
@@ -191,6 +199,7 @@ pub(all) struct AppModel {
   mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
   mut settings : @domain.AppSettings
+  mut accent_draft : String
   mut settings_open : Bool
   mut settings_section : SettingsSection
   mut workspace_config : @domain.WorkspaceConfig
@@ -200,14 +209,12 @@ pub(all) struct AppModel {
   mut terminal_session : Int32
   mut terminal_shell_label : String
   mut terminal_transcript : @terminal.Transcript
-  mut terminal_input : String
   mut terminal_stick : Bool
   mut terminal_scroll : Double
   mut terminal_scroll_id : Int32
   mut terminal_scroll_request : @core.ScrollRequest
   mut terminal_height : Double
   mut terminal_poll_pending : Bool
-  mut remote_open : Bool
   mut remote_host : String
   mut remote_path : String
   mut remote_entries : Array[@remote.Entry]
@@ -215,6 +222,7 @@ pub(all) struct AppModel {
   mut remote_error : String
   mut remote_file_path : String
   mut remote_file_text : String
+  mut remote_docs : Array[String]
 }
 pub fn AppModel::active_document(Self) -> @workbench.OpenDocument?
 pub fn AppModel::active_path(Self) -> String
@@ -252,7 +260,6 @@ pub fn FileViewMode::to_repr(Self) -> @debug.Repr
 pub(all) enum InspectorTab {
   Outline
   Links
-  Ai
   Trash
 }
 pub fn InspectorTab::equal(Self, Self) -> Bool
@@ -343,7 +350,7 @@ pub(all) enum Msg {
   CodeScrolled(Double)
   ToggleSourceMode
   ToggleReadMode
-  ToggleAiPanel
+  ToggleCodeMode
   ProviderEndpointChanged(String)
   ProviderModelChanged(String)
   ProviderKeyChanged(String)
@@ -353,6 +360,9 @@ pub(all) enum Msg {
   AppSettingsLoaded(String?)
   AppSettingsSaved
   SetNoteOpenMode(@domain.NoteOpenMode)
+  SetThemeMode(@domain.ThemeMode)
+  ThemeAccentChanged(String)
+  ThemeAccentReset
   ReadingWidthStep(Int32)
   TerminalShellChanged(String)
   TerminalFontStep(Int32)
@@ -368,8 +378,8 @@ pub(all) enum Msg {
   TerminalToggle
   TerminalStartRequested
   TerminalStopRequested
-  TerminalInputChanged(String)
-  TerminalSubmit
+  TerminalKey(@core.KeyboardEvent)
+  TerminalTextInput(String)
   TerminalInterrupt
   TerminalClear
   TerminalPoll
@@ -383,7 +393,6 @@ pub(all) enum Msg {
   RemoteOpenEntry(Int32)
   RemoteUpRequested
   RemoteFileLoaded(String, Result[String, String])
-  RemoteClose
   RenameChanged(String)
   RenameApplyRequested
   RenameApplied(Result[String, String])
@@ -436,12 +445,17 @@ pub(all) struct PaletteWindow {
   count : Int32
 }
 
+pub(all) enum PrimaryModifier {
+  Meta
+  Control
+}
+
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum ResizeTarget {
   ResizeNone
   ResizeLeft
   ResizeRight
-  ResizeSplit
+  ResizeSplit(Int32)
   ResizeTerminal
 }
 pub fn ResizeTarget::equal(Self, Self) -> Bool
@@ -452,6 +466,7 @@ pub fn ResizeTarget::to_repr(Self) -> @debug.Repr
 #derive(Eq, @debug.Debug)
 pub(all) enum SettingsSection {
   GeneralSettings
+  AppearanceSettings
   ReadingSettings
   TerminalSettings
   RemoteSettings
@@ -475,6 +490,7 @@ pub fn ShortcutSpec::display(Self) -> String
 pub(all) enum SidebarTab {
   Files
   Tags
+  Remote
 }
 pub fn SidebarTab::equal(Self, Self) -> Bool
 pub fn SidebarTab::label(Self) -> String

@@ -57,6 +57,8 @@ pub fn line_at_offset(String, Int32) -> Int32
 
 pub fn link_destination_range(String, Int32, Int32, LinkKind) -> (Int32, Int32)
 
+pub fn normalize_accent_color(String) -> String?
+
 pub fn normalize_rel(String) -> String raise PathError
 
 pub fn note_open_mode_from_label(String) -> NoteOpenMode
@@ -85,6 +87,8 @@ pub fn should_skip_directory(String) -> Bool
 
 pub fn split_fragment(String) -> (String, String)
 
+pub fn theme_mode_from_label(String) -> ThemeMode
+
 pub fn workspace_config_from_json_string(String) -> WorkspaceConfig?
 
 pub fn workspace_config_to_json_string(WorkspaceConfig) -> String
@@ -110,6 +114,7 @@ pub(all) struct AppSettings {
   terminal : TerminalPrefs
   remote : RemotePrefs
   ai : AiPrefs
+  theme : ThemePrefs
 }
 pub fn AppSettings::clamp(Self) -> Self
 pub fn AppSettings::default() -> Self
@@ -266,6 +271,21 @@ pub(all) struct TerminalPrefs {
 }
 pub fn TerminalPrefs::clamp(Self) -> Self
 pub fn TerminalPrefs::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ThemeMode {
+  LightMode
+  DarkMode
+}
+pub fn ThemeMode::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ThemePrefs {
+  mode : ThemeMode
+  accent : String
+}
+pub fn ThemePrefs::clamp(Self) -> Self
+pub fn ThemePrefs::default() -> Self
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct WorkspaceConfig {

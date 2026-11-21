@@ -6,6 +6,7 @@ pub(all) enum DocumentView {
   NoteEdit
   NoteRead
   CodeView
+  CodeEdit
   ImageView
   Unsupported
 }
@@ -16,6 +17,7 @@ pub fn DocumentView::label(self : DocumentView) -> String {
     NoteEdit => "note-edit"
     NoteRead => "note-read"
     CodeView => "code-view"
+    CodeEdit => "code-edit"
     ImageView => "image-view"
     Unsupported => "unsupported"
   }
@@ -309,6 +311,8 @@ pub fn EditorGroupState::set_view(
 /// reading mode also keeps its view when reopened, so clicking a file in the
 /// sidebar never silently drops the user out of the reading surface; leaving
 /// reading mode stays an explicit toggle handled by the application layer.
+/// The same rule applies to a code tab in edit mode: re-clicking the file must
+/// not turn the editable surface back into a preview.
 pub fn EditorGroupState::open(
   self : EditorGroupState,
   path : String,
@@ -321,7 +325,8 @@ pub fn EditorGroupState::open(
     self.tabs[index] = {
       ..existing,
       view: if existing.pinned ||
-        (existing.view is NoteRead && view is NoteEdit) {
+        (existing.view is NoteRead && view is NoteEdit) ||
+        (existing.view is CodeEdit && view is CodeView) {
         existing.view
       } else {
         view
@@ -359,12 +364,26 @@ pub fn EditorGroupState::close(self : EditorGroupState, path : String) -> Bool {
 pub(all) struct LayoutState {
   left_width : Double
   right_width : Double
-  split_ratio : Double
+  /// Relative width of every editor column, one entry per group. Entries are
+  /// normalized to sum to 1 when read through `pane_shares`.
+  split_ratios : Array[Double]
   mut show_left : Bool
   mut show_right : Bool
-  mut show_ai : Bool
   groups : Array[EditorGroupState]
   active_group : Int32
+}
+
+///|
+/// The most editor columns the workspace will show. Past four columns every
+/// pane drops below a useful reading width on a laptop display.
+pub const MAX_GROUPS : Int32 = 4
+
+///|
+/// Lower bound of one column's share of the editor width. Wider windows get
+/// narrower floors at higher column counts, so three or four columns stay
+/// reachable instead of freezing at the two-column minimum.
+fn min_pane_share(count : Int32) -> Double {
+  (0.6 / count.max(1).to_double()).max(0.12)
 }
 
 ///|
@@ -372,10 +391,9 @@ pub fn LayoutState::default() -> LayoutState {
   {
     left_width: 260.0,
     right_width: 320.0,
-    split_ratio: 0.5,
+    split_ratios: [1.0],
     show_left: true,
     show_right: true,
-    show_ai: false,
     groups: [EditorGroupState::new()],
     active_group: 0,
   }
@@ -393,22 +411,54 @@ fn clamp(value : Double, low : Double, high : Double) -> Double {
 }
 
 ///|
+/// The pane shares actually used for layout: one normalized entry per group,
+/// with missing entries filled evenly and the per-column floor respected.
+pub fn LayoutState::pane_shares(self : LayoutState) -> Array[Double] {
+  let count = self.groups.length().max(1)
+  let floor = min_pane_share(count)
+  let even = 1.0 / count.to_double()
+  let shares : Array[Double] = []
+  for index in 0..<count {
+    let value = if index < self.split_ratios.length() {
+      self.split_ratios[index]
+    } else {
+      even
+    }
+    shares.push(value.max(floor))
+  }
+  let mut total = 0.0
+  for share in shares {
+    total = total + share
+  }
+  let normalized : Array[Double] = []
+  if total <= 0.0 {
+    for _ in 0..<count {
+      normalized.push(even)
+    }
+  } else {
+    for share in shares {
+      normalized.push(share / total)
+    }
+  }
+  normalized
+}
+
+///|
 pub fn LayoutState::clamp(self : LayoutState) -> LayoutState {
   let groups : Array[EditorGroupState] = if self.groups.length() == 0 {
     [EditorGroupState::new()]
-  } else if self.groups.length() > 2 {
-    self.groups[:2].to_owned()
+  } else if self.groups.length() > MAX_GROUPS {
+    self.groups[:MAX_GROUPS].to_owned()
   } else {
     self.groups
   }
   let active = self.active_group.max(0).min(groups.length() - 1)
+  let staged = { ..self, groups, active_group: active, }
   {
-    ..self,
+    ..staged,
     left_width: clamp(self.left_width, 180.0, 480.0),
     right_width: clamp(self.right_width, 220.0, 560.0),
-    split_ratio: clamp(self.split_ratio, 0.2, 0.8),
-    groups,
-    active_group: active,
+    split_ratios: staged.pane_shares(),
   }
 }
 
@@ -431,19 +481,63 @@ pub fn LayoutState::set_active_view(
 }
 
 ///|
-/// Split the active editor group, copying its active tab into the new group.
-/// At most two groups are supported in the MVP.
+/// Split the active editor group, copying its active tab into a new column
+/// inserted just to its right. Up to `MAX_GROUPS` columns are supported.
 pub fn LayoutState::split(self : LayoutState) -> LayoutState {
-  if self.groups.length() >= 2 {
+  let count = self.groups.length()
+  if count >= MAX_GROUPS {
     return self
   }
-  let source = self.groups[self.active_group]
+  let source_index = self.active_group.max(0).min(count - 1)
+  let source = self.groups[source_index]
   let group = EditorGroupState::new()
   match source.active_tab() {
     Some(tab) => group.open(tab.path, tab.view, false)
     None => ()
   }
-  { ..self, groups: [self.groups[0], group], active_group: 1, }
+  let groups : Array[EditorGroupState] = []
+  for index, existing in self.groups {
+    groups.push(existing)
+    if index == source_index {
+      groups.push(group)
+    }
+  }
+  // The new column takes half of the source column's share, so the total
+  // width stays the same and only the existing neighbor panes reflow.
+  let shares = self.pane_shares()
+  let next_shares : Array[Double] = []
+  for index, share in shares {
+    if index == source_index {
+      next_shares.push(share / 2.0)
+      next_shares.push(share / 2.0)
+    } else {
+      next_shares.push(share)
+    }
+  }
+  { ..self, groups, split_ratios: next_shares, active_group: source_index + 1, }
+}
+
+///|
+/// Resize one boundary: `share` is the new share of the column on the left of
+/// the seam, taken from the pair's combined width so the rest of the row does
+/// not move.
+pub fn LayoutState::resize_split(
+  self : LayoutState,
+  index : Int32,
+  share : Double,
+) -> LayoutState {
+  let shares = self.pane_shares()
+  if shares.length() < 2 {
+    return self
+  }
+  let boundary = index.max(0).min(shares.length() - 2)
+  let pair = shares[boundary] + shares[boundary + 1]
+  let floor = min_pane_share(shares.length())
+  let limit = if pair - floor > floor { pair - floor } else { pair / 2.0 }
+  let next = share.max(floor).min(limit)
+  shares[boundary] = next
+  shares[boundary + 1] = pair - next
+  { ..self, split_ratios: shares, }
 }
 
 ///|
@@ -465,14 +559,6 @@ pub fn LayoutState::resize_right(
 }
 
 ///|
-pub fn LayoutState::resize_split(
-  self : LayoutState,
-  ratio : Double,
-) -> LayoutState {
-  { ..self, split_ratio: ratio.max(0.30).min(0.70), }
-}
-
-///|
 /// Focus one editor group without changing its tabs.
 pub fn LayoutState::activate_group(
   self : LayoutState,
@@ -486,29 +572,58 @@ pub fn LayoutState::activate_group(
 }
 
 ///|
+/// Close the active editor column, merging its tabs into the column on its
+/// left (or the right when the first column closes). Documents opened only in
+/// the closing pane stay reachable, and the freed width goes to the survivor.
 pub fn LayoutState::close_split(self : LayoutState) -> LayoutState {
-  if self.groups.length() < 2 {
+  let count = self.groups.length()
+  if count < 2 {
     return self
   }
-  // Merge the second group's tabs into the first instead of dropping them.
-  // A document opened only in the right pane must not become unreachable.
-  let primary = self.groups[0]
-  let active_path = match primary.active_tab() {
+  let index = self.active_group.max(0).min(count - 1)
+  let target_index = if index == 0 { 1 } else { index - 1 }
+  let target = self.groups[target_index]
+  let active_path = match target.active_tab() {
     Some(tab) => Some(tab.path)
     None => None
   }
-  for tab in self.groups[1].tabs {
-    primary.open(tab.path, tab.view, tab.pinned)
+  for tab in self.groups[index].tabs {
+    target.open(tab.path, tab.view, tab.pinned)
   }
   match active_path {
     Some(path) =>
-      match primary.find(path) {
-        index if index >= 0 => primary.active = index
+      match target.find(path) {
+        found if found >= 0 => target.active = found
         _ => ()
       }
     None => ()
   }
-  { ..self, groups: [primary], active_group: 0, }
+  let shares = self.pane_shares()
+  let merged_share = shares[target_index] + shares[index]
+  let groups : Array[EditorGroupState] = []
+  let next_shares : Array[Double] = []
+  for cursor in 0..<count {
+    if cursor != index {
+      groups.push(self.groups[cursor])
+      next_shares.push(
+        if cursor == target_index {
+          merged_share
+        } else {
+          shares[cursor]
+        },
+      )
+    }
+  }
+  {
+    ..self,
+    groups,
+    split_ratios: next_shares,
+    active_group: if index == 0 {
+      0
+    } else {
+      index - 1
+    },
+  }
 }
 
 ///|

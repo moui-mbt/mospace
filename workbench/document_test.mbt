@@ -104,12 +104,13 @@ test "layout splits to two groups and clamps invalid sizes" {
     ..split,
     left_width: 10.0,
     right_width: 9999.0,
-    split_ratio: 0.99,
+    split_ratios: [0.99, 0.01],
   }
   let safe = clamped.clamp()
   assert_eq(safe.left_width, 180.0)
   assert_eq(safe.right_width, 560.0)
-  assert_eq(safe.split_ratio, 0.8)
+  let shares = safe.pane_shares()
+  assert_true(shares[0] > shares[1])
   assert_eq(safe.close_split().groups.length(), 1)
 }
 

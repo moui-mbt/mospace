@@ -232,7 +232,7 @@ pub fn default_shell() -> String {
 /// the program is never re-parsed by a shell.
 pub fn shell_argv(shell : String) -> Array[String] {
   let args : Array[String] = []
-  let current = StringBuilder::StringBuilder(size_hint=shell.length())
+  let current = StringBuilder::StringBuilder(capacity=shell.length())
   let mut quoted = false
   let mut started = false
   for character in shell {

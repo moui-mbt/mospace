@@ -20,12 +20,13 @@ pub(all) enum AppViewMode {
 
 ///|
 /// Right inspector pages. The outline is the default reading companion; links
-/// keeps backlinks, tags and broken references together; AI owns the assistant.
+/// keeps backlinks, tags and broken references together; trash keeps deleted
+/// resources recoverable. AI configuration lives in Settings instead of a
+/// dedicated inspector page.
 #derive(Eq, Debug, ToJson)
 pub(all) enum InspectorTab {
   Outline
   Links
-  Ai
   Trash
 }
 
@@ -34,7 +35,6 @@ pub fn InspectorTab::label(self : InspectorTab) -> String {
   match self {
     Outline => "大纲"
     Links => "链接"
-    Ai => "AI"
     Trash => "回收站"
   }
 }
@@ -46,7 +46,8 @@ pub(all) enum ResizeTarget {
   ResizeNone
   ResizeLeft
   ResizeRight
-  ResizeSplit
+  /// The seam between editor column `index` and column `index + 1`.
+  ResizeSplit(Int32)
   /// The bottom terminal panel's top seam.
   ResizeTerminal
 }
@@ -94,6 +95,9 @@ pub fn sort_directory_entries(
 pub(all) enum SidebarTab {
   Files
   Tags
+  /// Browsing a remote folder over ssh, listed in the same sidebar as local
+  /// files.
+  Remote
 }
 
 ///|
@@ -101,6 +105,7 @@ pub fn SidebarTab::label(self : SidebarTab) -> String {
   match self {
     Files => "文件"
     Tags => "标签"
+    Remote => "远程"
   }
 }
 
@@ -180,6 +185,7 @@ pub(all) enum AiTask {
 #derive(Eq, Debug)
 pub(all) enum SettingsSection {
   GeneralSettings
+  AppearanceSettings
   ReadingSettings
   TerminalSettings
   RemoteSettings
@@ -193,7 +199,8 @@ pub(all) enum SettingsSection {
 pub fn SettingsSection::label(self : SettingsSection) -> String {
   match self {
     GeneralSettings => "通用"
-    ReadingSettings => "阅读与外观"
+    AppearanceSettings => "外观"
+    ReadingSettings => "阅读"
     TerminalSettings => "终端"
     RemoteSettings => "远程"
     AiSettings => "AI"
@@ -209,6 +216,7 @@ pub fn SettingsSection::label(self : SettingsSection) -> String {
 pub fn settings_sections() -> Array[SettingsSection] {
   [
     GeneralSettings,
+    AppearanceSettings,
     ReadingSettings,
     TerminalSettings,
     RemoteSettings,
@@ -277,6 +285,10 @@ pub(all) struct AppModel {
   mut layout_loaded : Bool
   /// Application preferences loaded from the platform settings store.
   mut settings : @domain.AppSettings
+  /// In-progress accent text. Kept separate from the applied accent so a
+  /// half-typed hex value never repaints the whole workspace, and an invalid
+  /// draft stays visible in the field instead of snapping back.
+  mut accent_draft : String
   mut settings_open : Bool
   mut settings_section : SettingsSection
   /// Workspace policy loaded from `.mospace/workspace.json`.
@@ -294,7 +306,6 @@ pub(all) struct AppModel {
   mut terminal_session : Int32
   mut terminal_shell_label : String
   mut terminal_transcript : @terminal.Transcript
-  mut terminal_input : String
   /// Follow the newest output. Cleared when the user scrolls back through the
   /// transcript, restored by the panel's follow button.
   mut terminal_stick : Bool
@@ -309,8 +320,8 @@ pub(all) struct AppModel {
   /// and this flag keeps two panels' worth of re-arms from starting a second,
   /// parallel chain.
   mut terminal_poll_pending : Bool
-  /// Remote folder browser sheet, driven by `ssh` through the worker queue.
-  mut remote_open : Bool
+  /// Remote folder browser, rendered as the sidebar's third page. Every `ssh`
+  /// job runs through the worker queue.
   mut remote_host : String
   mut remote_path : String
   mut remote_entries : Array[@remote.Entry]
@@ -318,6 +329,9 @@ pub(all) struct AppModel {
   mut remote_error : String
   mut remote_file_path : String
   mut remote_file_text : String
+  /// Store paths (`ssh://host/path`) opened from the remote browser. They stay
+  /// read-only previews and are kept out of the persisted layout.
+  mut remote_docs : Array[String]
 }
 
 ///|
@@ -382,6 +396,7 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     trash_confirm_empty: false,
     layout_loaded: false,
     settings: @domain.AppSettings::default(),
+    accent_draft: @domain.ThemePrefs::default().accent,
     settings_open: false,
     settings_section: GeneralSettings,
     workspace_config: @domain.WorkspaceConfig::default(),
@@ -391,7 +406,6 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     terminal_session: 0,
     terminal_shell_label: "",
     terminal_transcript: @terminal.Transcript::new(),
-    terminal_input: "",
     terminal_stick: true,
     terminal_scroll: 0.0,
     terminal_scroll_id: 0,
@@ -401,7 +415,6 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     ),
     terminal_height: 220.0,
     terminal_poll_pending: false,
-    remote_open: false,
     remote_host: "",
     remote_path: "",
     remote_entries: [],
@@ -409,7 +422,21 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     remote_error: "",
     remote_file_path: "",
     remote_file_text: "",
+    remote_docs: [],
   }
+}
+
+///|
+/// Remote documents live in the store under a synthetic `ssh://host/path`
+/// scheme so they can be opened as tabs without ever touching a local file.
+pub fn remote_store_path(host : String, path : String) -> String {
+  let suffix = if path.has_prefix("/") { path } else { "/" + path }
+  "ssh://" + host + suffix
+}
+
+///|
+pub fn is_remote_path(path : String) -> Bool {
+  path.has_prefix("ssh://")
 }
 
 ///|

@@ -13,9 +13,12 @@ MoSpace 是一个本地优先的知识工作台：一个工作空间对应一个
 - 外部文件拖放导入：按投放目标选择目录，同名自动改名，导入后同步刷新树/网格/索引。
 - 双栏分屏：聚焦栏可编辑，非聚焦栏只读预览。
 - 基于本地检索的 AI 问答、选区整理与预览后插入笔记。
+- 终端面板：PTY 会话、转写区 + 整行输入、中断/清空/结束；终端流控与启动参数参考 `moonbitlang/openseek`。
+- 远程文件夹浏览：经系统 `ssh` 列远端目录、读远端文件，复用本机已有的 SSH 配置。
+- 设置页：通用、阅读与外观、终端、远程、AI、快捷键、工作空间、关于 8 个分区，经 MoUI 应用设置存储持久化（`mospace:app-settings:v1`；最近文件按工作区路径分键）。
 - macOS、Windows、Linux 的原生入口。
 
-代码编辑、语义跳转、终端、构建运行、Git、调试、块引用、嵌入、图谱、同步和协作不在首版实现。
+代码编辑、语义跳转、构建运行、Git、调试、块引用、嵌入、图谱、同步和协作不在首版实现。
 
 ## 包结构与职责
 
@@ -26,8 +29,10 @@ services/recovery/     草稿与文件操作日志
 services/index/        Markdown CST 提取、搜索、反链、草稿覆盖
 services/refactor/     重命名/移动的引用补丁计划与事务
 services/ai/           会话生命周期、上下文、引用校验、provider、提案
+services/terminal/     PTY 会话、openseek 式 ack 窗口流控、转写解码
+services/remote/       经系统 ssh 的远端目录/文件读取
 workbench/             文档 Store、标签、编辑组、导航、布局
-app/                   MoUI 模型、命令目录、面板/检查器视图与 Program
+app/                   MoUI 模型、命令目录、终端/远程/设置面板、Program
 vendor/moui_richtext/  RichText 编辑器/阅读器的本地补丁分叉（WikiLink、⌘/Ctrl-点击、调色板）
 cmd/macos|windows|linux/ 三平台宿主入口
 ```
@@ -71,6 +76,20 @@ cmd/macos|windows|linux/ 三平台宿主入口
 - `complete` 是非流式 OpenAI-compatible 调用；超时使用 async 超时，取消在请求前后检查。真实 HTTP 行为需按 endpoint 验证。
 - `apply_proposal` 在应用前校验文档 revision；过期提案返回 `StaleRevision`，不会覆盖新编辑。
 
+### services/terminal
+
+- `Command` / `Event` 都是带 session id 的枚举，pump 是唯一持有 PTY 子进程的角色：UI 只发命令，收带序列号的输出块，旧 shell 留下的命令打不进新会话。
+- 流控沿用 openseek 的「序列号 + 累计 ack 窗口」：`READ_CHUNK_BYTES = 16_384`、`HIGH_WATERMARK_BYTES = 262_144`、`DRAIN_POLL_MILLIS = 20`。UI 按累计序列号 `acknowledge_through` 归还欠账；未确认字节达到高水位时 pump 暂停读取，内核 PTY 缓冲自然阻塞子进程，`cat` 大文件不会灌爆转写区。
+- 输出保持原始字节，UI 侧的 `Transcript` 负责 UTF-8 与 ANSI 解码，块边界不会切断多字节字符。
+- 启动 argv 与 openseek 对齐：`/usr/bin/env TERM=xterm-256color COLORTERM=truecolor $SHELL -l`。
+- `Close` 关闭 PTY 子进程；`Resize` 只在面板尺寸变化时发送。
+
+### services/remote
+
+- 只构造远端命令，经系统 `ssh`（`BatchMode=yes`、`ConnectTimeout`）执行：列目录 `ls -1ap --`、读文件 `cat --`，路径单引号转义，只假定远端 POSIX shell。
+- 不引入 sftp 依赖，用户已有的 `~/.ssh/config`、agent 和跳板机配置直接生效。
+- 失败映射为 `NotConfigured` / `SshFailed`，在面板和设置页给出可读提示。
+
 ### workbench
 
 - `DocumentStore` 为每个资源路径保存唯一 `OpenDocument`；标签和编辑组只引用路径，避免多个缓冲区互相覆盖。
@@ -91,7 +110,11 @@ cmd/macos|windows|linux/ 三平台宿主入口
 - 外部导入由 `services/filesystem/import.mbt` 完成：普通文件原子复制、同名 `-1` 后缀、工作空间内文件跳过；导入消息在 UI 线程同步应用，避免后台回调丢失导致网格不刷新。
 - `update` 是纯状态迁移；磁盘、索引和网络工作通过 `Effect::task` 投递到 async 队列。AI provider 请求也进入同一 worker（`Job::Ai`），`AiFinished` 按 request id 丢弃迟到或已取消的结果。
 - `view` 构造三栏工作台：文件/标签、单栏或双栏编辑区、大纲/链接/AI/回收站检查器；编辑区普通点击只移动光标并展开链接源码，⌘/Ctrl+点击才映射为 `LinkAtOffsetClicked`；活动标签的 `Tab.view` 为 `NoteRead` 时，编辑区换成只读 `markdown_viewer` 面板（680pt 行宽、15pt，工具栏收敛为「编辑 / 源码」），点击链接（含改写后的 WikiLink）映射为 `LinkTargetClicked`。阅读是标签状态而不是文档状态：`ToggleReadMode` 只改活动标签，重新打开同一路径仍保持阅读，只有显式「编辑」或 `ToggleSourceMode` 才离开。
-- 平台入口创建 `aqueue.Queue`，在 `with_task_group` 中运行 worker 与窗口泵；worker 串行消费文件、回收站和 AI 任务。
+- `terminal_view.mbt` 是「转写区 + 整行输入」而不是字符网格：MoUI 文本系统拿不到逐键扫描与光标制表，回车才整行发送；中断发 `\u{03}`；`cols` 固定 100，`rows` 由面板高度和字号算。转写区固定行高、不 wrap，底部偏移由真实行高 × 行数减视口算出，跟随滚动不会被超大 y 值顶出视口。
+- 终端轮询不是 timer subscription：MoUI 的 Linux/X11 后端不跑 GLib 主循环，`environment.timer()` 不会 tick；`TerminalTick` 是 worker 队列里的自续约 job，每 50ms 投递一次 `TerminalPoll`，并保证同一时刻只有一个 poll 在飞。
+- `settings_view.mbt` 的 8 个分区共用左侧 rail + 右侧表单，内容直接绑定 `domain/settings.mbt` 的持久化字段（终端 shell/字号/回滚行数、远程 host/user/port/根路径、AI provider、快捷键说明等）；分区高度只由内容决定，不再钉 `height=0.0`。
+- `remote_view.mbt` 是右侧 sheet，列表和读文件都经 `Job::RemoteList` / `Job::RemoteRead` 进 worker，UI 线程不等待 ssh。
+- 平台入口创建 `aqueue.Queue`，在 `with_task_group` 中运行 worker 与窗口泵；worker 串行消费文件、回收站、AI、终端和远程任务。
 
 ## 界面设计
 
@@ -178,6 +201,16 @@ question → SearchIndex.search → collect_sources → build_context
 → validate_citations → 预览并插入/替换（revision 校验）→ DocumentStore.set_draft
 ```
 
+### 终端与远程
+
+```text
+TerminalSubmit → Command::Write(id, bytes) → run_pump → PTY
+PTY 输出块(sequence) → Command::Event → Transcript 解码 → TerminalPoll → 视图重建
+Ack 窗口：UI acknowledge_through → Command::Ack(id, sequence) → pump 继续读
+TerminalTick(worker 自续约，50ms) → TerminalPoll → 读欠账/裁剪 → 重绘
+RemoteList / RemoteRead → worker(ssh) → RemoteListed / RemoteFileLoaded → 面板刷新
+```
+
 ## 关键决策
 
 1. **文件优先**：选择 Markdown/源码文件作为权威内容，避免引入块数据库和迁移成本。
@@ -195,12 +228,18 @@ question → SearchIndex.search → collect_sources → build_context
 13. **专注是临时视图**：`focus_mode` 只在当前进程生效，显隐与居中列都由视图叠加，不写布局设置；退出即回到用户上次保存的布局，避免一次专注切换永久改写工作台。
 14. **显隐是布局字段**：检查器折叠由 `layout.show_right` 持久化，标签条右端 `▤`、活动栏 `▤`、`⌘⌥I` 和命令面板都只改这一字段；命令面板的页签命令与 AI 入口负责显式展开，保证隐藏后仍有可见的恢复路径。
 15. **富文本补丁收在 fork**：`vendor/moui_richtext` 在 Apache-2.0 下保留上游代码，只加 WikiLink 解析/重建、⌘/Ctrl-点击跳转与可注入调色板三项最小改动；`light()` 保持默认，MoSpace 通过 `rich_text_palette()` 只改链接色。
+16. **终端流控照抄 openseek**：16 KiB 块、256 KiB 高水位、20 ms 欠账轮询，ack 用累计序列号而不是逐块确认，块边界重启时不用重新对齐计数。
+17. **终端不做字符网格**：MoUI 没有逐键扫描和终端模拟，采用转写区 + 整行输入；不假装实现 VT 终端，避免半成品键盘/光标语义。
+18. **终端轮询用 worker job 而不是 timer**：Linux 后端没有 GLib 主循环，`environment.timer()` 不 tick；自续约 job 让 X11 上也能按墙钟推进，同时只保留一个在飞 poll，不会堵住 worker 队列。
+19. **远程复用系统 ssh**：不引入新协议栈，用户已有 SSH 配置、agent 和跳板机配置直接生效；代价是只支持远端 POSIX shell。
 
 ## 平台事实
 
 - MoUI 0.6.2 的 Linux 服务桥已接入文本/二进制文件、目录和设置；旧文档中的 Linux text-file unavailable 不适用于当前源码。
 - Windows UIA 与 Linux AT-SPI 的原生 accessibility readiness 仍为 false；首版只验收基础键盘访问、缩放和对比度，不宣称完整屏幕阅读器兼容。
-- 三平台入口均已在 macOS 上交叉编译为 native 可执行文件；Windows/Linux 的运行时行为尚未在本机验证。
+- Linux/X11（无头 `:99` + Openbox、1280×800）已实测终端、远程面板与设置页的主路径；Windows 的运行时行为尚未在本机验证。
+- MoUI 0.6.2 的 Linux host 没有接 `frame_clock`，动画原本按绘制帧 `+16ms` 合成，动画时长与帧率绑定；`wzzc-dev/MoUI#28` 给 Linux 补了单调时钟。合并前 `app/theme.mbt` 的 `overlay_motion()` 把 `motion.normal_ms` 归零作为兜底，保证弹窗首帧不透明。
+- 本机绘制实测（release、1280×800、CPU raster）：一帧约 45ms —— 视图重建 19ms、全窗栅格化 21ms、present 4.4ms；异步泵再固定睡 8ms，因此上限约 20fps，动画和终端回显都受此约束。
 
 ## 许可与来源
 
@@ -208,6 +247,7 @@ question → SearchIndex.search → collect_sources → build_context
 - `vendor/moui_richtext`：MoUI 0.6.2 / Apache-2.0 的本地分叉，许可原文见 `vendor/moui_richtext/LICENSE`，补丁说明见 `vendor/moui_richtext/README.mospace.md`。
 - `mizchi/markdown`：MIT。
 - `moonbitlang/async`、`moonbitlang/x`：Apache-2.0。
+- `moonbitlang/openseek`：Apache-2.0；终端流控与启动参数只借鉴设计，未复制源码。
 - momark 应用层未查到明确 license 字段；本计划只复用其设计思路和许可证明确的底层组件，未直接抽取 momark 应用源码。
 - 思源笔记为 AGPL-3.0；本项目只借鉴产品设计，不引入其代码。
 

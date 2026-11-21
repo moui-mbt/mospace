@@ -1,0 +1,49 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "wzzc-dev/MoSpace/services/remote"
+
+// Values
+pub async fn list_dir(target~ : Target, path~ : String) -> Listing raise RemoteError
+
+pub fn parent_path(String) -> String
+
+pub async fn read_file(target~ : Target, path~ : String) -> String raise RemoteError
+
+pub fn shell_quote(String) -> String
+
+pub fn ssh_argv(Target, String) -> Array[String]
+
+// Errors
+pub suberror RemoteError {
+  NotConfigured
+  SshFailed(String)
+}
+pub fn RemoteError::output(Self, &Logger) -> Unit
+pub fn RemoteError::to_string(Self) -> String
+pub impl Show for RemoteError
+
+// Types and methods
+pub(all) struct Entry {
+  name : String
+  path : String
+  is_dir : Bool
+}
+pub fn Entry::new(name~ : String, path~ : String, is_dir~ : Bool) -> Self
+
+pub(all) struct Listing {
+  path : String
+  parent : String
+  entries : Array[Entry]
+}
+
+pub(all) struct Target {
+  host : String
+  port : Int32
+  identity : String
+  timeout_seconds : Int32
+}
+pub fn Target::is_configured(Self) -> Bool
+pub fn Target::new(host~ : String, port~ : Int32, identity~ : String, timeout_seconds~ : Int32) -> Self
+
+// Type aliases
+
+// Traits

@@ -44,6 +44,10 @@ You can browse and install extra skills here:
 - Run `moon test` to check tests pass. MoonBit supports snapshot testing; when
   changes affect outputs, run `moon test --update` to refresh snapshots.
 
+- A full `moon test` also compiles the macOS backend stubs pulled in from
+  dependencies and therefore always fails on Linux. Run the tests per package
+  instead, skipping `cmd/*` (it needs the Skia assets).
+
 - Prefer `assert_eq` or `assert_true(pattern is Pattern(...))` for results that
   are stable or very unlikely to change. For snapshot tests that record
   structured debugging output, derive `Debug` and use `debug_inspect`, rather

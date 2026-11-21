@@ -211,8 +211,8 @@ test "inline link spans are absolute offsets into the document" {
   let expected = ["[[h]]", "[[h2]]", "[[p]]", "[[l]]", "[[q]]"]
   assert_eq(record.links.length(), expected.length())
   for i, link in record.links {
-    let from = link.span_from.to_int()
-    let to = link.span_to.to_int()
+    let from = link.span_from
+    let to = link.span_to
     assert_eq(span_text(source, from, to), expected[i])
     assert_eq(from, index_of(source, expected[i]))
   }
@@ -256,7 +256,7 @@ test "backlink context is centered on the real link offset" {
   let backlinks = index.backlinks("notes/产品设计.md")
   assert_eq(backlinks.length(), 1)
   let occurrence = backlinks[0].occurrences[0]
-  assert_eq(occurrence.span_from.to_int(), index_of(readme, "[[产品设计]]"))
+  assert_eq(occurrence.span_from, index_of(readme, "[[产品设计]]"))
   let context = backlinks[0].context(index)
   assert_true(context.has_prefix("…"))
   assert_true(context.contains("入口："))

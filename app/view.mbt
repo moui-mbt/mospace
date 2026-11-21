@@ -1591,9 +1591,9 @@ fn note_editor(
   // Reading and WYSIWYG share one measure and one type size, so switching
   // between them only changes the affordances, never the line length.
   let body_width = if model.focus_mode {
-    inner_width.min(760.0)
+    inner_width.min(model.settings.reading_width + 80.0)
   } else {
-    inner_width.min(680.0)
+    inner_width.min(model.settings.reading_width)
   }
   let body = if read_mode {
     markdown_pane(path, doc.draft, body_width, editor_height, "read:", 15.0)
@@ -2143,7 +2143,7 @@ fn read_only_pane(
   let inner_width = (width - 34.0).max(120.0)
   let inner_height = (height - 32.0).max(120.0)
   let body_height = (inner_height - 45.0).max(120.0)
-  let body_width = inner_width.min(680.0)
+  let body_width = inner_width.min(model.settings.reading_width)
   let body = if doc.kind is @domain.Markdown {
     markdown_pane(
       path,
@@ -2564,6 +2564,30 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           },
         ),
         @views.button(
+          "▤",
+          on_click=TerminalToggle,
+          variant=if model.terminal_open { Outline } else { Ghost },
+          style=quiet_button_style(),
+          width=32.0,
+          height=30.0,
+        ).accessibility_label("终端面板"),
+        @views.button(
+          "⇄",
+          on_click=RemoteToggle,
+          variant=if model.remote_open { Outline } else { Ghost },
+          style=quiet_button_style(),
+          width=32.0,
+          height=30.0,
+        ).accessibility_label("远程文件夹"),
+        @views.button(
+          "⚙",
+          on_click=SettingsOpen,
+          variant=Ghost,
+          style=quiet_button_style(),
+          width=32.0,
+          height=30.0,
+        ).accessibility_label("设置"),
+        @views.button(
           "新建",
           on_click=NewNoteRequested,
           variant=Tonal,
@@ -2771,7 +2795,18 @@ pub fn root(
   viewport_width : Double,
   viewport_height : Double,
 ) -> @core.View[Msg] {
-  let main_height = (viewport_height - 48.0 - 26.0 - 2.0).max(240.0)
+  let terminal_height = if model.terminal_open {
+    model.terminal_height
+  } else {
+    0.0
+  }
+  let terminal_seam = if model.terminal_open { 8.0 } else { 0.0 }
+  let main_height = (viewport_height -
+  48.0 -
+  26.0 -
+  2.0 -
+  terminal_height -
+  terminal_seam).max(240.0)
   let pad = 8.0
   let gutter = 8.0
   let focus = model.focus_mode
@@ -2853,16 +2888,22 @@ pub fn root(
     width=viewport_width,
     height=main_height,
   )
-  let content = @views.column(
-      [
-        app_bar(model, viewport_width).frame(height=48.0),
-        @views.divider(axis=Horizontal, color=ui_border, inset=0.0),
-        main,
-        @views.divider(axis=Horizontal, color=ui_border, inset=0.0),
-        status_bar(model, viewport_width).frame(height=26.0),
-      ],
-      spacing=0.0,
+  let content_children : Array[@core.View[Msg]] = [
+    app_bar(model, viewport_width).frame(height=48.0),
+    @views.divider(axis=Horizontal, color=ui_border, inset=0.0),
+    main,
+  ]
+  if model.terminal_open {
+    content_children.push(terminal_resize_handle(model, viewport_width))
+    content_children.push(
+      terminal_panel(model, viewport_width, terminal_height),
     )
+  }
+  content_children.push(
+    @views.divider(axis=Horizontal, color=ui_border, inset=0.0),
+  )
+  content_children.push(status_bar(model, viewport_width).frame(height=26.0))
+  let content = @views.column(content_children, spacing=0.0)
     .frame(width=viewport_width, height=viewport_height)
     .on_file_drop((paths, _) => {
       ImportFilesRequested(paths, default_import_folder(model))
@@ -2878,6 +2919,8 @@ pub fn root(
   // keyboard activation (for example Enter closing the focused tab). The
   // overlay remains fully interactive; global shortcuts still dispatch.
   let base = @views.stack([background, content])
-  let base = base.disabled(disabled=model.palette_open)
+  let base = base.disabled(
+    disabled=model.palette_open || model.settings_open || model.remote_open,
+  )
   app_overlay_host(base, model).theme(app_theme())
 }

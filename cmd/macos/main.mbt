@@ -18,6 +18,7 @@ async fn main {
       }
     }
   }
+  let terminal_pump : async () -> Unit = async fn() { @terminal.run_pump() }
   let window : async () -> Unit = async fn() {
     @apphost.run_app(
       "MoSpace",
@@ -42,5 +43,7 @@ async fn main {
     )
     .run_async_pump()
   }
-  @macos_backend.run_window_with_workers(window~, workers=[worker])
+  @macos_backend.run_window_with_workers(window~, workers=[
+    worker, terminal_pump,
+  ])
 }

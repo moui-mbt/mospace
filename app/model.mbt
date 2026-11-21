@@ -47,6 +47,8 @@ pub(all) enum ResizeTarget {
   ResizeLeft
   ResizeRight
   ResizeSplit
+  /// The bottom terminal panel's top seam.
+  ResizeTerminal
 }
 
 ///|
@@ -173,6 +175,51 @@ pub(all) enum AiTask {
 }
 
 ///|
+/// Settings sheet sections. The left rail of the settings page owns this
+/// value; the sheet renders one section at a time.
+#derive(Eq, Debug)
+pub(all) enum SettingsSection {
+  GeneralSettings
+  ReadingSettings
+  TerminalSettings
+  RemoteSettings
+  AiSettings
+  ShortcutSettings
+  WorkspaceSettings
+  AboutSettings
+}
+
+///|
+pub fn SettingsSection::label(self : SettingsSection) -> String {
+  match self {
+    GeneralSettings => "通用"
+    ReadingSettings => "阅读与外观"
+    TerminalSettings => "终端"
+    RemoteSettings => "远程"
+    AiSettings => "AI"
+    ShortcutSettings => "快捷键"
+    WorkspaceSettings => "工作空间"
+    AboutSettings => "关于"
+  }
+}
+
+///|
+/// Display order of the settings rail. One list feeds both the rail and the
+/// keyboard section cycling, so a section can never be unreachable.
+pub fn settings_sections() -> Array[SettingsSection] {
+  [
+    GeneralSettings,
+    ReadingSettings,
+    TerminalSettings,
+    RemoteSettings,
+    AiSettings,
+    ShortcutSettings,
+    WorkspaceSettings,
+    AboutSettings,
+  ]
+}
+
+///|
 /// The complete application state. All content lives in `store`; the index is
 /// a rebuildable projection and never owns the only copy of a document.
 pub(all) struct AppModel {
@@ -228,9 +275,49 @@ pub(all) struct AppModel {
   mut trash_entries : Array[@filesystem.TrashEntry]
   mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
+  /// Application preferences loaded from the platform settings store.
+  mut settings : @domain.AppSettings
+  mut settings_open : Bool
+  mut settings_section : SettingsSection
+  /// Workspace policy loaded from `.mospace/workspace.json`.
+  mut workspace_config : @domain.WorkspaceConfig
   /// Transient distraction-free view. Not persisted: leaving the desktop
   /// session always returns to the workspace layout saved on disk.
   mut focus_mode : Bool
+  /// Bottom terminal panel: open/hidden is a session-visible preference, the
+  /// PTY itself lives in the terminal service.
+  mut terminal_open : Bool
+  mut terminal_running : Bool
+  /// Id of the live PTY session, 0 when none. Output from another id belongs to
+  /// a shell that is already gone and is ignored, so a restart can never mix
+  /// two sessions into one transcript.
+  mut terminal_session : Int32
+  mut terminal_shell_label : String
+  mut terminal_transcript : @terminal.Transcript
+  mut terminal_input : String
+  /// Follow the newest output. Cleared when the user scrolls back through the
+  /// transcript, restored by the panel's follow button.
+  mut terminal_stick : Bool
+  mut terminal_scroll : Double
+  mut terminal_scroll_id : Int32
+  /// Latest scroll request; the scroll view applies each id exactly once, so
+  /// holding the last one is enough to pin the transcript to the newest row.
+  mut terminal_scroll_request : @core.ScrollRequest
+  /// Dragged height of the bottom panel, in points.
+  mut terminal_height : Double
+  /// One poll job is in flight. The poll loop re-arms itself from `TerminalPoll`,
+  /// and this flag keeps two panels' worth of re-arms from starting a second,
+  /// parallel chain.
+  mut terminal_poll_pending : Bool
+  /// Remote folder browser sheet, driven by `ssh` through the worker queue.
+  mut remote_open : Bool
+  mut remote_host : String
+  mut remote_path : String
+  mut remote_entries : Array[@remote.Entry]
+  mut remote_loading : Bool
+  mut remote_error : String
+  mut remote_file_path : String
+  mut remote_file_text : String
 }
 
 ///|
@@ -294,7 +381,34 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     trash_entries: [],
     trash_confirm_empty: false,
     layout_loaded: false,
+    settings: @domain.AppSettings::default(),
+    settings_open: false,
+    settings_section: GeneralSettings,
+    workspace_config: @domain.WorkspaceConfig::default(),
     focus_mode: false,
+    terminal_open: false,
+    terminal_running: false,
+    terminal_session: 0,
+    terminal_shell_label: "",
+    terminal_transcript: @terminal.Transcript::new(),
+    terminal_input: "",
+    terminal_stick: true,
+    terminal_scroll: 0.0,
+    terminal_scroll_id: 0,
+    terminal_scroll_request: @core.ScrollRequest::new(
+      id=0,
+      offset=@core.Point::new(x=0.0, y=0.0),
+    ),
+    terminal_height: 220.0,
+    terminal_poll_pending: false,
+    remote_open: false,
+    remote_host: "",
+    remote_path: "",
+    remote_entries: [],
+    remote_loading: false,
+    remote_error: "",
+    remote_file_path: "",
+    remote_file_text: "",
   }
 }
 
@@ -303,6 +417,13 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
 /// settings, never inside the workspace directory.
 pub fn layout_settings_key(root : String) -> String {
   "mospace:layout:" + root
+}
+
+///|
+/// Application preferences are per install, not per workspace: one record in
+/// the platform settings store, never inside a workspace directory.
+pub fn app_settings_key() -> String {
+  "mospace:app-settings:v1"
 }
 
 ///|
@@ -449,7 +570,7 @@ pub fn AppModel::index_workspace(self : AppModel) -> Unit {
     let entries = @filesystem.list_directory_sync(
       self.root,
       dir,
-      @domain.WorkspaceConfig::default(),
+      self.workspace_config,
       false,
     ) catch {
       _ => continue

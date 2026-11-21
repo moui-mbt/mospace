@@ -1,0 +1,62 @@
+///|
+test "app settings round trip" {
+  let settings : @domain.AppSettings = {
+    version: 1,
+    open_mode: @domain.ReadNote,
+    reading_width: 760.0,
+    terminal: { shell: "/bin/zsh", font_size: 15.0, scrollback: 5_000, },
+    remote: { port: 2_222, identity: "~/.ssh/id_ed25519", timeout_seconds: 30, },
+    ai: { endpoint: "http://127.0.0.1:8080/v1", model: "local-model", },
+  }
+  let encoded = @domain.app_settings_to_json_string(settings)
+  let decoded = @domain.app_settings_from_json_string(encoded).unwrap()
+  assert_eq(decoded, settings)
+}
+
+///|
+test "app settings fall back per field on damaged records" {
+  let decoded = @domain.app_settings_from_json_string(
+    "{\"version\":1,\"reading_width\":\"wide\",\"terminal\":{\"shell\":\"/bin/fish\"}}",
+  ).unwrap()
+  let base = @domain.AppSettings::default()
+  assert_eq(decoded.reading_width, base.reading_width)
+  assert_eq(decoded.terminal.shell, "/bin/fish")
+  assert_eq(decoded.terminal.font_size, base.terminal.font_size)
+  assert_eq(decoded.open_mode, base.open_mode)
+  assert_true(@domain.app_settings_from_json_string("{") is None)
+}
+
+///|
+test "app settings clamp out-of-range values" {
+  let decoded = @domain.app_settings_from_json_string(
+    "{\"version\":1,\"reading_width\":2000,\"terminal\":{\"font_size\":40,\"scrollback\":1},\"remote\":{\"port\":70000,\"timeout_seconds\":0}}",
+  ).unwrap()
+  assert_eq(decoded.reading_width, 900.0)
+  assert_eq(decoded.terminal.font_size, 20.0)
+  assert_eq(decoded.terminal.scrollback, 200)
+  assert_eq(decoded.remote.port, 65_535)
+  assert_eq(decoded.remote.timeout_seconds, 3)
+}
+
+///|
+test "workspace config round trip" {
+  let config : @domain.WorkspaceConfig = {
+    ..@domain.WorkspaceConfig::default(),
+    ignore: ["node_modules", "*.tmp"],
+    follow_symlinks: true,
+    max_text_bytes: 4_096,
+  }
+  let encoded = @domain.workspace_config_to_json_string(config)
+  let decoded = @domain.workspace_config_from_json_string(encoded).unwrap()
+  assert_eq(decoded, config)
+}
+
+///|
+test "workspace config ignores malformed entries and missing fields" {
+  let decoded = @domain.workspace_config_from_json_string(
+    "{\"version\":1,\"ignore\":[\"vendor\",3],\"future\":true}",
+  ).unwrap()
+  assert_eq(decoded.ignore, ["vendor"])
+  assert_false(decoded.follow_symlinks)
+  assert_true(@domain.workspace_config_from_json_string("[]") is None)
+}

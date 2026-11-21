@@ -88,6 +88,23 @@ fn mono_font(size : Double) -> @core.FontSpec {
 }
 
 ///|
+/// Dialogs and sheets must land opaque on their first painted frame.
+///
+/// MoUI fades a presented overlay subtree in over `motion.normal_ms`, stepped
+/// by the animation clock — and on the X11 host the clock advances a fixed
+/// 16 ms per *painted* frame, not per wall-clock millisecond. At this app's
+/// frame rate that stretches the nominal 180 ms fade into a visible interval
+/// of translucent panels (~0.4 s; over a second in a debug build), so the note
+/// text underneath reads through the dialog. Zeroing this one tier makes the
+/// surface snap to full opacity: `normal_ms` in a subtree's environment is
+/// sampled only by the overlay enter fade (the exit ghost samples the runtime
+/// environment, so a closing dialog still fades out). Press feedback keeps its
+/// `fast_ms` fade.
+fn overlay_motion() -> @core.MotionScale {
+  { ..@core.MotionScale::default(), normal_ms: 0.0, }
+}
+
+///|
 /// The app palette: warm paper surfaces, ink text, one teal accent. Seeding
 /// MoUI's control tokens from the same colors keeps buttons, focus rings and
 /// text fields in step with the hand-painted surfaces.

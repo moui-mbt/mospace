@@ -808,5 +808,31 @@ pub fn app_overlay_host(
       presented=model.palette_open,
     ),
   ]
+  specs.push(
+    @views.PresentationSpec::new(
+      id="mospace-settings",
+      kind=@views.PresentationKind::Dialog,
+      content=settings_view(model),
+      modality=@views.PresentationModality::Modal,
+      dismiss=@views.PresentationDismissPolicy::new(
+        outside_tap=true,
+        message=Some(SettingsClose),
+      ),
+      presented=model.settings_open,
+    ),
+  )
+  specs.push(
+    @views.PresentationSpec::new(
+      id="mospace-remote",
+      kind=@views.PresentationKind::Dialog,
+      content=remote_sheet(model),
+      modality=@views.PresentationModality::Modal,
+      dismiss=@views.PresentationDismissPolicy::new(
+        outside_tap=true,
+        message=Some(RemoteClose),
+      ),
+      presented=model.remote_open,
+    ),
+  )
   @views.overlay_host(base, specs)
 }

@@ -10,14 +10,14 @@ pub(all) enum Job {
     path~ : String,
     text~ : String,
     revision~ : @domain.Revision,
-    emit~ : (Msg) -> Unit,
+    emit~ : (Msg) -> Unit
   )
   Trash(root~ : String, path~ : String, stamp~ : String, emit~ : (Msg) -> Unit)
   ListTrash(root~ : String, emit~ : (Msg) -> Unit)
   RestoreTrash(
     root~ : String,
     entry~ : @filesystem.TrashEntry,
-    emit~ : (Msg) -> Unit,
+    emit~ : (Msg) -> Unit
   )
   EmptyTrash(root~ : String, emit~ : (Msg) -> Unit)
   Rename(
@@ -25,16 +25,31 @@ pub(all) enum Job {
     plan~ : @refactor.RenamePlan,
     index~ : @index.SearchIndex,
     operation_id~ : String,
-    emit~ : (Msg) -> Unit,
+    emit~ : (Msg) -> Unit
   )
   NewNote(root~ : String, path~ : String, text~ : String, emit~ : (Msg) -> Unit)
+  LoadWorkspaceConfig(root~ : String, emit~ : (Msg) -> Unit)
+  SaveWorkspaceConfig(root~ : String, text~ : String, emit~ : (Msg) -> Unit)
   Ai(
     config~ : @ai.ProviderConfig,
     messages~ : Array[@ai.ChatMessage],
     request_id~ : UInt64,
-    emit~ : (Msg) -> Unit,
+    emit~ : (Msg) -> Unit
   )
+  /// Remote folder work runs here so the window never waits on ssh latency.
+  RemoteList(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)
+  RemoteRead(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)
+  /// One tick of the terminal panel's poll loop. It is a queued job rather than
+  /// a timer subscription because the host timer source is not usable on every
+  /// backend: the X11 host has no GLib main loop, so `g_timeout_add` never fires
+  /// there and the panel would never drain PTY output.
+  TerminalTick(emit~ : (Msg) -> Unit)
 }
+
+///|
+/// How long one poll job waits before the panel drains the PTY queue again.
+/// 20 polls per second is enough that shell output shows up as it is produced.
+const TERMINAL_POLL_MILLIS : Int32 = 50
 
 ///|
 pub async fn run_job(job : Job) -> Unit {
@@ -123,6 +138,52 @@ pub async fn run_job(job : Job) -> Unit {
         err => Err(err.to_string())
       }
       emit(NewNoteSaved(path, result))
+    }
+    LoadWorkspaceConfig(root~, emit~) => {
+      let text : String? = Some(
+        @filesystem.load_text_file_sync(root, ".mospace/workspace.json").text,
+      ) catch {
+        _ => None
+      }
+      emit(WorkspaceConfigLoaded(text))
+    }
+    SaveWorkspaceConfig(root~, text~, emit~) => {
+      let result = Ok(
+        @filesystem.write_text_atomic_sync(
+          root,
+          ".mospace/workspace.json",
+          text,
+          @filesystem.Utf8,
+          @filesystem.Lf,
+          @domain.Revision::zero(),
+        ),
+      ) catch {
+        err => Err(err.to_string())
+      }
+      emit(
+        WorkspaceConfigSaved(
+          match result {
+            Ok(_) => Ok(())
+            Err(message) => Err(message)
+          },
+        ),
+      )
+    }
+    TerminalTick(emit~) => {
+      @async.sleep(TERMINAL_POLL_MILLIS)
+      emit(TerminalPoll)
+    }
+    RemoteList(target~, path~, emit~) => {
+      let result = Ok(@remote.list_dir(target~, path~)) catch {
+        err => Err(err.to_string())
+      }
+      emit(RemoteListed(result))
+    }
+    RemoteRead(target~, path~, emit~) => {
+      let result = Ok(@remote.read_file(target~, path~)) catch {
+        err => Err(err.to_string())
+      }
+      emit(RemoteFileLoaded(path, result))
     }
     Ai(config~, messages~, request_id~, emit~) => {
       let result = @ai.complete(config, messages, false, () => false)

@@ -7,6 +7,10 @@ import {
 }
 
 // Values
+pub fn app_settings_from_json_string(String) -> AppSettings?
+
+pub fn app_settings_to_json_string(AppSettings) -> String
+
 pub fn classify_path(String) -> ResourceKind
 
 pub fn compare_text(String, String) -> Int32
@@ -55,6 +59,8 @@ pub fn link_destination_range(String, Int32, Int32, LinkKind) -> (Int32, Int32)
 
 pub fn normalize_rel(String) -> String raise PathError
 
+pub fn note_open_mode_from_label(String) -> NoteOpenMode
+
 pub fn parent_rel(String) -> String raise PathError
 
 pub fn parse_wikilink_body(String) -> (String, String, String)
@@ -79,12 +85,35 @@ pub fn should_skip_directory(String) -> Bool
 
 pub fn split_fragment(String) -> (String, String)
 
+pub fn workspace_config_from_json_string(String) -> WorkspaceConfig?
+
+pub fn workspace_config_to_json_string(WorkspaceConfig) -> String
+
 // Errors
 pub suberror PathError {
   PathError(message~ : String)
 }
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct AiPrefs {
+  endpoint : String
+  model : String
+}
+pub fn AiPrefs::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AppSettings {
+  version : Int32
+  open_mode : NoteOpenMode
+  reading_width : Double
+  terminal : TerminalPrefs
+  remote : RemotePrefs
+  ai : AiPrefs
+}
+pub fn AppSettings::clamp(Self) -> Self
+pub fn AppSettings::default() -> Self
+
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct ContentFingerprint {
   length : Int32
@@ -153,6 +182,22 @@ pub fn LinkStatus::not_equal(Self, Self) -> Bool
 pub fn LinkStatus::to_json(Self) -> @json.Json
 pub fn LinkStatus::to_repr(Self) -> @debug.Repr
 
+#derive(Eq, @debug.Debug)
+pub(all) enum NoteOpenMode {
+  EditNote
+  ReadNote
+}
+pub fn NoteOpenMode::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RemotePrefs {
+  port : Int32
+  identity : String
+  timeout_seconds : Int32
+}
+pub fn RemotePrefs::clamp(Self) -> Self
+pub fn RemotePrefs::default() -> Self
+
 pub(all) struct ResolveContext {
   resources : Array[String]
   aliases : Map[String, Array[String]]
@@ -206,12 +251,21 @@ pub fn ResourceKind::to_repr(Self) -> @debug.Repr
 #derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
 pub(all) struct Revision(UInt64)
 pub fn Revision::equal(Self, Self) -> Bool
-pub fn Revision::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn Revision::from_json(@json.Json, @json.JsonPath) -> Self raise @json.JsonDecodeError
 pub fn Revision::is_zero(Self) -> Bool
 pub fn Revision::not_equal(Self, Self) -> Bool
 pub fn Revision::to_json(Self) -> @json.Json
 pub fn Revision::to_repr(Self) -> @debug.Repr
 pub fn Revision::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TerminalPrefs {
+  shell : String
+  font_size : Double
+  scrollback : Int32
+}
+pub fn TerminalPrefs::clamp(Self) -> Self
+pub fn TerminalPrefs::default() -> Self
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct WorkspaceConfig {

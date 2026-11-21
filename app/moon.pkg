@@ -7,6 +7,8 @@ import {
   "wzzc-dev/MoSpace/services/index",
   "wzzc-dev/MoSpace/services/refactor",
   "wzzc-dev/MoSpace/services/ai",
+  "wzzc-dev/MoSpace/services/terminal",
+  "wzzc-dev/MoSpace/services/remote",
   "wzzc-dev/moui",
   "wzzc-dev/moui/runtime",
   "wzzc-dev/moui/views",
@@ -14,6 +16,7 @@ import {
   "wzzc-dev/moui/core",
   "wzzc-dev/MoSpace/vendor/moui_richtext",
   "wzzc-dev/moui/services",
+  "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/core/env",
 }

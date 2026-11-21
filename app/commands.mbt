@@ -124,6 +124,27 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: PrevTabRequested,
     },
     {
+      id: "toggle-terminal",
+      label: "终端面板",
+      group: "视图",
+      shortcut: Some(primary_shortcut("`")),
+      message: TerminalToggle,
+    },
+    {
+      id: "toggle-remote",
+      label: "远程文件夹",
+      group: "视图",
+      shortcut: None,
+      message: RemoteToggle,
+    },
+    {
+      id: "open-settings",
+      label: "设置",
+      group: "视图",
+      shortcut: Some(primary_shortcut(",")),
+      message: SettingsOpen,
+    },
+    {
       id: "save",
       label: "保存当前文件",
       group: "文件",

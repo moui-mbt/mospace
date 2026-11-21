@@ -67,6 +67,43 @@ pub(all) enum Msg {
   ProviderEndpointChanged(String)
   ProviderModelChanged(String)
   ProviderKeyChanged(String)
+  SettingsOpen
+  SettingsClose
+  SettingsSectionSelected(SettingsSection)
+  AppSettingsLoaded(String?)
+  AppSettingsSaved
+  SetNoteOpenMode(@domain.NoteOpenMode)
+  ReadingWidthStep(Int32)
+  TerminalShellChanged(String)
+  TerminalFontStep(Int32)
+  TerminalScrollbackStep(Int32)
+  RemoteIdentityChanged(String)
+  RemotePortStep(Int32)
+  RemoteTimeoutStep(Int32)
+  WorkspaceConfigLoaded(String?)
+  WorkspaceConfigSaved(Result[Unit, String])
+  WorkspaceConfigSaveRequested
+  WorkspaceIgnoreChanged(String)
+  WorkspaceFollowSymlinksChanged(Bool)
+  TerminalToggle
+  TerminalStartRequested
+  TerminalStopRequested
+  TerminalInputChanged(String)
+  TerminalSubmit
+  TerminalInterrupt
+  TerminalClear
+  TerminalPoll
+  TerminalScrolled(Double)
+  TerminalFollow
+  RemoteToggle
+  RemoteHostChanged(String)
+  RemotePathChanged(String)
+  RemoteConnectRequested
+  RemoteListed(Result[@remote.Listing, String])
+  RemoteOpenEntry(Int32)
+  RemoteUpRequested
+  RemoteFileLoaded(String, Result[String, String])
+  RemoteClose
   RenameChanged(String)
   RenameApplyRequested
   RenameApplied(Result[String, String])
@@ -102,6 +139,17 @@ pub(all) enum Msg {
 }
 
 ///|
+/// Cancel handle for an effect task whose message arrives from the worker.
+///
+/// The runtime retires a task as soon as its `start` returns when `start` gives
+/// back no cancel function, and a retired task's `emit` is a no-op. A task that
+/// hands `emit` to a queued job must therefore return a handle: this one does
+/// nothing, because such a task retires on its first and only message anyway.
+fn job_cancel() -> () -> Unit {
+  () => ()
+}
+
+///|
 fn enqueue(model : AppModel, job : Job) -> Unit {
   let queued = model.queue.try_put(job) catch { _ => false }
   if !queued {
@@ -110,10 +158,19 @@ fn enqueue(model : AppModel, job : Job) -> Unit {
 }
 
 ///|
-fn note_view(path : String) -> @workbench.DocumentView {
+fn note_view(
+  path : String,
+  open_mode : @domain.NoteOpenMode,
+) -> @workbench.DocumentView {
   let kind = @domain.classify_path(path)
   if kind is @domain.Markdown {
-    @workbench.NoteEdit
+    // The settings page decides how a Markdown note first opens; a pinned or
+    // already-reading tab keeps its own view (see EditorGroupState::open).
+    if open_mode is @domain.ReadNote {
+      @workbench.NoteRead
+    } else {
+      @workbench.NoteEdit
+    }
   } else if kind is @domain.Code {
     @workbench.CodeView
   } else if kind is @domain.Image {
@@ -130,7 +187,7 @@ fn list_dir_effect(model : AppModel, path : String) -> @moui.Effect[Msg] {
       @filesystem.list_directory_sync(
         model.root,
         path,
-        @domain.WorkspaceConfig::default(),
+        model.workspace_config,
         false,
       ),
     ) catch {
@@ -186,6 +243,203 @@ fn save_recent_effect(
   .settings()
   .write(recent_settings_key(model.root), recent_paths_text(model.recent_paths))
   .effect(map=_ => RecentSaved)
+}
+
+///|
+fn app_settings_read_effect(
+  services : @services.AppServices,
+) -> @moui.Effect[Msg] {
+  services
+  .settings()
+  .read(app_settings_key())
+  .effect(map=result => {
+    AppSettingsLoaded(
+      match result {
+        Success(value) => value
+        Failure(_) => None
+        Cancelled => None
+      },
+    )
+  })
+}
+
+///|
+fn save_app_settings_effect(
+  model : AppModel,
+  services : @services.AppServices,
+) -> @moui.Effect[Msg] {
+  services
+  .settings()
+  .write(
+    app_settings_key(),
+    @domain.app_settings_to_json_string(model.settings),
+  )
+  .effect(map=_ => AppSettingsSaved)
+}
+
+///|
+/// Load `.mospace/workspace.json` through the worker: ignore rules and the
+/// text ceiling live in the workspace, not in application settings.
+fn load_workspace_config_effect(model : AppModel) -> @moui.Effect[Msg] {
+  @moui.Effect::task(key="workspace-config", start=emit => {
+    enqueue(model, LoadWorkspaceConfig(root=model.root, emit~))
+    Some(job_cancel())
+  })
+}
+
+///|
+fn save_workspace_config_effect(model : AppModel) -> @moui.Effect[Msg] {
+  let text = @domain.workspace_config_to_json_string(model.workspace_config)
+  @moui.Effect::task(key="workspace-config-save", start=emit => {
+    enqueue(model, SaveWorkspaceConfig(root=model.root, text~, emit~))
+    Some(job_cancel())
+  })
+}
+
+///|
+/// The terminal panel's PTY geometry. The panel is a transcript, not a
+/// character grid: output rows wrap to the panel width, so only the row count
+/// matters for the shell's own layout (prompts, `ls` columns, pagers).
+fn terminal_rows_for(height : Double, font_size : Double) -> Int32 {
+  let line_height = (font_size * 1.45).max(12.0)
+  let usable = (height - 96.0).max(80.0)
+  (usable / line_height).to_int().max(6)
+}
+
+///|
+/// Keep the panel's poll loop running: it is one queued job per interval,
+/// re-armed from `TerminalPoll`. A job rather than a timer subscription because
+/// the host timer source is unusable on some backends (the X11 host has no GLib
+/// main loop, so its timeout source never fires), and only a live session with
+/// the panel open needs draining: a hidden panel stops polling and the pump's
+/// acknowledgement window is what bounds the shell meanwhile.
+fn terminal_poll_effect(model : AppModel) -> @moui.Effect[Msg] {
+  if !model.terminal_open ||
+    model.terminal_session == 0 ||
+    model.terminal_poll_pending {
+    return @moui.Effect::none()
+  }
+  model.terminal_poll_pending = true
+  @moui.Effect::task(key="terminal:poll", start=emit => {
+    enqueue(model, TerminalTick(emit~))
+    Some(job_cancel())
+  })
+}
+
+///|
+/// The transcript viewport's height in points. `terminal_panel` lays out with
+/// the same numbers, and the update side needs them because a scroll request is
+/// applied verbatim: the scroll container does not clamp an offset to its
+/// content, so "go to the bottom" has to be computed here.
+fn terminal_transcript_height(panel_height : Double) -> Double {
+  (panel_height - 30.0 - 34.0 - 40.0).max(56.0)
+}
+
+///|
+/// One transcript row's height. It matches the frame `terminal_panel` gives each
+/// row, which is what makes the content height exactly `rows * line_height`.
+fn terminal_line_height(font_size : Double) -> Double {
+  (font_size.max(10.0) * 1.45).max(14.0)
+}
+
+///|
+/// Content-space y that puts the newest row at the bottom of the viewport.
+fn terminal_bottom_offset(model : AppModel) -> Double {
+  let rows = model.terminal_transcript.rows().length().to_double()
+  let content = rows * terminal_line_height(model.settings.terminal.font_size)
+  (content - terminal_transcript_height(model.terminal_height)).max(0.0)
+}
+
+///|
+/// Ask the transcript to follow the newest output. A fresh request id is what
+/// the scroll view applies exactly once, and the offset is the real bottom: a
+/// far offset would scroll the rows out of the viewport instead of clamping.
+fn terminal_scroll_to_bottom(model : AppModel) -> Unit {
+  model.terminal_scroll_id = model.terminal_scroll_id + 1
+  model.terminal_scroll_request = @core.ScrollRequest::new(
+    id=model.terminal_scroll_id,
+    offset=@core.Point::new(x=0.0, y=terminal_bottom_offset(model)),
+  )
+}
+
+///|
+/// Start a shell in the workspace root. The pump reports the real outcome as
+/// events: `Started` flips the panel to running, `Failed` writes the reason
+/// into the transcript, so a bad path in the settings page is visible instead
+/// of a panel stuck on "starting".
+fn start_terminal_session(model : AppModel) -> Unit {
+  let configured = model.settings.terminal.shell.trim()
+  let shell = if configured == "" {
+    @terminal.default_shell()
+  } else {
+    model.settings.terminal.shell
+  }
+  let rows = terminal_rows_for(
+    model.terminal_height,
+    model.settings.terminal.font_size,
+  )
+  let id = @terminal.spawn(shell~, cwd=model.root, cols=100, rows~)
+  model.terminal_transcript.set_max_lines(model.settings.terminal.scrollback)
+  if id == 0 {
+    model.terminal_transcript.push_line(
+      "✕ 终端服务未启动：PTY 泵由桌面入口托管，请从应用窗口重试。",
+    )
+    model.terminal_session = 0
+    model.terminal_running = false
+  } else {
+    model.terminal_session = id
+    model.terminal_running = false
+    model.terminal_shell_label = shell
+    model.terminal_transcript.clear()
+    model.terminal_transcript.push_line("$ " + shell)
+    model.terminal_stick = true
+    terminal_scroll_to_bottom(model)
+  }
+}
+
+///|
+fn remote_target_of(model : AppModel) -> @remote.Target {
+  @remote.Target::new(
+    host=model.remote_host,
+    port=model.settings.remote.port,
+    identity=model.settings.remote.identity,
+    timeout_seconds=model.settings.remote.timeout_seconds,
+  )
+}
+
+///|
+fn remote_list_effect(model : AppModel, path : String) -> @moui.Effect[Msg] {
+  let target = remote_target_of(model)
+  @moui.Effect::task(key="remote:" + target.host + ":" + path, start=emit => {
+    enqueue(model, RemoteList(target~, path~, emit~))
+    Some(job_cancel())
+  })
+}
+
+///|
+fn remote_read_effect(model : AppModel, path : String) -> @moui.Effect[Msg] {
+  let target = remote_target_of(model)
+  @moui.Effect::task(key="remote-read:" + target.host + ":" + path, start=emit => {
+    enqueue(model, RemoteRead(target~, path~, emit~))
+    Some(job_cancel())
+  })
+}
+
+///|
+fn ignore_patterns_from_text(text : String) -> Array[String] {
+  let patterns : Array[String] = []
+  for line in text.split("\n") {
+    let pattern = line.trim().to_owned()
+    if pattern != "" {
+      patterns.push(pattern)
+    }
+  }
+  patterns
+}
+
+///|
+pub fn ignore_patterns_to_text(patterns : Array[String]) -> String {
+  patterns.join("\n")
 }
 
 ///|
@@ -265,7 +519,7 @@ fn open_location(
   }
   model.palette_open = false
   let group = model.layout.groups[model.layout.active_group]
-  group.open(path, note_view(path), false)
+  group.open(path, note_view(path, model.settings.open_mode), false)
   model.rename_source = path
   model.rename_target = ""
   if record_history {
@@ -449,6 +703,7 @@ fn resize_base_for(model : AppModel, target : ResizeTarget) -> Double {
     ResizeLeft => model.layout.left_width
     ResizeRight => model.layout.right_width
     ResizeSplit => model.layout.split_ratio
+    ResizeTerminal => model.terminal_height
     ResizeNone => 0.0
   }
 }
@@ -467,6 +722,21 @@ fn apply_pane_resize(
     ResizeSplit => {
       let delta = translation / model.resize_reference.max(1.0)
       model.layout = model.layout.resize_split(model.resize_base + delta)
+    }
+    ResizeTerminal => {
+      let height = (model.resize_base - translation).max(140.0).min(640.0)
+      if height.to_int() != model.terminal_height.to_int() {
+        model.terminal_height = height
+        // The shell's row count follows the seam; only the running session
+        // needs to hear about it.
+        if model.terminal_session != 0 {
+          let rows = terminal_rows_for(
+            height,
+            model.settings.terminal.font_size,
+          )
+          ignore(@terminal.resize(id=model.terminal_session, cols=100, rows~))
+        }
+      }
     }
     ResizeNone => ()
   }
@@ -522,7 +792,7 @@ fn refresh_folder_sync(model : AppModel, folder : String) -> Unit {
   let entries = @filesystem.list_directory_sync(
     model.root,
     folder,
-    @domain.WorkspaceConfig::default(),
+    model.workspace_config,
     false,
   ) catch {
     _ => return
@@ -1053,7 +1323,7 @@ pub fn update(
                 path,
                 loaded.text,
                 loaded.revision,
-                note_view(path),
+                note_view(path, model.settings.open_mode),
               ),
             )
             index_text(model, path, loaded.text, loaded.revision)
@@ -1418,7 +1688,7 @@ pub fn update(
       if tab is Trash {
         let list = @moui.Effect::task(key="trash:list", start=emit => {
           trash_list_effect(model, emit)
-          None
+          Some(job_cancel())
         })
         (model, @moui.Effect::batch([layout, list]))
       } else {
@@ -1486,6 +1756,7 @@ pub fn update(
         ResizeLeft => model.layout = model.layout.resize_left(260.0)
         ResizeRight => model.layout = model.layout.resize_right(320.0)
         ResizeSplit => model.layout = model.layout.resize_split(0.5)
+        ResizeTerminal => model.terminal_height = 220.0
         ResizeNone => ()
       }
       (model, layout_effect(model, services))
@@ -1596,7 +1867,7 @@ pub fn update(
       } else {
         let effect = @moui.Effect::task(key="ai:ask", start=emit => {
           request_ai_completion(model, emit, question, Ask)
-          None
+          Some(job_cancel())
         })
         (model, effect)
       }
@@ -1821,15 +2092,134 @@ pub fn update(
     }
     ProviderEndpointChanged(value) => {
       model.provider.endpoint = value
-      (model, @moui.Effect::none())
+      model.settings = {
+        ..model.settings,
+        ai: { ..model.settings.ai, endpoint: value, },
+      }
+      (model, save_app_settings_effect(model, services))
     }
     ProviderModelChanged(value) => {
       model.provider.model = value
-      (model, @moui.Effect::none())
+      model.settings = {
+        ..model.settings,
+        ai: { ..model.settings.ai, model: value, },
+      }
+      (model, save_app_settings_effect(model, services))
     }
     ProviderKeyChanged(value) => {
+      // The key is session-only on purpose: it is never written to disk.
       model.provider.api_key = value
       (model, @moui.Effect::none())
+    }
+    SettingsOpen => {
+      model.remote_open = false
+      model.settings_open = true
+      (model, @moui.Effect::none())
+    }
+    SettingsClose => {
+      model.settings_open = false
+      (model, save_app_settings_effect(model, services))
+    }
+    SettingsSectionSelected(section) => {
+      model.settings_section = section
+      (model, @moui.Effect::none())
+    }
+    AppSettingsLoaded(value) => {
+      match value {
+        Some(text) =>
+          match @domain.app_settings_from_json_string(text) {
+            Some(settings) => model.settings = settings
+            None => ()
+          }
+        None => ()
+      }
+      model.terminal_transcript.set_max_lines(
+        model.settings.terminal.scrollback,
+      )
+      if model.provider.endpoint == "" {
+        model.provider.endpoint = model.settings.ai.endpoint
+      }
+      if model.provider.model == "" {
+        model.provider.model = model.settings.ai.model
+      }
+      (model, @moui.Effect::none())
+    }
+    AppSettingsSaved => (model, @moui.Effect::none())
+    SetNoteOpenMode(mode) => {
+      model.settings = { ..model.settings, open_mode: mode, }
+      (model, save_app_settings_effect(model, services))
+    }
+    ReadingWidthStep(delta) => {
+      model.settings = {
+        ..model.settings,
+        reading_width: model.settings.reading_width + delta.to_double() * 20.0,
+      }.clamp()
+      (model, save_app_settings_effect(model, services))
+    }
+    TerminalShellChanged(value) => {
+      model.settings = {
+        ..model.settings,
+        terminal: { ..model.settings.terminal, shell: value, },
+      }
+      (model, save_app_settings_effect(model, services))
+    }
+    TerminalFontStep(delta) => {
+      model.settings = {
+        ..model.settings,
+        terminal: {
+          ..model.settings.terminal,
+          font_size: model.settings.terminal.font_size + delta.to_double(),
+        },
+      }.clamp()
+      // The shell's row count depends on the type size the panel renders with.
+      if model.terminal_session != 0 {
+        let rows = terminal_rows_for(
+          model.terminal_height,
+          model.settings.terminal.font_size,
+        )
+        ignore(@terminal.resize(id=model.terminal_session, cols=100, rows~))
+      }
+      (model, save_app_settings_effect(model, services))
+    }
+    TerminalScrollbackStep(delta) => {
+      model.settings = {
+        ..model.settings,
+        terminal: {
+          ..model.settings.terminal,
+          scrollback: model.settings.terminal.scrollback + delta * 500,
+        },
+      }.clamp()
+      model.terminal_transcript.set_max_lines(
+        model.settings.terminal.scrollback,
+      )
+      (model, save_app_settings_effect(model, services))
+    }
+    RemoteIdentityChanged(value) => {
+      model.settings = {
+        ..model.settings,
+        remote: { ..model.settings.remote, identity: value, },
+      }
+      (model, save_app_settings_effect(model, services))
+    }
+    RemotePortStep(delta) => {
+      model.settings = {
+        ..model.settings,
+        remote: {
+          ..model.settings.remote,
+          port: model.settings.remote.port + delta,
+        },
+      }.clamp()
+      (model, save_app_settings_effect(model, services))
+    }
+    RemoteTimeoutStep(delta) => {
+      model.settings = {
+        ..model.settings,
+        remote: {
+          ..model.settings.remote,
+          timeout_seconds: model.settings.remote.timeout_seconds + delta * 5,
+        },
+      }.clamp()
+      (model, save_app_settings_effect(model, services))
     }
     RenameChanged(value) => {
       model.rename_target = value
@@ -1838,7 +2228,7 @@ pub fn update(
     RenameApplyRequested => {
       let effect = @moui.Effect::task(key="rename-apply", start=emit => {
         rename_effect(model, emit)
-        None
+        Some(job_cancel())
       })
       (model, effect)
     }
@@ -1893,7 +2283,7 @@ pub fn update(
       } else {
         let effect = @moui.Effect::task(key="trash", start=emit => {
           trash_effect(model, emit, path)
-          None
+          Some(job_cancel())
         })
         (model, effect)
       }
@@ -1933,7 +2323,7 @@ pub fn update(
             model,
             RestoreTrash(root=model.root, entry={ stamp, path, }, emit~),
           )
-          None
+          Some(job_cancel())
         },
       )
       (model, effect)
@@ -1945,7 +2335,7 @@ pub fn update(
           model.set_status("已恢复：" + path, false)
           let reload = @moui.Effect::task(key="trash:list", start=emit => {
             trash_list_effect(model, emit)
-            None
+            Some(job_cancel())
           })
           (model, reload)
         }
@@ -1969,7 +2359,7 @@ pub fn update(
         model.trash_confirm_empty = false
         let effect = @moui.Effect::task(key="trash:empty", start=emit => {
           enqueue(model, EmptyTrash(root=model.root, emit~))
-          None
+          Some(job_cancel())
         })
         (model, effect)
       }
@@ -2082,7 +2472,7 @@ pub fn update(
     CodeExplainRequested => {
       let effect = @moui.Effect::task(key="ai:explain", start=emit => {
         request_ai_completion(model, emit, "", ExplainCode)
-        None
+        Some(job_cancel())
       })
       (model, effect)
     }
@@ -2094,14 +2484,14 @@ pub fn update(
     AiOrganizeRequested => {
       let effect = @moui.Effect::task(key="ai:organize", start=emit => {
         request_ai_completion(model, emit, "", OrganizeNote)
-        None
+        Some(job_cancel())
       })
       (model, effect)
     }
     AiSuggestLinksRequested => {
       let effect = @moui.Effect::task(key="ai:links", start=emit => {
         request_ai_completion(model, emit, "", SuggestLinks)
-        None
+        Some(job_cancel())
       })
       (model, effect)
     }
@@ -2284,6 +2674,46 @@ pub fn update(
       }
     }
     LayoutSaved => (model, @moui.Effect::none())
+    WorkspaceConfigLoaded(value) => {
+      match value {
+        Some(text) =>
+          match @domain.workspace_config_from_json_string(text) {
+            Some(config) => model.workspace_config = config
+            None => ()
+          }
+        None => ()
+      }
+      (model, list_dir_effect(model, ""))
+    }
+    WorkspaceConfigSaved(result) => {
+      match result {
+        Ok(_) => model.set_status("工作空间规则已保存。", false)
+        Err(message) =>
+          model.set_status("保存工作空间规则失败：" + message, true)
+      }
+      (model, @moui.Effect::none())
+    }
+    WorkspaceConfigSaveRequested => (model, save_workspace_config_effect(model))
+    WorkspaceIgnoreChanged(text) => {
+      model.workspace_config = {
+        ..model.workspace_config,
+        ignore: ignore_patterns_from_text(text),
+      }
+      (model, @moui.Effect::none())
+    }
+    WorkspaceFollowSymlinksChanged(flag) => {
+      model.workspace_config = {
+        ..model.workspace_config,
+        follow_symlinks: flag,
+      }
+      (
+        model,
+        @moui.Effect::batch([
+          save_workspace_config_effect(model),
+          list_dir_effect(model, ""),
+        ]),
+      )
+    }
     RecentLoaded(root, value) => {
       if root == model.root {
         match value {
@@ -2299,6 +2729,218 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     RecentSaved => (model, @moui.Effect::none())
+    TerminalToggle => {
+      // One surface at a time: opening the panel from the settings sheet
+      // dismisses the sheet instead of hiding the panel behind it.
+      model.settings_open = false
+      model.remote_open = false
+      if model.terminal_open {
+        model.terminal_open = false
+      } else {
+        model.terminal_open = true
+        if model.terminal_session == 0 {
+          start_terminal_session(model)
+        }
+      }
+      (model, terminal_poll_effect(model))
+    }
+    TerminalStartRequested => {
+      model.settings_open = false
+      model.remote_open = false
+      model.terminal_open = true
+      if model.terminal_session != 0 {
+        model.set_status(
+          "终端会话已在运行，先结束当前会话。", false,
+        )
+      } else {
+        start_terminal_session(model)
+      }
+      (model, terminal_poll_effect(model))
+    }
+    TerminalStopRequested => {
+      if model.terminal_session != 0 {
+        ignore(@terminal.close_session(id=model.terminal_session))
+        model.terminal_session = 0
+        model.terminal_running = false
+        model.terminal_transcript.push_line("● 会话已结束。")
+      }
+      (model, @moui.Effect::none())
+    }
+    TerminalInputChanged(value) => {
+      model.terminal_input = value
+      (model, @moui.Effect::none())
+    }
+    TerminalSubmit => {
+      if model.terminal_session != 0 {
+        ignore(
+          @terminal.write_text(
+            id=model.terminal_session,
+            text=model.terminal_input + "\n",
+          ),
+        )
+        model.terminal_input = ""
+        model.terminal_stick = true
+        terminal_scroll_to_bottom(model)
+      }
+      (model, @moui.Effect::none())
+    }
+    TerminalInterrupt => {
+      if model.terminal_session != 0 {
+        ignore(@terminal.write_text(id=model.terminal_session, text="\u{03}"))
+        model.terminal_stick = true
+        terminal_scroll_to_bottom(model)
+      }
+      (model, @moui.Effect::none())
+    }
+    TerminalClear => {
+      model.terminal_transcript.clear()
+      model.terminal_stick = true
+      terminal_scroll_to_bottom(model)
+      (model, @moui.Effect::none())
+    }
+    TerminalFollow => {
+      model.terminal_stick = true
+      terminal_scroll_to_bottom(model)
+      (model, @moui.Effect::none())
+    }
+    TerminalPoll => {
+      let session = model.terminal_session
+      model.terminal_poll_pending = false
+      let events = @terminal.poll_events(64)
+      let mut last_sequence = 0
+      let mut fed = false
+      for event in events {
+        match event {
+          Started(id~, pid~) =>
+            if id == session {
+              model.terminal_running = true
+              model.terminal_transcript.push_line(
+                "● 会话已启动（pid " + pid.to_string() + "）",
+              )
+            }
+          Output(id~, sequence~, data~) =>
+            if id == session {
+              model.terminal_transcript.feed(data)
+              last_sequence = sequence
+              fed = true
+            }
+          Exited(id~, code~) =>
+            if id == session {
+              model.terminal_running = false
+              // The shell is gone: forget the id so the panel offers a fresh
+              // start instead of a stop button for a dead session.
+              model.terminal_session = 0
+              model.terminal_transcript.flush()
+              model.terminal_transcript.push_line(
+                "● 进程已退出（" + code.to_string() + "）",
+              )
+            }
+          Failed(id~, message~) =>
+            if id == session {
+              model.terminal_running = false
+              model.terminal_session = 0
+              model.terminal_transcript.push_line("✕ " + message)
+            }
+        }
+      }
+      if last_sequence > 0 && session != 0 {
+        ignore(@terminal.ack(id=session, sequence=last_sequence))
+      }
+      if fed && model.terminal_stick {
+        terminal_scroll_to_bottom(model)
+      }
+      (model, terminal_poll_effect(model))
+    }
+    TerminalScrolled(y) => {
+      // Scrolling towards the top means the user is reading history: stop
+      // following. A programmatic jump lands further down and keeps it.
+      if y + 1.0 < model.terminal_scroll {
+        model.terminal_stick = false
+      }
+      model.terminal_scroll = y
+      (model, @moui.Effect::none())
+    }
+    RemoteToggle => {
+      if !model.remote_open {
+        model.settings_open = false
+      }
+      model.remote_open = !model.remote_open
+      (model, @moui.Effect::none())
+    }
+    RemoteHostChanged(value) => {
+      model.remote_host = value
+      (model, @moui.Effect::none())
+    }
+    RemotePathChanged(value) => {
+      model.remote_path = value
+      (model, @moui.Effect::none())
+    }
+    RemoteConnectRequested => {
+      let path = if model.remote_path == "" { "." } else { model.remote_path }
+      model.remote_path = path
+      model.remote_loading = true
+      model.remote_error = ""
+      model.remote_entries = []
+      (model, remote_list_effect(model, path))
+    }
+    RemoteListed(result) => {
+      model.remote_loading = false
+      match result {
+        Ok(listing) => {
+          model.remote_entries = listing.entries
+          model.remote_path = listing.path
+          model.remote_error = ""
+        }
+        Err(message) => {
+          model.remote_entries = []
+          model.remote_error = message
+        }
+      }
+      (model, @moui.Effect::none())
+    }
+    RemoteOpenEntry(index) => {
+      let entries = model.remote_entries
+      if index >= 0 && index < entries.length() {
+        let entry = entries[index]
+        if entry.is_dir {
+          model.remote_path = entry.path
+          model.remote_loading = true
+          model.remote_error = ""
+          (model, remote_list_effect(model, entry.path))
+        } else {
+          model.remote_file_path = entry.path
+          model.remote_file_text = ""
+          model.remote_loading = true
+          (model, remote_read_effect(model, entry.path))
+        }
+      } else {
+        (model, @moui.Effect::none())
+      }
+    }
+    RemoteUpRequested => {
+      let parent = @remote.parent_path(model.remote_path)
+      if parent == "" {
+        (model, @moui.Effect::none())
+      } else {
+        model.remote_path = parent
+        model.remote_loading = true
+        model.remote_error = ""
+        (model, remote_list_effect(model, parent))
+      }
+    }
+    RemoteFileLoaded(path, result) => {
+      model.remote_loading = false
+      model.remote_file_path = path
+      match result {
+        Ok(text) => model.remote_file_text = text
+        Err(message) => model.remote_error = message
+      }
+      (model, @moui.Effect::none())
+    }
+    RemoteClose => {
+      model.remote_open = false
+      (model, @moui.Effect::none())
+    }
     StatusMessage(message) => {
       model.set_status(message, false)
       (model, @moui.Effect::none())

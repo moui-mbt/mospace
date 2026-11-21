@@ -17,6 +17,11 @@ async fn main {
         }
       }
     })
+    group.spawn_bg(async fn() {
+      // The PTY pump is the only owner of shell children; the window sends it
+      // commands and drains events on its timer subscription.
+      @terminal.run_pump()
+    })
     @apphost.run_app(
       "MoSpace",
       @app.program(queue, root, @windows_backend.app_environment()),

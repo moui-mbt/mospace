@@ -29,6 +29,7 @@ import {
   "wzzc-dev/moui@0.6.2",
   "mizchi/markdown@0.8.4",
   "moonbitlang/async@0.22.5",
+  "moonbit-community/pty@0.4.4",
   "moonbitlang/x@0.5.6",
   "wzzc-dev/moui_skia_renderer@0.6.2",
   "wzzc-dev/window@0.5.4-0.2.11",

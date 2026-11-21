@@ -18,3 +18,13 @@ test "path glyphs distinguish note kinds" {
   assert_eq(path_glyph("assets/cover.png"), "▧")
   assert_eq(path_glyph("README"), "·")
 }
+
+///|
+test "presented overlays snap in instead of fading through" {
+  let theme = app_theme()
+  // The overlay enter fade samples `normal_ms`; zeroing it is what keeps a
+  // dialog opaque on its first painted frame at any frame rate.
+  assert_eq(theme.motion.normal_ms, 0.0)
+  // Press/hover feedback still uses the fast tier.
+  assert_eq(theme.motion.fast_ms, @core.MotionScale::default().fast_ms)
+}

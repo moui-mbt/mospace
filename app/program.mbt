@@ -17,6 +17,8 @@ pub fn program(
         model,
         @moui.Effect::batch([
           list_dir_effect(model, ""),
+          load_workspace_config_effect(model),
+          app_settings_read_effect(services),
           workspace_settings_effects(model, services),
         ]),
       )

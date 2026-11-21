@@ -10,6 +10,8 @@ import {
   "wzzc-dev/MoSpace/services/filesystem",
   "wzzc-dev/MoSpace/services/index",
   "wzzc-dev/MoSpace/services/refactor",
+  "wzzc-dev/MoSpace/services/remote",
+  "wzzc-dev/MoSpace/services/terminal",
   "wzzc-dev/MoSpace/vendor/moui_richtext",
   "wzzc-dev/MoSpace/workbench",
   "wzzc-dev/moui/core",
@@ -26,6 +28,8 @@ pub fn app_overlay_host(@core.View[Msg], AppModel) -> @core.View[Msg]
 
 pub fn app_program_commands(AppModel) -> Array[@core.ProgramCommand[Msg]]
 
+pub fn app_settings_key() -> String
+
 pub fn code_find_lines(String, String) -> Array[Int32]
 
 pub fn code_language(String) -> String
@@ -39,6 +43,8 @@ pub fn code_range_text(String, Int32, Int32) -> String
 pub fn filter_app_commands(Array[AppCommand], String) -> Array[AppCommand]
 
 pub fn find_app_command(Array[AppCommand], String) -> AppCommand?
+
+pub fn ignore_patterns_to_text(Array[String]) -> String
 
 pub fn inspector_width(AppModel) -> Double
 
@@ -77,6 +83,10 @@ pub fn rich_text_palette() -> @moui_richtext.MarkdownRichTextPalette
 pub fn root(AppModel, Double, Double) -> @core.View[Msg]
 
 pub async fn run_job(Job) -> Unit
+
+pub fn settings_sections() -> Array[SettingsSection]
+
+pub fn settings_view(AppModel) -> @core.View[Msg]
 
 pub fn sort_directory_entries(Array[@filesystem.DirectoryEntry]) -> Array[@filesystem.DirectoryEntry]
 
@@ -180,7 +190,31 @@ pub(all) struct AppModel {
   mut trash_entries : Array[@filesystem.TrashEntry]
   mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
+  mut settings : @domain.AppSettings
+  mut settings_open : Bool
+  mut settings_section : SettingsSection
+  mut workspace_config : @domain.WorkspaceConfig
   mut focus_mode : Bool
+  mut terminal_open : Bool
+  mut terminal_running : Bool
+  mut terminal_session : Int32
+  mut terminal_shell_label : String
+  mut terminal_transcript : @terminal.Transcript
+  mut terminal_input : String
+  mut terminal_stick : Bool
+  mut terminal_scroll : Double
+  mut terminal_scroll_id : Int32
+  mut terminal_scroll_request : @core.ScrollRequest
+  mut terminal_height : Double
+  mut terminal_poll_pending : Bool
+  mut remote_open : Bool
+  mut remote_host : String
+  mut remote_path : String
+  mut remote_entries : Array[@remote.Entry]
+  mut remote_loading : Bool
+  mut remote_error : String
+  mut remote_file_path : String
+  mut remote_file_text : String
 }
 pub fn AppModel::active_document(Self) -> @workbench.OpenDocument?
 pub fn AppModel::active_path(Self) -> String
@@ -237,7 +271,12 @@ pub(all) enum Job {
   EmptyTrash(root~ : String, emit~ : (Msg) -> Unit)
   Rename(root~ : String, plan~ : @refactor.RenamePlan, index~ : @index.SearchIndex, operation_id~ : String, emit~ : (Msg) -> Unit)
   NewNote(root~ : String, path~ : String, text~ : String, emit~ : (Msg) -> Unit)
+  LoadWorkspaceConfig(root~ : String, emit~ : (Msg) -> Unit)
+  SaveWorkspaceConfig(root~ : String, text~ : String, emit~ : (Msg) -> Unit)
   Ai(config~ : @ai.ProviderConfig, messages~ : Array[@ai.ChatMessage], request_id~ : UInt64, emit~ : (Msg) -> Unit)
+  RemoteList(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)
+  RemoteRead(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)
+  TerminalTick(emit~ : (Msg) -> Unit)
 }
 
 pub(all) enum Msg {
@@ -308,6 +347,43 @@ pub(all) enum Msg {
   ProviderEndpointChanged(String)
   ProviderModelChanged(String)
   ProviderKeyChanged(String)
+  SettingsOpen
+  SettingsClose
+  SettingsSectionSelected(SettingsSection)
+  AppSettingsLoaded(String?)
+  AppSettingsSaved
+  SetNoteOpenMode(@domain.NoteOpenMode)
+  ReadingWidthStep(Int32)
+  TerminalShellChanged(String)
+  TerminalFontStep(Int32)
+  TerminalScrollbackStep(Int32)
+  RemoteIdentityChanged(String)
+  RemotePortStep(Int32)
+  RemoteTimeoutStep(Int32)
+  WorkspaceConfigLoaded(String?)
+  WorkspaceConfigSaved(Result[Unit, String])
+  WorkspaceConfigSaveRequested
+  WorkspaceIgnoreChanged(String)
+  WorkspaceFollowSymlinksChanged(Bool)
+  TerminalToggle
+  TerminalStartRequested
+  TerminalStopRequested
+  TerminalInputChanged(String)
+  TerminalSubmit
+  TerminalInterrupt
+  TerminalClear
+  TerminalPoll
+  TerminalScrolled(Double)
+  TerminalFollow
+  RemoteToggle
+  RemoteHostChanged(String)
+  RemotePathChanged(String)
+  RemoteConnectRequested
+  RemoteListed(Result[@remote.Listing, String])
+  RemoteOpenEntry(Int32)
+  RemoteUpRequested
+  RemoteFileLoaded(String, Result[String, String])
+  RemoteClose
   RenameChanged(String)
   RenameApplyRequested
   RenameApplied(Result[String, String])
@@ -366,11 +442,25 @@ pub(all) enum ResizeTarget {
   ResizeLeft
   ResizeRight
   ResizeSplit
+  ResizeTerminal
 }
 pub fn ResizeTarget::equal(Self, Self) -> Bool
 pub fn ResizeTarget::not_equal(Self, Self) -> Bool
 pub fn ResizeTarget::to_json(Self) -> @json.Json
 pub fn ResizeTarget::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SettingsSection {
+  GeneralSettings
+  ReadingSettings
+  TerminalSettings
+  RemoteSettings
+  AiSettings
+  ShortcutSettings
+  WorkspaceSettings
+  AboutSettings
+}
+pub fn SettingsSection::label(Self) -> String
 
 pub(all) struct ShortcutSpec {
   key : String

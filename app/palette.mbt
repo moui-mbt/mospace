@@ -19,11 +19,31 @@ pub fn palette_command_results(model : AppModel) -> Array[AppCommand] {
 }
 
 ///|
+/// Layout presets are few and well named, so substring matching on the label,
+/// description and bilingual keywords is enough and stays predictable.
+pub fn palette_layout_results(
+  model : AppModel,
+) -> Array[@workbench.LayoutPreset] {
+  let query = model.palette_query.trim().to_lower()
+  let results : Array[@workbench.LayoutPreset] = []
+  for preset in @workbench.LayoutPreset::all() {
+    if query == "" ||
+      preset.label().to_lower().contains(query) ||
+      preset.description().to_lower().contains(query) ||
+      preset.keywords().to_lower().contains(query) {
+      results.push(preset)
+    }
+  }
+  results
+}
+
+///|
 pub fn palette_result_count(model : AppModel) -> Int32 {
   match model.palette_mode {
     Files => palette_file_results(model).length()
     Commands => palette_command_results(model).length()
     Search => palette_search_results(model).length()
+    Layout => palette_layout_results(model).length()
   }
 }
 
@@ -51,12 +71,14 @@ fn palette_visible_rows(mode : PaletteMode) -> Int32 {
 
 ///|
 /// Row heights in the palette list: file and search rows carry a title plus a
-/// path (search rows add a snippet line), command rows are single-line.
+/// path (search rows add a snippet line), command rows are single-line, and
+/// layout rows pair a miniature diagram with a title and description.
 fn palette_row_height(mode : PaletteMode) -> Double {
   match mode {
     Commands => 38.0
     Search => 52.0
     Files => 46.0
+    Layout => 46.0
   }
 }
 
@@ -101,6 +123,7 @@ fn palette_mode_shortcut(mode : PaletteMode) -> String {
     Files => "⌘P"
     Commands => "⌘⇧P"
     Search => "⌘⇧F"
+    Layout => "⌘⇧L"
   }
 }
 
@@ -401,11 +424,164 @@ fn palette_command_row(
 }
 
 ///|
+/// A miniature of the arrangement, drawn with the same proportions as the
+/// real panes. Accent tiles mark the terminal so the two terminal presets read
+/// differently from the plain two-column split.
+fn layout_preview_tile(
+  width : Double,
+  height : Double,
+  terminal : Bool,
+) -> @core.View[Msg] {
+  @views.container(
+    @views.empty(),
+    width~,
+    height~,
+    background=if terminal { ui_accent() } else { ui_border() },
+    corner_radius=2.0,
+    padding=0.0,
+  )
+}
+
+///|
+fn layout_preview(preset : @workbench.LayoutPreset) -> @core.View[Msg] {
+  let inner = match preset {
+    @workbench.Single => layout_preview_tile(28.0, 18.0, false)
+    @workbench.Columns =>
+      @views.row(
+        [
+          layout_preview_tile(13.0, 18.0, false),
+          layout_preview_tile(13.0, 18.0, false),
+        ],
+        spacing=2.0,
+        align=@style.Stretch,
+      )
+    @workbench.Rows =>
+      @views.column(
+        [
+          layout_preview_tile(28.0, 8.0, false),
+          layout_preview_tile(28.0, 8.0, false),
+        ],
+        spacing=2.0,
+      )
+    @workbench.Grid =>
+      @views.row(
+        [
+          @views.column(
+            [
+              layout_preview_tile(13.0, 8.0, false),
+              layout_preview_tile(13.0, 8.0, false),
+            ],
+            spacing=2.0,
+          ),
+          @views.column(
+            [
+              layout_preview_tile(13.0, 8.0, false),
+              layout_preview_tile(13.0, 8.0, false),
+            ],
+            spacing=2.0,
+          ),
+        ],
+        spacing=2.0,
+        align=@style.Stretch,
+      )
+    @workbench.TerminalRight =>
+      @views.row(
+        [
+          layout_preview_tile(18.0, 18.0, false),
+          layout_preview_tile(8.0, 18.0, true),
+        ],
+        spacing=2.0,
+        align=@style.Stretch,
+      )
+    @workbench.TerminalBottom =>
+      @views.column(
+        [
+          layout_preview_tile(28.0, 12.0, false),
+          layout_preview_tile(28.0, 4.0, true),
+        ],
+        spacing=2.0,
+      )
+  }
+  @views.container(
+    inner,
+    width=34.0,
+    height=24.0,
+    background=ui_surface_alt(),
+    corner_radius=5.0,
+    border=Some(
+      @core.BorderStyle::new(
+        brush=@core.Brush::solid(ui_border_soft()),
+        width=1.0,
+      ),
+    ),
+    padding=3.0,
+  )
+}
+
+///|
+fn palette_layout_row(
+  preset : @workbench.LayoutPreset,
+  index : Int32,
+  selected : Bool,
+  hovered : Bool,
+) -> @core.View[Msg] {
+  let content = @views.row(
+    [
+      layout_preview(preset),
+      @views.column(
+        [
+          @views.text(
+            preset.label(),
+            role=Body,
+            width=420.0,
+            height=18.0,
+            align=TextStart,
+          )
+          .font(ui_font(13.0))
+          .foreground(ui_text()),
+          @views.text(
+            preset.description(),
+            role=Caption,
+            width=460.0,
+            height=16.0,
+            align=TextStart,
+          )
+          .font(ui_font(10.5))
+          .foreground(ui_muted()),
+        ],
+        spacing=1.0,
+        align=@style.Start,
+      ),
+      @views.spacer(min_length=8.0, weight=1.0),
+      @views.text(
+        "应用",
+        role=Caption,
+        width=32.0,
+        height=18.0,
+        align=TextEnd,
+      )
+      .font(ui_font(10.5))
+      .foreground(if selected { ui_accent() } else { ui_faint() }),
+    ],
+    spacing=10.0,
+    align=Center,
+  )
+  palette_row(
+    index,
+    selected,
+    hovered,
+    palette_row_height(PaletteMode::Layout),
+    content,
+  )
+}
+
+///|
 fn palette_tab_key(mode : PaletteMode) -> String {
   match mode {
     Files => "palette:tab:files"
     Commands => "palette:tab:commands"
     Search => "palette:tab:search"
+    Layout => "palette:tab:layout"
   }
 }
 
@@ -465,27 +641,33 @@ fn palette_tabs(model : AppModel) -> @core.View[Msg] {
       [
         palette_tab(
           PaletteMode::Files,
-          74.0,
+          70.0,
           active is Files,
           palette_tab_hovered(model, PaletteMode::Files),
         ),
         palette_tab(
           PaletteMode::Commands,
-          74.0,
+          70.0,
           active is Commands,
           palette_tab_hovered(model, PaletteMode::Commands),
         ),
         palette_tab(
           PaletteMode::Search,
-          74.0,
+          70.0,
           active is Search,
           palette_tab_hovered(model, PaletteMode::Search),
+        ),
+        palette_tab(
+          PaletteMode::Layout,
+          70.0,
+          active is Layout,
+          palette_tab_hovered(model, PaletteMode::Layout),
         ),
       ],
       spacing=2.0,
       align=Center,
     ),
-    width=232.0,
+    width=292.0,
     height=32.0,
     background=ui_surface_alt(),
     corner_radius=7.0,
@@ -634,6 +816,30 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
         }
       }
     }
+    Layout => {
+      let presets = palette_layout_results(model)
+      if presets.length() == 0 {
+        rows.push(
+          palette_empty_row(
+            "没有匹配的布局", "试试「分栏」「四格」「终端」等关键词。",
+            "▦",
+          ),
+        )
+      }
+      for offset in 0..<count {
+        let index = start + offset
+        if index < presets.length() {
+          rows.push(
+            palette_layout_row(
+              presets[index],
+              index,
+              index == model.palette_index,
+              model.hover_key == "palette:" + index.to_string(),
+            ),
+          )
+        }
+      }
+    }
   }
   rows
 }
@@ -766,7 +972,15 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
       .font(ui_font(10.5))
       .foreground(ui_muted()),
       palette_hint("↑↓", 24.0, "选择"),
-      palette_hint("↵", 20.0, "打开"),
+      palette_hint(
+        "↵",
+        20.0,
+        if model.palette_mode is Layout {
+          "应用"
+        } else {
+          "打开"
+        },
+      ),
       palette_hint("esc", 28.0, "关闭"),
     ],
     spacing=6.0,

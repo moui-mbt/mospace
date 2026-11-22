@@ -85,6 +85,7 @@ fn tree_row_view(
     padding=0.0,
   )
   .on_tap(action)
+  .on_secondary_tap(ContextMenuOpened(ContextFile(row.path, row.is_dir)))
   .on_hover(inside => RowHover(key, inside))
   .on_file_drop((paths, _) => {
     let folder = if row.is_dir { row.path } else { parent_folder_of(row.path) }
@@ -745,6 +746,50 @@ fn sidebar(
 }
 
 ///|
+/// The vendored Lucide table concatenates each icon's separate `<path>`
+/// elements into one path string. A path that begins with a relative `m`
+/// then inherits the previous path's current point, so multi-part glyphs
+/// (terminal, download, x, pencil) draw detached or outside their frame.
+/// Keep corrected markup for those here and fall back to the vendored table
+/// for the single-path icons, where concatenation is harmless.
+let app_icon_overrides : Array[(String, String)] = [
+  ("terminal", "<path d=\"M12 19h8\"/><path d=\"M4 17l6-6-6-6\"/>"),
+  (
+    "download", "<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"M7 10l5 5 5-5\"/>",
+  ),
+  ("x", "<path d=\"M18 6L6 18\"/><path d=\"M6 6l12 12\"/>"),
+  (
+    "pencil", "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"M15 5l4 4\"/>",
+  ),
+  (
+    "undo-2", "<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>",
+  ),
+  (
+    "redo-2", "<path d=\"m15 14 5-5-5-5\"/><path d=\"M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13\"/>",
+  ),
+]
+
+///|
+fn app_icon(
+  name : String,
+  size : Double,
+  color : @core.Color,
+  label : String,
+) -> @core.View[Msg] {
+  for pair in app_icon_overrides {
+    if pair.0 == name {
+      return @views.icon_svg(
+        "<svg viewBox=\"0 0 24 24\">" + pair.1 + "</svg>",
+        size~,
+        color~,
+        label~,
+      )
+    }
+  }
+  @views.lucide_icon(name, size~, color~, label~)
+}
+
+///|
 /// A square icon control for titlebar, tab strips and the terminal header.
 /// Lucide vectors hold their weight at 14–18pt far better than text glyphs,
 /// and a real hover wash makes icon-only chrome feel clickable rather than
@@ -757,32 +802,56 @@ fn icon_button(
   width : Double,
   height : Double,
   enabled~ : Bool = true,
+  focusable~ : Bool = true,
 ) -> @core.View[Msg] {
   let key = "icon:" + label
   let hovered = model.hover_key == key
-  let glyph = @views.lucide_icon(
+  let glyph = app_icon(
     icon,
-    size=(height - 8.0).max(12.0),
-    color=if hovered { ui_text() } else { ui_muted() },
-    label~,
+    (height - 8.0).max(12.0),
+    if hovered {
+      ui_text()
+    } else {
+      ui_muted()
+    },
+    label,
   )
-  let view = @views.container(
-      glyph,
-      width~,
-      height~,
-      background=if hovered { ui_hover() } else { ui_transparent() },
-      corner_radius=6.0,
-      padding=0.0,
-    )
-    .on_tap(message)
+  let base = @views.container(
+    glyph,
+    width~,
+    height~,
+    background=if hovered { ui_hover() } else { ui_transparent() },
+    corner_radius=6.0,
+    padding=0.0,
+  )
+  // Terminal chrome sits inside the terminal's keyboard surface. A focusable
+  // play/stop button would become the key target after a click, so the first
+  // typed character went to the button instead of the shell. Non-focusable tap
+  // controls keep pointer activation while leaving focus on the surface.
+  let control = if focusable {
+    base.on_tap(message)
+  } else {
+    base.on_tap_with_frame((_, _) => message)
+  }
+  let view = control
     .on_hover(inside => RowHover(key, inside))
     .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
     .accessibility_label(label)
-  if enabled {
-    view
-  } else {
-    view.disabled(disabled=true)
-  }
+  let view = if enabled { view } else { view.disabled(disabled=true) }
+  // Icon-only chrome has no visible verb, so the hover hint is the only way
+  // to learn what a 28pt glyph does before clicking it.
+  chrome_tooltip(view, label, hovered)
+}
+
+///|
+/// Hover hint with the app's own chip colors; MoUI's default Overlay token is
+/// a light glass that leaves the hint unreadable on dark panes.
+fn chrome_tooltip(
+  view : @core.View[Msg],
+  message : String,
+  visible : Bool,
+) -> @core.View[Msg] {
+  @views.tooltip(view, message, visible~, theme=tooltip_theme())
 }
 
 ///|
@@ -797,24 +866,20 @@ fn icon_button_active(
 ) -> @core.View[Msg] {
   let key = "icon:" + label
   let hovered = model.hover_key == key
-  let glyph = @views.lucide_icon(
-    icon,
-    size=(height - 8.0).max(12.0),
-    color=ui_accent(),
-    label~,
-  )
-  @views.container(
-    glyph,
-    width~,
-    height~,
-    background=if hovered { ui_accent_soft_hover() } else { ui_accent_soft() },
-    corner_radius=6.0,
-    padding=0.0,
-  )
-  .on_tap(message)
-  .on_hover(inside => RowHover(key, inside))
-  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
-  .accessibility_label(label)
+  let glyph = app_icon(icon, (height - 8.0).max(12.0), ui_accent(), label)
+  let view = @views.container(
+      glyph,
+      width~,
+      height~,
+      background=if hovered { ui_accent_soft_hover() } else { ui_accent_soft() },
+      corner_radius=6.0,
+      padding=0.0,
+    )
+    .on_tap(message)
+    .on_hover(inside => RowHover(key, inside))
+    .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+    .accessibility_label(label)
+  chrome_tooltip(view, label, hovered)
 }
 
 ///|
@@ -839,17 +904,17 @@ fn rail_item(
     corner_radius=2.0,
     padding=0.0,
   )
-  let glyph = @views.lucide_icon(
+  let glyph = app_icon(
     icon,
-    size=20.0,
-    color=if active {
+    20.0,
+    if active {
       ui_accent()
     } else if hovered {
       ui_text()
     } else {
       ui_muted()
     },
-    label~,
+    label,
   )
   let target = @views.container(
     @views.container(
@@ -871,11 +936,12 @@ fn rail_item(
     background=ui_transparent(),
     padding=0.0,
   )
-  @views.row([mark, target], spacing=0.0, align=Center)
-  .on_tap(message)
-  .on_hover(inside => RowHover(key, inside))
-  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
-  .accessibility_label(label)
+  let view = @views.row([mark, target], spacing=0.0, align=Center)
+    .on_tap(message)
+    .on_hover(inside => RowHover(key, inside))
+    .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+    .accessibility_label(label)
+  chrome_tooltip(view, label, hovered)
 }
 
 ///|
@@ -939,6 +1005,13 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
         ),
         rail_item(
           model,
+          "grid-3x3",
+          PaletteOpen(PaletteMode::Layout),
+          model.palette_open && model.palette_mode is Layout,
+          "布局预设：双栏、上下、四宫格、终端分区",
+        ),
+        rail_item(
+          model,
           if model.maximized_pane >= 0 {
             "minimize"
           } else {
@@ -989,9 +1062,377 @@ fn path_glyph(path : String) -> String {
 }
 
 ///|
+/// A six-dot grip in the document tab strip and the terminal header. Dragging
+/// it hands the pane to the layout update, which hit-tests the pointer against
+/// the frames recorded by this render pass. A plain tap still focuses the pane.
+fn pane_grip(model : AppModel, pane_id : Int32) -> @core.View[Msg] {
+  let dragging = match model.pane_drag {
+    Some(drag) => drag.source == pane_id
+    None => false
+  }
+  let key = "pane-grip:" + pane_id.to_string()
+  let hovered = model.hover_key == key
+  let dot_color = if dragging || hovered { ui_accent() } else { ui_faint() }
+  let dot = @views.container(
+    @views.empty(),
+    width=2.6,
+    height=2.6,
+    background=dot_color,
+    corner_radius=1.3,
+    padding=0.0,
+  )
+  let rows : Array[@core.View[Msg]] = [
+    @views.row([dot, dot], spacing=3.0, align=Center),
+    @views.row([dot, dot], spacing=3.0, align=Center),
+    @views.row([dot, dot], spacing=3.0, align=Center),
+  ]
+  @views.container(
+    @views.column(rows, spacing=2.4, align=Center),
+    width=20.0,
+    height=26.0,
+    background=if dragging {
+      ui_accent_soft()
+    } else if hovered {
+      ui_hover()
+    } else {
+      ui_transparent()
+    },
+    corner_radius=5.0,
+    padding=0.0,
+  )
+  .on_drag(event => PaneDrag(pane_id, event.phase, event.position))
+  // A grip is a pointer affordance, not a text control. Making its tap
+  // focusable turned the grip into the key target after a click, so typing in a
+  // freshly focused terminal pane was delivered to the grip instead of the PTY.
+  .on_tap_with_frame((_, _) => FocusPane(pane_id))
+  .on_hover(inside => RowHover(key, inside))
+  .cursor(
+    @core.CursorStyle::Icon(
+      if dragging {
+        @core.CursorIcon::CursorGrabbing
+      } else {
+        @core.CursorIcon::CursorGrab
+      },
+    ),
+  )
+  .accessibility_label("拖动分区")
+}
+
+///|
+/// The live drop preview: tint the half of the target that the pane will split
+/// toward, outline the target and show the resulting placement in the centre.
+/// A centre drop swaps the two pane views, so it tints the whole target.
+fn pane_drop_preview(
+  zone : @workbench.PaneDropZone,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let half_width = (width * 0.5).max(60.0)
+  let half_height = (height * 0.5).max(60.0)
+  let wash = ui_accent_soft()
+  let band = match zone {
+    @workbench.PaneDropZone::Left =>
+      @views.row(
+        [
+          @views.container(
+            @views.empty(),
+            width=half_width,
+            height~,
+            background=wash,
+            padding=0.0,
+          ),
+          @views.spacer(min_length=0.0, weight=1.0),
+        ],
+        spacing=0.0,
+        align=@style.Stretch,
+      ).frame(width~, height~)
+    @workbench.PaneDropZone::Right =>
+      @views.row(
+        [
+          @views.spacer(min_length=0.0, weight=1.0),
+          @views.container(
+            @views.empty(),
+            width=half_width,
+            height~,
+            background=wash,
+            padding=0.0,
+          ),
+        ],
+        spacing=0.0,
+        align=@style.Stretch,
+      ).frame(width~, height~)
+    @workbench.PaneDropZone::Up =>
+      @views.column(
+        [
+          @views.container(
+            @views.empty(),
+            width~,
+            height=half_height,
+            background=wash,
+            padding=0.0,
+          ),
+          @views.spacer(min_length=0.0, weight=1.0),
+        ],
+        spacing=0.0,
+      ).frame(width~, height~)
+    @workbench.PaneDropZone::Down =>
+      @views.column(
+        [
+          @views.spacer(min_length=0.0, weight=1.0),
+          @views.container(
+            @views.empty(),
+            width~,
+            height=half_height,
+            background=wash,
+            padding=0.0,
+          ),
+        ],
+        spacing=0.0,
+      ).frame(width~, height~)
+    @workbench.PaneDropZone::Center =>
+      @views.container(
+        @views.empty(),
+        width~,
+        height~,
+        background=wash,
+        padding=0.0,
+      )
+  }
+  let label = match zone {
+    @workbench.PaneDropZone::Left => "放到左侧"
+    @workbench.PaneDropZone::Right => "放到右侧"
+    @workbench.PaneDropZone::Up => "放到上方"
+    @workbench.PaneDropZone::Down => "放到下方"
+    @workbench.PaneDropZone::Center => "交换位置"
+  }
+  let badge = @views.container(
+    @views.text(label, role=Caption, width=96.0, height=18.0, align=TextCenter)
+    .font(ui_font(11.0))
+    .foreground(ui_accent()),
+    width=112.0,
+    height=30.0,
+    background=ui_surface(),
+    corner_radius=8.0,
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_accent()), width=1.0),
+    ),
+    padding=6.0,
+  )
+  let centred = @views.column(
+    [
+      @views.spacer(min_length=0.0, weight=1.0),
+      @views.row(
+        [
+          @views.spacer(min_length=0.0, weight=1.0),
+          badge,
+          @views.spacer(min_length=0.0, weight=1.0),
+        ],
+        spacing=0.0,
+        justify=@style.Center,
+      ).frame(width~, height=30.0),
+      @views.spacer(min_length=0.0, weight=1.0),
+    ],
+    spacing=0.0,
+  ).frame(width~, height~)
+  @views.container(
+    @views.stack([band, centred]),
+    width~,
+    height~,
+    background=ui_transparent(),
+    corner_radius=10.0,
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_accent()), width=2.0),
+    ),
+    padding=0.0,
+  )
+}
+
+///|
+/// The name shown while a pane is dragged: the active tab for a document pane,
+/// "终端分区" for a shell. It reuses the same `@domain.file_name` the tab strip
+/// paints, so the ghost always matches what the user grabbed.
+fn pane_drag_label(model : AppModel, pane_id : Int32) -> String {
+  match model.layout.panes.node(pane_id) {
+    Some(@workbench.Leaf(leaf)) =>
+      match leaf.kind {
+        @workbench.Document(group_index) =>
+          if group_index >= 0 && group_index < model.layout.groups.length() {
+            match model.layout.groups[group_index].active_tab() {
+              Some(tab) => @domain.file_name(tab.path) catch { _ => tab.path }
+              None => "文档分区"
+            }
+          } else {
+            "文档分区"
+          }
+        @workbench.Terminal => "终端分区"
+      }
+    _ => "分区"
+  }
+}
+
+///|
+/// A chip under the pointer while a pane drag is in flight. Without it the
+/// pane only reacts when it is already over a drop target, so a drag looks
+/// inert for the first half of the gesture. The chip follows the pointer and
+/// names the action the release will perform.
+fn pane_drag_ghost(
+  model : AppModel,
+  drag : PaneDrag,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let zone_label = if drag.target < 0 {
+    "拖到分区边缘"
+  } else {
+    match drag.zone {
+      @workbench.PaneDropZone::Left => "拆分到左侧"
+      @workbench.PaneDropZone::Right => "拆分到右侧"
+      @workbench.PaneDropZone::Up => "拆分到上方"
+      @workbench.PaneDropZone::Down => "拆分到下方"
+      @workbench.PaneDropZone::Center => "交换位置"
+    }
+  }
+  let title = pane_drag_label(model, drag.source)
+  let chip = @views.container(
+    @views.row(
+      [
+        app_icon("move", 13.0, ui_accent(), "移动分区"),
+        @views.text(
+          title,
+          role=Caption,
+          width=104.0,
+          height=16.0,
+          align=TextStart,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_text()),
+        @views.text(
+          zone_label,
+          role=Caption,
+          width=76.0,
+          height=16.0,
+          align=TextStart,
+        )
+        .font(ui_font(10.5))
+        .foreground(ui_muted()),
+      ],
+      spacing=6.0,
+      align=Center,
+    ),
+    width=218.0,
+    height=28.0,
+    background=ui_surface(),
+    corner_radius=7.0,
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_accent()), width=1.0),
+    ),
+    padding=6.0,
+  )
+  // Keep the chip fully inside the window even when the pointer is against an
+  // edge; the offset clears the cursor so the target preview stays visible.
+  // Explicit leading spacers pin the chip: a padded wrapper would be centred
+  // by the full-window container and drift away from the pointer.
+  let left = (drag.position.x + 14.0).max(0.0).min((width - 230.0).max(0.0))
+  let top = (drag.position.y - 36.0).max(0.0).min((height - 36.0).max(0.0))
+  @views.column(
+    [
+      @views.spacer(min_length=top, weight=0.0),
+      @views.row(
+        [
+          @views.spacer(min_length=left, weight=0.0),
+          chip,
+          @views.spacer(min_length=0.0, weight=1.0),
+        ],
+        spacing=0.0,
+      ).frame(width~),
+      @views.spacer(min_length=0.0, weight=1.0),
+    ],
+    spacing=0.0,
+  ).frame(width~, height~)
+}
+
+///|
+/// A chip under the pointer while a tab drag is in flight. It names both the
+/// tab and the drop outcome (a slot number, a merge, or an edge split) so the
+/// gesture is readable before release.
+fn tab_drag_ghost(
+  drag : TabDrag,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let label = if !drag.outside {
+    "第 " + (drag.index + 1).to_string() + " 位"
+  } else if drag.target_pane < 0 {
+    "拖到分区边缘"
+  } else {
+    match drag.zone {
+      @workbench.PaneDropZone::Left => "拆分到左侧"
+      @workbench.PaneDropZone::Right => "拆分到右侧"
+      @workbench.PaneDropZone::Up => "拆分到上方"
+      @workbench.PaneDropZone::Down => "拆分到下方"
+      @workbench.PaneDropZone::Center => "移到该分区"
+    }
+  }
+  let name = @domain.file_name(drag.path) catch { _ => drag.path }
+  let chip = @views.container(
+    @views.row(
+      [
+        app_icon("move", 13.0, ui_accent(), "移动标签"),
+        @views.text(
+          fit_text(name, fit_budget(102.0, 11.0), clean=false),
+          role=Caption,
+          width=104.0,
+          height=16.0,
+          align=TextStart,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_text()),
+        @views.text(
+          label,
+          role=Caption,
+          width=76.0,
+          height=16.0,
+          align=TextStart,
+        )
+        .font(ui_font(10.5))
+        .foreground(ui_muted()),
+      ],
+      spacing=6.0,
+      align=Center,
+    ),
+    width=218.0,
+    height=28.0,
+    background=ui_surface(),
+    corner_radius=7.0,
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_accent()), width=1.0),
+    ),
+    padding=6.0,
+  )
+  let left = (drag.position.x + 14.0).max(0.0).min((width - 230.0).max(0.0))
+  let top = (drag.position.y - 36.0).max(0.0).min((height - 36.0).max(0.0))
+  @views.column(
+    [
+      @views.spacer(min_length=top, weight=0.0),
+      @views.row(
+        [
+          @views.spacer(min_length=left, weight=0.0),
+          chip,
+          @views.spacer(min_length=0.0, weight=1.0),
+        ],
+        spacing=0.0,
+      ).frame(width~),
+      @views.spacer(min_length=0.0, weight=1.0),
+    ],
+    spacing=0.0,
+  ).frame(width~, height~)
+}
+
+///|
 fn tab_strip(
   model : AppModel,
   group_index : Int32,
+  pane_id : Int32,
   width : Double,
 ) -> @core.View[Msg] {
   let group = model.layout.groups[group_index]
@@ -1034,8 +1475,14 @@ fn tab_strip(
     )
   }
   let toggle_width = if show_toggle { ICON_SLOT_WIDTH } else { 0.0 }
+  let show_grip = model.layout.panes.leaf_count() > 1
+  let grip_width = if show_grip { 20.0 } else { 0.0 }
   if tab_count == 0 {
-    let empty_items : Array[@core.View[Msg]] = [
+    let empty_items : Array[@core.View[Msg]] = []
+    if show_grip {
+      empty_items.push(pane_grip(model, pane_id))
+    }
+    empty_items.push(
       @views.button(
         "＋ 新建笔记",
         on_click=NewNoteRequested,
@@ -1044,21 +1491,23 @@ fn tab_strip(
         width=104.0,
         height=28.0,
       ),
-    ]
+    )
     if show_toggle {
       empty_items.push(@views.spacer(min_length=0.0, weight=1.0))
       empty_items.push(toggle_button)
     }
     return @views.container(
-      @views.row(empty_items, spacing=0.0, justify=@style.Start).frame(
-        width=(width - 8.0).max(40.0),
-        height=32.0,
-      ),
-      width~,
-      height=40.0,
-      background=strip_background,
-      padding=4.0,
-    ).on_tap(FocusGroup(group_index))
+        @views.row(empty_items, spacing=0.0, justify=@style.Start).frame(
+          width=(width - 8.0).max(40.0),
+          height=32.0,
+        ),
+        width~,
+        height=40.0,
+        background=strip_background,
+        padding=4.0,
+      )
+      .on_tap(FocusGroup(group_index))
+      .on_drag(event => PaneDrag(pane_id, event.phase, event.position))
   }
   let active_index = group.active.max(0).min(tab_count - 1)
   let add_width = ICON_SLOT_WIDTH
@@ -1073,9 +1522,10 @@ fn tab_strip(
   let mut visible_count = tab_count.min(6)
   while visible_count > 1 {
     // Worst case reserves both overflow arrows; the real count is recomputed
-    // below once start/end are known.
-    let gaps = (visible_count + 3).to_double() * 4.0
-    let slot = (row_width - add_width - toggle_width - 60.0 - gaps) /
+    // below once start/end are known. The grip is one more fixed slot.
+    let gaps = (visible_count + 3 + (if show_grip { 1 } else { 0 })).to_double() *
+      4.0
+    let slot = (row_width - add_width - toggle_width - grip_width - 60.0 - gaps) /
       visible_count.to_double()
     if slot >= 104.0 {
       break
@@ -1094,16 +1544,25 @@ fn tab_strip(
     arrow_count +
     1 +
     1 +
-    (if show_toggle { 1 } else { 0 })
+    (if show_toggle { 1 } else { 0 }) +
+    (if show_grip { 1 } else { 0 })
   let gap_width = (children - 1).to_double() * 4.0
   let overflow_width = arrow_count.to_double() * 30.0
   let tab_width = ((
-      row_width - overflow_width - add_width - toggle_width - gap_width
+      row_width -
+      grip_width -
+      overflow_width -
+      add_width -
+      toggle_width -
+      gap_width
     ) /
     visible_count.to_double())
     .max(60.0)
     .min(220.0)
   let tabs : Array[@core.View[Msg]] = []
+  if show_grip {
+    tabs.push(pane_grip(model, pane_id))
+  }
   if start > 0 {
     tabs.push(
       icon_button(
@@ -1120,6 +1579,29 @@ fn tab_strip(
     let index = start + offset
     let tab = group.tabs[index]
     let active = index == active_index
+    let mut pane_x = 0.0
+    let mut pane_y = 0.0
+    for bounds in model.pane_bounds {
+      if bounds.pane == pane_id {
+        pane_x = bounds.x
+        pane_y = bounds.y
+      }
+    }
+    // The strip is a fixed top band; record each visible slot so a tab drag can
+    // resolve a drop index against the tab the pointer is actually over.
+    model.tab_bounds.push({
+      group: group_index,
+      index,
+      path: tab.path,
+      x: pane_x +
+      4.0 +
+      (if show_grip { 24.0 } else { 0.0 }) +
+      (if start > 0 { 34.0 } else { 0.0 }) +
+      offset.to_double() * (tab_width + 4.0),
+      y: pane_y + 4.0,
+      width: tab_width,
+      height: 32.0,
+    })
     let name = @domain.file_name(tab.path) catch { _ => tab.path }
     let dirty = match model.store.get(tab.path) {
       Some(doc) => doc.is_dirty()
@@ -1184,11 +1666,15 @@ fn tab_strip(
         .font(if reading { ui_font(9.0) } else { mono_font(8.5) })
         .foreground(marker_color),
         @views.container(
-          @views.lucide_icon(
+          app_icon(
             "x",
-            size=10.0,
-            color=if active { ui_muted() } else { ui_faint() },
-            label="关闭标签",
+            10.0,
+            if active {
+              ui_muted()
+            } else {
+              ui_faint()
+            },
+            "关闭标签",
           ),
           width=14.0,
           height=20.0,
@@ -1199,8 +1685,7 @@ fn tab_strip(
       spacing=1.5,
       align=Center,
     ).frame(width=(tab_width - 8.0).max(20.0))
-    tabs.push(
-      @views.container(
+    let tab_view = @views.container(
         @views.column(
           [
             @views.container(
@@ -1243,8 +1728,25 @@ fn tab_strip(
         padding=0.0,
       )
       .on_tap(ActivateTabInGroup(group_index, tab.path))
-      .on_hover(inside => RowHover(key, inside)),
-    )
+      .on_secondary_tap(ContextMenuOpened(ContextTab(group_index, tab.path)))
+      // A tab title is the drag handle: the drag can reorder the strip or move
+      // the tab into another pane, so it must not fall through to pane dragging.
+      .on_drag(event => {
+        TabDrag(group_index, tab.path, event.phase, event.position)
+      })
+      // Middle-click closes a tab, matching the browser and editor convention.
+      // Other buttons stay transparent; `on_pointer` never owns the press.
+      .on_pointer((event, _frame) => {
+        if event.button == 2 && event.phase == @core.Down {
+          CloseTabRequested(tab.path)
+        } else {
+          Noop
+        }
+      })
+      .on_hover(inside => RowHover(key, inside))
+    // Names are clipped to their slot; hover reveals the full path so two
+    // README.md tabs from different folders stay distinguishable.
+    tabs.push(chrome_tooltip(tab_view, tab.path, model.hover_key == key))
   }
   if end < tab_count {
     tabs.push(
@@ -1283,7 +1785,9 @@ fn tab_strip(
     height=40.0,
     background=strip_background,
     padding=4.0,
-  ).on_tap(FocusGroup(group_index))
+  )
+  .on_tap(FocusGroup(group_index))
+  .on_drag(event => PaneDrag(pane_id, event.phase, event.position))
 }
 
 ///|
@@ -1823,24 +2327,10 @@ fn note_editor(
   // toolbar stays as calm as the page.
   if show_undo {
     control_items.push(
-      @views.button(
-        "↶",
-        on_click=UndoRequested,
-        variant=Ghost,
-        style=quiet_button_style(),
-        width=undo_width,
-        height=28.0,
-      ).accessibility_label("撤销"),
+      icon_button(model, "undo-2", UndoRequested, "撤销", undo_width, 28.0),
     )
     control_items.push(
-      @views.button(
-        "↷",
-        on_click=RedoRequested,
-        variant=Ghost,
-        style=quiet_button_style(),
-        width=undo_width,
-        height=28.0,
-      ).accessibility_label("重做"),
+      icon_button(model, "redo-2", RedoRequested, "重做", undo_width, 28.0),
     )
   }
   control_items.push(
@@ -2483,11 +2973,17 @@ fn pane_view(
 fn editor_card(
   model : AppModel,
   group_index : Int32,
+  pane_id : Int32,
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
   let inner_width = (width - 2.0).max(160.0)
   let pane_height = (height - 41.0).max(160.0)
+  // With several islands on screen, the focused one needs a stronger edge than
+  // a tab underline. Focus follows the pane, not the group: a terminal can hold
+  // focus while its neighboring document stays the active tab group.
+  let focused = pane_id == model.layout.active_pane &&
+    model.layout.panes.leaf_count() > 1
   // The strip and the sheet are opaque, so they would paint over the card's
   // rounded corners. Clip the island's content to the inner radius instead of
   // shrinking the panes, which keeps the split geometry exact.
@@ -2495,9 +2991,11 @@ fn editor_card(
     @views.rounded_clip(
       @views.column(
         [
-          tab_strip(model, group_index, inner_width),
+          tab_strip(model, group_index, pane_id, inner_width),
           @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
-          pane_view(model, group_index, inner_width, pane_height).expanded(),
+          pane_view(model, group_index, inner_width, pane_height)
+          .expanded()
+          .on_secondary_tap(ContextMenuOpened(ContextEditor(group_index))),
         ],
         spacing=0.0,
         justify=@style.Start,
@@ -2509,7 +3007,16 @@ fn editor_card(
     background=ui_surface(),
     corner_radius=10.0,
     border=Some(
-      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
+      @core.BorderStyle::new(
+        brush=@core.Brush::solid(
+          if focused {
+            ui_accent()
+          } else {
+            ui_border()
+          },
+        ),
+        width=if focused { 1.5 } else { 1.0 },
+      ),
     ),
     padding=0.0,
   )
@@ -2546,6 +3053,7 @@ fn pane_seam(
       )
       .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorColResize))
       .on_hover(inside => PaneHover(target, inside))
+      .on_double_tap(EqualizePane(node_id))
       .on_drag(event => {
         PaneResize(target, event.phase, event.translation.x, reference)
       })
@@ -2565,6 +3073,7 @@ fn pane_seam(
       )
       .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorRowResize))
       .on_hover(inside => PaneHover(target, inside))
+      .on_double_tap(EqualizePane(node_id))
       .on_drag(event => {
         PaneResize(target, event.phase, event.translation.y, reference)
       })
@@ -2582,6 +3091,8 @@ fn pane_split_view(
   children : Array[@workbench.PaneChild],
   width : Double,
   height : Double,
+  origin_x : Double,
+  origin_y : Double,
 ) -> @core.View[Msg] {
   if children.length() == 0 {
     return @views.empty().frame(width~, height~)
@@ -2595,6 +3106,7 @@ fn pane_split_view(
   }
   let shares = model.layout.panes.child_shares(node_id)
   let items : Array[@core.View[Msg]] = []
+  let mut offset = 0.0
   for index, child in children {
     if index > 0 {
       items.push(
@@ -2611,23 +3123,34 @@ fn pane_split_view(
           },
         ),
       )
+      offset = offset + seam
     }
     let share = if index < shares.length() { shares[index] } else { 0.0 }
+    let extent = along * share
     if axis is @workbench.Row {
       items.push(
-        pane_tree_view(model, child.node, along * share, height).frame(
-          width=along * share,
-          height~,
-        ),
+        pane_tree_view(
+          model,
+          child.node,
+          extent,
+          height,
+          origin_x + offset,
+          origin_y,
+        ).frame(width=extent, height~),
       )
     } else {
       items.push(
-        pane_tree_view(model, child.node, width, along * share).frame(
-          width~,
-          height=along * share,
-        ),
+        pane_tree_view(
+          model,
+          child.node,
+          width,
+          extent,
+          origin_x,
+          origin_y + offset,
+        ).frame(width~, height=extent),
       )
     }
+    offset = offset + extent
   }
   match axis {
     @workbench.Row =>
@@ -2643,15 +3166,45 @@ fn pane_leaf_view(
   kind : @workbench.PaneKind,
   width : Double,
   height : Double,
+  origin_x : Double,
+  origin_y : Double,
 ) -> @core.View[Msg] {
-  match kind {
+  model.pane_bounds.push({
+    pane: pane_id,
+    x: origin_x,
+    y: origin_y,
+    width,
+    height,
+  })
+  let base = match kind {
     @workbench.Document(group_index) =>
       if group_index < 0 || group_index >= model.layout.groups.length() {
         @views.empty().frame(width~, height~)
       } else {
-        editor_card(model, group_index, width, height)
+        editor_card(model, group_index, pane_id, width, height)
       }
-    @workbench.Terminal => terminal_pane(model, pane_id, width, height)
+    @workbench.Terminal =>
+      terminal_pane(model, pane_id, width, height).on_secondary_tap(
+        ContextMenuOpened(ContextTerminal(pane_id)),
+      )
+  }
+  match model.pane_drag {
+    Some(drag) =>
+      if drag.target == pane_id {
+        @views.stack([base, pane_drop_preview(drag.zone, width, height)])
+      } else {
+        base
+      }
+    None =>
+      match model.tab_drag {
+        Some(drag) =>
+          if drag.outside && drag.target_pane == pane_id {
+            @views.stack([base, pane_drop_preview(drag.zone, width, height)])
+          } else {
+            base
+          }
+        None => base
+      }
   }
 }
 
@@ -2661,12 +3214,24 @@ fn pane_tree_view(
   node_id : Int32,
   width : Double,
   height : Double,
+  origin_x : Double,
+  origin_y : Double,
 ) -> @core.View[Msg] {
   match model.layout.panes.node(node_id) {
     Some(@workbench.Leaf(leaf)) =>
-      pane_leaf_view(model, node_id, leaf.kind, width, height)
+      pane_leaf_view(
+        model,
+        node_id,
+        leaf.kind,
+        width,
+        height,
+        origin_x,
+        origin_y,
+      )
     Some(@workbench.Split(axis, children)) =>
-      pane_split_view(model, node_id, axis, children, width, height)
+      pane_split_view(
+        model, node_id, axis, children, width, height, origin_x, origin_y,
+      )
     None => @views.empty().frame(width~, height~)
   }
 }
@@ -2676,6 +3241,8 @@ fn editor_workspace(
   model : AppModel,
   width : Double,
   height : Double,
+  origin_x : Double,
+  origin_y : Double,
 ) -> @core.View[Msg] {
   let panes = model.layout.panes
   let focused = if panes.valid_leaf(model.maximized_pane) {
@@ -2683,7 +3250,7 @@ fn editor_workspace(
   } else {
     panes.root
   }
-  pane_tree_view(model, focused, width, height).expanded()
+  pane_tree_view(model, focused, width, height, origin_x, origin_y).expanded()
 }
 
 ///|
@@ -2785,12 +3352,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
   let search = @views.container(
     @views.row(
       [
-        @views.lucide_icon(
-          "search",
-          size=14.0,
-          color=ui_faint(),
-          label="搜索",
-        ),
+        app_icon("search", 14.0, ui_faint(), "搜索"),
         @views.text(
           "搜索或跳转…",
           role=Caption,
@@ -2842,138 +3404,140 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
     spacing=9.0,
     align=Center,
   )
-  @views.container(
-    @views.row(
-      [
-        // The unified titlebar overlays this row with AppKit's traffic lights.
-        // Reserve their cluster plus a full gap; 66pt left the brand mark
-        // almost touching the buttons and read as one crowded block.
-        @views.container(
-          @views.empty(),
-          width=96.0,
-          height=1.0,
-          background=ui_transparent(),
-          padding=0.0,
+  let titlebar_row = @views.row(
+    [
+      // The unified titlebar overlays this row with AppKit's traffic lights.
+      // Reserve their cluster plus a full gap; 66pt left the brand mark
+      // almost touching the buttons and read as one crowded block.
+      @views.container(
+        @views.empty(),
+        width=96.0,
+        height=1.0,
+        background=ui_transparent(),
+        padding=0.0,
+      ),
+      brand,
+      nav_group,
+      @views.spacer(min_length=10.0, weight=1.0),
+      @views.container(
+        @views.row(
+          [
+            @views.text("命令", role=Caption, width=24.0, height=18.0)
+            .font(ui_font(11.5))
+            .foreground(ui_muted()),
+            keycap("⌘⇧P", 40.0),
+          ],
+          spacing=6.0,
+          align=Center,
         ),
-        brand,
-        @views.spacer(min_length=10.0, weight=1.0),
-        nav_group,
-        search,
-        @views.container(
-          @views.row(
-            [
-              @views.text("命令", role=Caption, width=24.0, height=18.0)
-              .font(ui_font(11.5))
-              .foreground(ui_muted()),
-              keycap("⌘⇧P", 40.0),
-            ],
-            spacing=6.0,
-            align=Center,
+        width=88.0,
+        height=30.0,
+        background=ui_surface_alt(),
+        corner_radius=7.0,
+        border=Some(
+          @core.BorderStyle::new(
+            brush=@core.Brush::solid(ui_border_soft()),
+            width=1.0,
           ),
-          width=88.0,
-          height=30.0,
-          background=ui_surface_alt(),
-          corner_radius=7.0,
-          border=Some(
-            @core.BorderStyle::new(
-              brush=@core.Brush::solid(ui_border_soft()),
-              width=1.0,
-            ),
-          ),
-          padding=6.0,
+        ),
+        padding=6.0,
+      )
+      .on_tap(PaletteOpen(PaletteMode::Commands))
+      .accessibility_label("命令面板 ⌘⇧P"),
+      @views.container(
+        @views.empty(),
+        width=1.0,
+        height=18.0,
+        background=ui_border_soft(),
+        padding=0.0,
+      ),
+      if model.focus_mode {
+        icon_button_active(
+          model,
+          "maximize",
+          ToggleFocusMode,
+          "退出专注模式",
+          30.0,
+          30.0,
         )
-        .on_tap(PaletteOpen(PaletteMode::Commands))
-        .accessibility_label("命令面板 ⌘⇧P"),
-        @views.container(
-          @views.empty(),
-          width=1.0,
-          height=18.0,
-          background=ui_border_soft(),
-          padding=0.0,
-        ),
-        if model.focus_mode {
-          icon_button_active(
-            model,
-            "maximize",
-            ToggleFocusMode,
-            "退出专注模式",
-            30.0,
-            30.0,
-          )
-        } else {
-          icon_button(
-            model,
-            "maximize",
-            ToggleFocusMode,
-            "进入专注模式",
-            30.0,
-            30.0,
-          )
-        },
-        if model.terminal_open {
-          icon_button_active(
-            model,
-            "terminal",
-            TerminalToggle,
-            "隐藏终端",
-            30.0,
-            30.0,
-          )
-        } else {
-          icon_button(
-            model,
-            "terminal",
-            TerminalToggle,
-            "打开终端",
-            30.0,
-            30.0,
-          )
-        },
-        if model.sidebar_tab is Remote &&
-          model.layout.show_left &&
-          !model.focus_mode {
-          icon_button_active(
-            model,
-            "globe",
-            RemoteToggle,
-            "远程文件夹",
-            30.0,
-            30.0,
-          )
-        } else {
-          icon_button(
-            model,
-            "globe",
-            RemoteToggle,
-            "远程文件夹",
-            30.0,
-            30.0,
-          )
-        },
-        icon_button(model, "settings", SettingsOpen, "设置", 30.0, 30.0),
-        icon_button(model, "plus", NewNoteRequested, "新建笔记", 30.0, 30.0),
+      } else {
         icon_button(
           model,
-          "save",
-          SaveRequested(path),
-          "保存",
+          "maximize",
+          ToggleFocusMode,
+          "进入专注模式",
           30.0,
           30.0,
-          enabled=path != "",
-        ),
+        )
+      },
+      if model.terminal_open {
+        icon_button_active(
+          model,
+          "terminal",
+          TerminalToggle,
+          "隐藏终端",
+          30.0,
+          30.0,
+        )
+      } else {
         icon_button(
           model,
-          "folder-open",
-          OpenFolderRequested,
-          "打开目录",
+          "terminal",
+          TerminalToggle,
+          "打开终端",
           30.0,
           30.0,
-        ),
-      ],
-      spacing=8.0,
-      align=Center,
-      justify=@style.Start,
-    ).frame(width=(width - 20.0).max(400.0), height=32.0),
+        )
+      },
+      if model.sidebar_tab is Remote &&
+        model.layout.show_left &&
+        !model.focus_mode {
+        icon_button_active(
+          model,
+          "globe",
+          RemoteToggle,
+          "远程文件夹",
+          30.0,
+          30.0,
+        )
+      } else {
+        icon_button(model, "globe", RemoteToggle, "远程文件夹", 30.0, 30.0)
+      },
+      icon_button(model, "settings", SettingsOpen, "设置", 30.0, 30.0),
+      icon_button(model, "plus", NewNoteRequested, "新建笔记", 30.0, 30.0),
+      icon_button(
+        model,
+        "save",
+        SaveRequested(path),
+        "保存",
+        30.0,
+        30.0,
+        enabled=path != "",
+      ),
+      icon_button(
+        model,
+        "folder-open",
+        OpenFolderRequested,
+        "打开目录",
+        30.0,
+        30.0,
+      ),
+    ],
+    spacing=8.0,
+    align=Center,
+    justify=@style.Start,
+  ).frame(width=(width - 20.0).max(400.0), height=32.0)
+  // The search field is centered against the window, not against whatever
+  // space is left between the brand and the trailing controls. The overlay
+  // spans the titlebar so `center` can use its full width; the 960pt window
+  // minimum still leaves the left and right clusters clear of its 196pt box.
+  let search_overlay = @views.center(
+    search,
+    width=(width - 20.0).max(400.0),
+    height=32.0,
+  )
+  @views.container(
+    @views.stack([titlebar_row, search_overlay]),
     width~,
     height=48.0,
     background=ui_surface(),
@@ -3198,6 +3762,21 @@ pub fn root(
   // Focus mode drops the rail and both columns, then centres a single sheet
   // capped at a comfortable measure so text does not run edge to edge.
   let focus_width = content_width.min(1040.0).max(320.0)
+  // The pane renderer records leaf frames relative to this origin; the drag
+  // hit-test runs in window points, so the origin is cached alongside them.
+  model.editor_origin_x = rail_width +
+    pad +
+    (if focus {
+      (content_width - focus_width).max(0.0) / 2.0
+    } else {
+      left_width + left_gutter
+    })
+  // Keep the pane headers below the native unified titlebar's drag band:
+  // otherwise AppKit starts a window drag from the upper half of a tab-grip
+  // before MoUI can turn the press into a pane reflow.
+  model.editor_origin_y = 56.0 + pad
+  model.pane_bounds.clear()
+  model.tab_bounds.clear()
   let cards : Array[@core.View[Msg]] = []
   if show_left {
     cards.push(sidebar(model, left_width, card_height))
@@ -3206,14 +3785,25 @@ pub fn root(
   if focus {
     cards.push(@views.spacer(min_length=0.0, weight=1.0))
     cards.push(
-      editor_workspace(model, focus_width, card_height).frame(
-        width=focus_width,
-        height=card_height,
-      ),
+      editor_workspace(
+        model,
+        focus_width,
+        card_height,
+        model.editor_origin_x,
+        model.editor_origin_y,
+      ).frame(width=focus_width, height=card_height),
     )
     cards.push(@views.spacer(min_length=0.0, weight=1.0))
   } else {
-    cards.push(editor_workspace(model, center_width, card_height))
+    cards.push(
+      editor_workspace(
+        model,
+        center_width,
+        card_height,
+        model.editor_origin_x,
+        model.editor_origin_y,
+      ),
+    )
   }
   if show_right {
     cards.push(
@@ -3265,7 +3855,18 @@ pub fn root(
   // While the palette is modal, the background subtree must not receive
   // keyboard activation (for example Enter closing the focused tab). The
   // overlay remains fully interactive; global shortcuts still dispatch.
-  let base = @views.stack([background, content])
+  let layers : Array[@core.View[Msg]] = [background, content]
+  match model.pane_drag {
+    Some(drag) =>
+      layers.push(pane_drag_ghost(model, drag, viewport_width, viewport_height))
+    None => ()
+  }
+  match model.tab_drag {
+    Some(drag) =>
+      layers.push(tab_drag_ghost(drag, viewport_width, viewport_height))
+    None => ()
+  }
+  let base = @views.stack(layers)
   let base = base.disabled(disabled=model.palette_open || model.settings_open)
   app_overlay_host(base, model).theme(app_theme())
 }

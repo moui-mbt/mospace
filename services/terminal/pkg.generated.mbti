@@ -2,6 +2,10 @@
 package "wzzc-dev/MoSpace/services/terminal"
 
 // Values
+pub const DEFAULT_TERMINAL_COLOR : Int32 = -1
+
+pub const TRUE_COLOR_BASE : Int32 = 0x01000000
+
 pub fn ack(id~ : Int32, sequence~ : Int32) -> Bool
 
 pub fn close_session(id~ : Int32) -> Bool
@@ -17,6 +21,8 @@ pub async fn run_pump() -> Unit
 pub fn shell_argv(String) -> Array[String]
 
 pub fn spawn(shell~ : String, cwd~ : String, cols~ : Int32, rows~ : Int32) -> Int32
+
+pub fn terminal_text_cells(String) -> Int32
 
 pub fn write(id~ : Int32, bytes~ : Bytes) -> Bool
 
@@ -55,6 +61,49 @@ pub(all) enum Event {
   Exited(id~ : Int32, code~ : Int32)
   Failed(id~ : Int32, message~ : String)
 }
+
+pub(all) struct TerminalLine {
+  runs : Array[TerminalRun]
+  wrapped : Bool
+}
+
+pub(all) struct TerminalRun {
+  text : String
+  style : TerminalStyle
+}
+
+pub(all) struct TerminalScreen {
+  // private fields
+}
+pub fn TerminalScreen::clear(Self) -> Unit
+pub fn TerminalScreen::cols(Self) -> Int32
+pub fn TerminalScreen::cursor_col(Self) -> Int32
+pub fn TerminalScreen::cursor_line(Self) -> Int32
+pub fn TerminalScreen::cursor_visible(Self) -> Bool
+pub fn TerminalScreen::feed(Self, Bytes) -> Unit
+pub fn TerminalScreen::flush(Self) -> Unit
+pub fn TerminalScreen::is_empty(Self) -> Bool
+pub fn TerminalScreen::line_at(Self, Int32) -> TerminalLine
+pub fn TerminalScreen::line_count(Self) -> Int32
+pub fn TerminalScreen::new(cols? : Int32, rows? : Int32, max_lines? : Int32) -> Self
+pub fn TerminalScreen::push_line(Self, String) -> Unit
+pub fn TerminalScreen::resize(Self, Int32, Int32) -> Unit
+pub fn TerminalScreen::row_text(Self, Int32) -> String
+pub fn TerminalScreen::rows(Self) -> Int32
+pub fn TerminalScreen::scrollback_count(Self) -> Int32
+pub fn TerminalScreen::set_max_lines(Self, Int32) -> Unit
+pub fn TerminalScreen::text_rows(Self) -> Array[String]
+pub fn TerminalScreen::write_text(Self, String) -> Unit
+
+pub(all) struct TerminalStyle {
+  fg : Int32
+  bg : Int32
+  bold : Bool
+  italic : Bool
+  underline : Bool
+  inverse : Bool
+}
+pub fn TerminalStyle::default() -> Self
 
 pub(all) struct Transcript {
   // private fields

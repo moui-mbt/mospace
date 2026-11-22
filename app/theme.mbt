@@ -192,6 +192,13 @@ fn ui_accent() -> @core.Color {
 }
 
 ///|
+/// Terminal text selection: more saturated than a hover tint so a cell range
+/// stays visible against the code background and coloured shell output.
+fn ui_terminal_selection() -> @core.Color {
+  ui_accent().mix(ui_code_bg(), 0.62)
+}
+
+///|
 fn ui_accent_soft() -> @core.Color {
   palette_state.val.accent_soft
 }
@@ -283,6 +290,20 @@ fn mono_font(size : Double) -> @core.FontSpec {
 /// `fast_ms` fade.
 fn overlay_motion() -> @core.MotionScale {
   { ..@core.MotionScale::default(), normal_ms: 0.0, }
+}
+
+///|
+/// Hover tooltips ride the `Overlay` surface token, which the desktop preset
+/// resolves to a near-white glass — light text on a light chip. Keep the
+/// theme's text scale but paint the chip with the app's raised surface so the
+/// hint stays readable over any pane in both schemes.
+fn tooltip_theme() -> @core.Theme {
+  let base = app_theme()
+  base.with_surfaces(@core.SurfaceScale::{
+    base: base.surfaces.base,
+    raised: base.surfaces.raised,
+    overlay: @core.Brush::solid(ui_surface_alt()),
+  })
 }
 
 ///|

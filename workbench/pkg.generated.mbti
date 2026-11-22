@@ -94,10 +94,12 @@ pub fn EditorGroupState::active_tab(Self) -> Tab?
 pub fn EditorGroupState::close(Self, String) -> Bool
 pub fn EditorGroupState::equal(Self, Self) -> Bool
 pub fn EditorGroupState::find(Self, String) -> Int32
+pub fn EditorGroupState::move_tab(Self, String, Int32) -> Bool
 pub fn EditorGroupState::new() -> Self
 pub fn EditorGroupState::not_equal(Self, Self) -> Bool
 pub fn EditorGroupState::open(Self, String, DocumentView, Bool) -> Unit
 pub fn EditorGroupState::set_view(Self, String, DocumentView) -> Bool
+pub fn EditorGroupState::take(Self, String) -> Tab?
 pub fn EditorGroupState::to_json(Self) -> @json.Json
 pub fn EditorGroupState::to_repr(Self) -> @debug.Repr
 
@@ -109,6 +111,20 @@ pub(all) struct HistoryEntry {
 pub fn HistoryEntry::equal(Self, Self) -> Bool
 pub fn HistoryEntry::not_equal(Self, Self) -> Bool
 pub fn HistoryEntry::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum LayoutPreset {
+  Single
+  Columns
+  Rows
+  Grid
+  TerminalRight
+  TerminalBottom
+}
+pub fn LayoutPreset::all() -> Array[Self]
+pub fn LayoutPreset::description(Self) -> String
+pub fn LayoutPreset::keywords(Self) -> String
+pub fn LayoutPreset::label(Self) -> String
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct LayoutState {
@@ -124,15 +140,20 @@ pub(all) struct LayoutState {
 }
 pub fn LayoutState::activate_group(Self, Int32) -> Self
 pub fn LayoutState::active_pane_kind(Self) -> PaneKind?
+pub fn LayoutState::apply_preset(Self, LayoutPreset) -> Self
 pub fn LayoutState::clamp(Self) -> Self
 pub fn LayoutState::close_active_pane(Self) -> Self
 pub fn LayoutState::close_split(Self) -> Self
 pub fn LayoutState::close_terminal(Self) -> Self
 pub fn LayoutState::default() -> Self
 pub fn LayoutState::equal(Self, Self) -> Bool
+pub fn LayoutState::equalize_split(Self, Int32) -> Self
 pub fn LayoutState::focus_pane(Self, Int32) -> Self
+pub fn LayoutState::focus_step(Self, Int32) -> Self
 pub fn LayoutState::forget_path(Self, String) -> Self
 pub fn LayoutState::has_terminal(Self) -> Bool
+pub fn LayoutState::move_tab(Self, Int32, String, Int32) -> Bool
+pub fn LayoutState::move_tab_to_group(Self, Int32, String, Int32) -> Self?
 pub fn LayoutState::not_equal(Self, Self) -> Bool
 pub fn LayoutState::open_terminal(Self) -> Self
 pub fn LayoutState::pane_shares(Self) -> Array[Double]
@@ -144,6 +165,7 @@ pub fn LayoutState::resize_split(Self, Int32, Double) -> Self
 pub fn LayoutState::set_active_view(Self, DocumentView) -> Bool
 pub fn LayoutState::split(Self) -> Self
 pub fn LayoutState::split_direction(Self, SplitDirection) -> Self
+pub fn LayoutState::split_tab_out(Self, Int32, String, Int32, Int32, SplitDirection) -> Self?
 pub fn LayoutState::terminal_pane(Self) -> Int32?
 pub fn LayoutState::to_json(Self) -> @json.Json
 pub fn LayoutState::to_repr(Self) -> @debug.Repr
@@ -209,6 +231,15 @@ pub(all) struct PaneChild {
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum PaneDropZone {
+  Left
+  Right
+  Up
+  Down
+  Center
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum PaneKind {
   Document(Int32)
   Terminal
@@ -232,8 +263,11 @@ pub(all) struct PaneTree {
 }
 pub fn PaneTree::apply_row_ratios(Self, Array[Double]) -> Bool
 pub fn PaneTree::child_shares(Self, Int32) -> Array[Double]
+pub fn PaneTree::copy(Self) -> Self
+pub fn PaneTree::dock_leaf(Self, Int32, Int32, PaneDropZone) -> Bool
 pub fn PaneTree::document_order(Self) -> Array[Int32]
 pub fn PaneTree::documents_valid(Self, Int32) -> Bool
+pub fn PaneTree::equalize_split(Self, Int32) -> Bool
 pub fn PaneTree::find_document(Self, Int32) -> Int32?
 pub fn PaneTree::find_terminal(Self) -> Int32?
 pub fn PaneTree::first_document(Self) -> Int32?
@@ -242,6 +276,7 @@ pub fn PaneTree::has_terminal(Self) -> Bool
 pub fn PaneTree::leaf(Self, Int32) -> Bool
 pub fn PaneTree::leaf_count(Self) -> Int32
 pub fn PaneTree::leaf_kind(Self, Int32) -> PaneKind?
+pub fn PaneTree::leaf_order(Self) -> Array[Int32]
 pub fn PaneTree::node(Self, Int32) -> PaneNode?
 pub fn PaneTree::normalize_all(Self) -> Unit
 pub fn PaneTree::remove_leaf(Self, Int32) -> Int32?
@@ -253,6 +288,7 @@ pub fn PaneTree::single(PaneKind) -> Self
 pub fn PaneTree::split_leaf(Self, Int32, PaneAxis, PaneKind, Double, Bool) -> Int32?
 pub fn PaneTree::split_node(Self, Int32) -> Bool
 pub fn PaneTree::valid_leaf(Self, Int32) -> Bool
+pub fn PaneTree::wrap_root(Self, PaneAxis, PaneKind, Double, Bool) -> Int32?
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum SplitDirection {

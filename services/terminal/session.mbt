@@ -97,15 +97,23 @@ fn OutputWindow::acknowledge_through(
 }
 
 ///|
+/// How many PTY children the pump keeps at once. Every terminal pane owns one
+/// session, so the limit matches what a comfortable workspace can show; asking
+/// for one more is refused instead of silently starving an existing shell.
+const MAX_SESSIONS : Int32 = 16
+
+///|
 /// The terminal service's shared state: one command queue in, one event queue
-/// out, the live session's output window, and the id that owns it.
+/// out, and one inbox plus output window per live session. Sessions run
+/// concurrently, so two terminal panes never share a shell or a transcript.
 priv struct Hub {
   commands : @aqueue.Queue[Command]
   events : @aqueue.Queue[Event]
-  mut output : OutputWindow
-  /// 0 while no session is live. A session only publishes itself here once its
-  /// child is actually running, so a failed spawn cannot claim the window.
-  mut session : Int32
+  /// Per-session output debt windows, keyed by session id.
+  outputs : Map[Int32, OutputWindow]
+  /// Per-session command inboxes. The pump routes write/resize/ack/close to the
+  /// queue of the session it names, so a command can never reach another shell.
+  live : Map[Int32, @aqueue.Queue[Command]]
   mut next_id : Int32
 }
 
@@ -120,8 +128,8 @@ fn hub() -> Hub {
       let created : Hub = {
         commands: @aqueue.Queue::Queue(kind=Unbounded),
         events: @aqueue.Queue::Queue(kind=Unbounded),
-        output: OutputWindow::new(),
-        session: 0,
+        outputs: Map([]),
+        live: Map([]),
         next_id: 1,
       }
       hub_state.val = Some(created)
@@ -131,9 +139,9 @@ fn hub() -> Hub {
 }
 
 ///|
-/// Ask the pump to start a shell in `cwd`. Returns the session id the UI must
-/// pass back with every later write, resize, ack and close. 0 means the pump
-/// is not running, or a session is already live; the UI closes first.
+/// Ask the pump to start a shell in `cwd`. Every call gets a fresh session id;
+/// terminal panes run their shells concurrently. Returns 0 when the pump is not
+/// running, the command queue refuses work, or the session limit is reached.
 pub fn spawn(
   shell~ : String,
   cwd~ : String,
@@ -141,7 +149,7 @@ pub fn spawn(
   rows~ : Int32,
 ) -> Int32 {
   let state = hub()
-  if state.session != 0 {
+  if state.live.length() >= MAX_SESSIONS {
     return 0
   }
   let id = state.next_id
@@ -296,18 +304,48 @@ fn session_argv(shell : String) -> Array[String] {
 }
 
 ///|
-/// The pump: one session at a time, which is what the single panel offers.
-/// The loop below owns the command queue; a running session's inner loop reads
-/// the same queue, so this loop only advances when no child is live.
+/// The pump: it owns the global command queue and starts one task per Spawn.
+/// Write/resize/ack/close commands are routed to the inbox of the session they
+/// name, so several shells can run side by side and a stale command can never
+/// be replayed into a different child.
 pub async fn run_pump() -> Unit {
   let state = hub()
-  for ;; {
-    let command = state.commands.get() catch { _ => return }
-    match command {
-      Spawn(id~, shell~, cwd~, cols~, rows~) =>
-        run_session(state, id, shell, cwd, cols, rows)
-      _ => ()
+  @async.with_task_group(group => {
+    for ;; {
+      let command = state.commands.get() catch { _ => return }
+      match command {
+        Spawn(id~, shell~, cwd~, cols~, rows~) => {
+          let inbox : @aqueue.Queue[Command] = @aqueue.Queue::Queue(
+            kind=Unbounded,
+          )
+          state.live[id] = inbox
+          state.outputs[id] = OutputWindow::new()
+          group.spawn_bg(allow_failure=true, async fn() {
+            run_session(state, id, inbox, shell, cwd, cols, rows)
+            state.live.remove(id)
+            state.outputs.remove(id)
+          })
+        }
+        _ => {
+          let id = command_session_id(command)
+          match state.live.get(id) {
+            Some(inbox) => ignore(inbox.try_put(command) catch { _ => false })
+            None => ()
+          }
+        }
+      }
     }
+  })
+}
+
+///|
+fn command_session_id(command : Command) -> Int32 {
+  match command {
+    Spawn(id~, ..) => id
+    Write(id~, ..) => id
+    Resize(id~, ..) => id
+    Ack(id~, ..) => id
+    Close(id~) => id
   }
 }
 
@@ -315,6 +353,7 @@ pub async fn run_pump() -> Unit {
 async fn run_session(
   state : Hub,
   id : Int32,
+  inbox : @aqueue.Queue[Command],
   shell : String,
   cwd : String,
   cols : Int32,
@@ -357,30 +396,23 @@ async fn run_session(
         return
       }
     }
-    // Publish the session only after the child exists: a spawn failure must
-    // not leave the panel pointed at an id that never produced output.
-    state.session = id
-    state.output = OutputWindow::new()
+    // The window exists before the child is published, so a chunk always has a
+    // debt slot to charge even if the UI has not seen `Started` yet.
     push(state, Started(id~, pid=pty.pid()))
     group.spawn_bg(allow_failure=true, async fn() {
       for ;; {
-        // A newer session owns the window; stop reading instead of mixing two
-        // shells' output into one transcript.
-        if state.session != id {
-          break
+        let window = match state.outputs.get(id) {
+          Some(window) => window
+          None => break
         }
         let chunk = pty.read_some(max_len=READ_CHUNK_BYTES) catch { _ => None }
         let data = match chunk {
           Some(bytes) if bytes.length() > 0 => bytes
           _ => break
         }
-        if state.session != id {
-          break
-        }
-        let sequence = state.output.record(data.length())
+        let sequence = window.record(data.length())
         push(state, Output(id~, sequence~, data~))
-        while state.output.unacked >= HIGH_WATERMARK_BYTES &&
-              state.session == id {
+        while window.unacked >= HIGH_WATERMARK_BYTES {
           @async.sleep(DRAIN_POLL_MILLIS)
         }
       }
@@ -389,32 +421,22 @@ async fn run_session(
       group.return_immediately(())
     })
     for ;; {
-      let command = state.commands.get() catch { _ => break }
+      // The inbox only ever receives commands for this session, so the id a
+      // command carries is informational; the routing already guaranteed it.
+      let command = inbox.get() catch { _ => break }
       match command {
-        Write(id~, bytes~) =>
-          if id == state.session {
-            pty.write(bytes) catch {
-              _ => ()
-            }
+        Write(id=_, bytes~) => pty.write(bytes) catch { _ => () }
+        Resize(id=_, cols~, rows~) => pty.resize(rows~, cols~) catch { _ => () }
+        Ack(id=_, sequence~) =>
+          match state.outputs.get(id) {
+            Some(window) => ignore(window.acknowledge_through(sequence))
+            None => ()
           }
-        Resize(id~, cols~, rows~) =>
-          if id == state.session {
-            pty.resize(rows~, cols~) catch {
-              _ => ()
-            }
-          }
-        Ack(id~, sequence~) =>
-          if id == state.session {
-            ignore(state.output.acknowledge_through(sequence))
-          }
-        Close(id~) => if id == state.session { group.return_immediately(()) }
+        Close(id=_) => group.return_immediately(())
         Spawn(..) => ()
       }
     }
   })
-  if state.session == id {
-    state.session = 0
-  }
 }
 
 ///|

@@ -30,6 +30,8 @@ pub fn app_program_commands(AppModel, primary_modifier? : PrimaryModifier) -> Ar
 
 pub fn app_settings_key() -> String
 
+pub fn application_menus(primary_modifier? : PrimaryModifier) -> Array[@services.ApplicationMenu]
+
 pub fn apply_theme(@domain.ThemePrefs) -> Unit
 
 pub fn code_find_lines(String, String) -> Array[Int32]
@@ -61,6 +63,8 @@ pub fn palette_clamp_index(AppModel) -> Unit
 pub fn palette_command_results(AppModel) -> Array[AppCommand]
 
 pub fn palette_file_results(AppModel) -> Array[@index.SearchHit]
+
+pub fn palette_layout_results(AppModel) -> Array[@workbench.LayoutPreset]
 
 pub fn palette_result_count(AppModel) -> Int32
 
@@ -161,6 +165,7 @@ pub(all) struct AppModel {
   mut palette_mode : PaletteMode
   mut palette_query : String
   mut palette_index : Int32
+  mut context_target : ContextTarget
   mut inspector_tab : InspectorTab
   mut sidebar_tab : SidebarTab
   mut file_view_mode : FileViewMode
@@ -208,16 +213,18 @@ pub(all) struct AppModel {
   mut focus_mode : Bool
   mut terminal_open : Bool
   mut maximized_pane : Int32
-  mut terminal_running : Bool
-  mut terminal_session : Int32
-  mut terminal_shell_label : String
-  mut terminal_transcript : @terminal.Transcript
-  mut terminal_stick : Bool
-  mut terminal_scroll : Double
-  mut terminal_scroll_id : Int32
-  mut terminal_scroll_request : @core.ScrollRequest
+  mut pane_drag : PaneDrag?
+  mut pane_bounds : Array[PaneBounds]
+  mut tab_bounds : Array[TabBounds]
+  mut tab_drag : TabDrag?
+  mut closed_tabs : Array[ClosedTab]
+  mut editor_origin_x : Double
+  mut editor_origin_y : Double
   mut terminal_height : Double
+  mut terminals : Map[Int32, TerminalPaneState]
   mut terminal_poll_pending : Bool
+  mut terminal_focus_pending : Bool
+  mut terminal_focus_pane : Int32
   mut remote_host : String
   mut remote_path : String
   mut remote_entries : Array[@remote.Entry]
@@ -235,6 +242,10 @@ pub fn AppModel::rebuild_index(Self) -> Unit
 pub fn AppModel::refresh_tree_rows(Self) -> Unit
 pub fn AppModel::remember_recent(Self, String) -> Bool
 pub fn AppModel::set_status(Self, String, Bool) -> Unit
+pub fn AppModel::terminal_live(Self) -> Bool
+pub fn AppModel::terminal_pane_for_session(Self, Int32) -> Int32
+pub fn AppModel::terminal_pane_ids(Self) -> Array[Int32]
+pub fn AppModel::terminal_state(Self, Int32) -> TerminalPaneState
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum AppViewMode {
@@ -247,6 +258,22 @@ pub fn AppViewMode::equal(Self, Self) -> Bool
 pub fn AppViewMode::not_equal(Self, Self) -> Bool
 pub fn AppViewMode::to_json(Self) -> @json.Json
 pub fn AppViewMode::to_repr(Self) -> @debug.Repr
+
+pub(all) struct ClosedTab {
+  path : String
+  view : @workbench.DocumentView
+  pinned : Bool
+  group : Int32
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum ContextTarget {
+  ContextNone
+  ContextTab(Int32, String)
+  ContextFile(String, Bool)
+  ContextEditor(Int32)
+  ContextTerminal(Int32)
+}
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum FileViewMode {
@@ -301,6 +328,14 @@ pub(all) enum Msg {
   SaveRequested(String)
   FileSaved(String, Result[@filesystem.SaveResult, String])
   CloseTabRequested(String)
+  CloseOtherTabsRequested(String)
+  ToggleTabPinnedRequested(String)
+  TabDrag(Int32, String, @core.DragGesturePhase, @core.Point)
+  UndoCloseTabRequested
+  Noop
+  ContextMenuOpened(ContextTarget)
+  TrashPathRequested(String)
+  ClosePaneById(Int32)
   SplitRequested
   SplitPane(@workbench.SplitDirection)
   CloseSplitRequested
@@ -308,6 +343,10 @@ pub(all) enum Msg {
   FocusPane(Int32)
   ToggleMaximizePane
   MaximizePane(Int32)
+  ApplyLayoutPreset(@workbench.LayoutPreset)
+  FocusPaneStep(Int32)
+  EqualizePane(Int32)
+  PaneDrag(Int32, @core.DragGesturePhase, @core.Point)
   ToggleSidebar
   ToggleInspector
   ToggleFocusMode
@@ -384,15 +423,22 @@ pub(all) enum Msg {
   WorkspaceIgnoreChanged(String)
   WorkspaceFollowSymlinksChanged(Bool)
   TerminalToggle
-  TerminalStartRequested
-  TerminalStopRequested
-  TerminalKey(@core.KeyboardEvent)
-  TerminalTextInput(String)
-  TerminalInterrupt
-  TerminalClear
+  NewTerminalRequested
+  TerminalStartRequested(Int32)
+  TerminalStopRequested(Int32)
+  TerminalKey(Int32, @core.KeyboardEvent)
+  TerminalTextInput(Int32, String)
+  TerminalInterrupt(Int32)
+  TerminalClear(Int32)
   TerminalPoll
-  TerminalScrolled(Double)
-  TerminalFollow
+  TerminalScrolled(Int32, Double)
+  TerminalWheel(Int32, Double)
+  TerminalFollow(Int32)
+  TerminalSelected(Int32, @core.PointerPhase, Int32, Int32)
+  TerminalCopy(Int32)
+  TerminalCopyFocused
+  TerminalPasteRequested(Int32)
+  TerminalPasteFinished(Int32, Result[String, String])
   RemoteToggle
   RemoteHostChanged(String)
   RemotePathChanged(String)
@@ -441,6 +487,7 @@ pub(all) enum PaletteMode {
   Files
   Commands
   Search
+  Layout
 }
 pub fn PaletteMode::equal(Self, Self) -> Bool
 pub fn PaletteMode::label(Self) -> String
@@ -452,6 +499,22 @@ pub fn PaletteMode::to_repr(Self) -> @debug.Repr
 pub(all) struct PaletteWindow {
   start : Int32
   count : Int32
+}
+
+pub(all) struct PaneBounds {
+  pane : Int32
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PaneDrag {
+  source : Int32
+  position : @core.Point
+  target : Int32
+  zone : @workbench.PaneDropZone
 }
 
 pub(all) enum PrimaryModifier {
@@ -508,6 +571,28 @@ pub fn SidebarTab::not_equal(Self, Self) -> Bool
 pub fn SidebarTab::to_json(Self) -> @json.Json
 pub fn SidebarTab::to_repr(Self) -> @debug.Repr
 
+pub(all) struct TabBounds {
+  group : Int32
+  index : Int32
+  path : String
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TabDrag {
+  group : Int32
+  path : String
+  position : @core.Point
+  index : Int32
+  outside : Bool
+  target_pane : Int32
+  target_group : Int32
+  zone : @workbench.PaneDropZone
+}
+
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct TagSummary {
   tag : String
@@ -517,6 +602,28 @@ pub fn TagSummary::equal(Self, Self) -> Bool
 pub fn TagSummary::not_equal(Self, Self) -> Bool
 pub fn TagSummary::to_json(Self) -> @json.Json
 pub fn TagSummary::to_repr(Self) -> @debug.Repr
+
+pub(all) struct TerminalPaneState {
+  mut session : Int32
+  mut running : Bool
+  mut start_pending : Bool
+  mut shell_label : String
+  transcript : @terminal.TerminalScreen
+  mut stick : Bool
+  mut scroll : Double
+  mut scroll_id : Int32
+  mut scroll_request : @core.ScrollRequest
+  mut cols : Int32
+  mut rows : Int32
+  mut pane_height : Double
+  mut pane_width : Double
+  mut sel_active : Bool
+  mut sel_anchor_row : Int32
+  mut sel_anchor_col : Int32
+  mut sel_focus_row : Int32
+  mut sel_focus_col : Int32
+}
+pub fn TerminalPaneState::new() -> Self
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct TreeRow {

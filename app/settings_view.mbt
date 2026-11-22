@@ -383,10 +383,23 @@ fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
     ),
     width,
   )
+  let primary_terminal = match
+    model.terminals.get(terminal_primary_pane(model)) {
+    Some(state) => Some(state)
+    None => None
+  }
+  let terminal_live = match primary_terminal {
+    Some(state) => state.running
+    None => false
+  }
+  let terminal_label = match primary_terminal {
+    Some(state) => state.shell_label
+    None => ""
+  }
   let open_row = settings_row(
     "终端面板",
-    if model.terminal_running {
-      "会话运行中（" + model.terminal_shell_label + "）。"
+    if terminal_live {
+      "会话运行中（" + terminal_label + "）。"
     } else if model.terminal_open {
       "面板已打开，尚未启动会话。"
     } else {
@@ -407,7 +420,7 @@ fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
         ),
         @views.button(
           "结束会话",
-          on_click=TerminalStopRequested,
+          on_click=TerminalStopRequested(terminal_primary_pane(model)),
           variant=Outline,
           width=84.0,
           height=26.0,

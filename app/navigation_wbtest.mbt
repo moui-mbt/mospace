@@ -318,7 +318,10 @@ test "focus mode hides columns without rewriting the saved layout" {
       focus_label = command.label
     }
   }
-  assert_eq(focus_label, "退出专注模式")
+  // The label stays stable while focus mode is on: native menu items are
+  // matched to program commands by whole-command equality, so a relabeled
+  // command would stop dispatching from the menu bar.
+  assert_eq(focus_label, "专注模式")
   let (restored, _) = update(focused, ToggleFocusMode, services)
   assert_false(restored.focus_mode)
   assert_eq(restored.status, "已退出专注模式。")

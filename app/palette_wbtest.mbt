@@ -75,6 +75,22 @@ test "command palette keeps one more visible row than file rows" {
   assert_eq(palette_visible_rows(PaletteMode::Files), 6)
   assert_eq(palette_visible_rows(PaletteMode::Search), 6)
   assert_eq(palette_visible_rows(PaletteMode::Commands), 7)
+  assert_eq(palette_visible_rows(PaletteMode::Layout), 6)
+}
+
+///|
+test "layout palette offers every preset and filters by keyword" {
+  let model = palette_test_model()
+  model.palette_mode = PaletteMode::Layout
+  model.palette_query = ""
+  assert_eq(palette_result_count(model), 6)
+  model.palette_query = "终端"
+  let terminal = palette_layout_results(model)
+  assert_eq(terminal.length(), 2)
+  assert_true(terminal.contains(@workbench.TerminalRight))
+  assert_true(terminal.contains(@workbench.TerminalBottom))
+  model.palette_query = "2x2"
+  assert_eq(palette_layout_results(model), [@workbench.Grid])
 }
 
 ///|
@@ -165,6 +181,7 @@ test "palette tab hover keys are scoped per mode" {
   assert_true(palette_tab_hovered(model, PaletteMode::Search))
   assert_true(!palette_tab_hovered(model, PaletteMode::Files))
   assert_eq(palette_tab_key(PaletteMode::Commands), "palette:tab:commands")
+  assert_eq(palette_tab_key(PaletteMode::Layout), "palette:tab:layout")
 }
 
 ///|
@@ -178,4 +195,5 @@ test "palette command groups map to their own glyphs" {
   assert_eq(palette_mode_shortcut(PaletteMode::Files), "⌘P")
   assert_eq(palette_mode_shortcut(PaletteMode::Commands), "⌘⇧P")
   assert_eq(palette_mode_shortcut(PaletteMode::Search), "⌘⇧F")
+  assert_eq(palette_mode_shortcut(PaletteMode::Layout), "⌘⇧L")
 }

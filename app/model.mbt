@@ -19,6 +19,25 @@ pub(all) enum AppViewMode {
 }
 
 ///|
+/// What the pointer last secondary-clicked. The native context menu is built
+/// from the program's ActionCommands after the event is dispatched, so the
+/// update loop derives the menu from this single slot. It is cleared on every
+/// pointer press before the hit view records its own target, which keeps a
+/// right-click on empty chrome from showing the previous target's menu.
+#derive(Eq, Debug, ToJson)
+pub(all) enum ContextTarget {
+  ContextNone
+  /// A tab in an editor group: group index plus document path.
+  ContextTab(Int32, String)
+  /// A file-tree row: path plus whether it is a directory.
+  ContextFile(String, Bool)
+  /// The active editor surface of a group.
+  ContextEditor(Int32)
+  /// A terminal pane by pane id.
+  ContextTerminal(Int32)
+}
+
+///|
 /// Right inspector pages. The outline is the default reading companion; links
 /// keeps backlinks, tags and broken references together; trash keeps deleted
 /// resources recoverable. AI configuration lives in Settings instead of a
@@ -113,12 +132,14 @@ pub fn SidebarTab::label(self : SidebarTab) -> String {
 }
 
 ///|
-/// One overlay serves three keyboard-first navigation modes.
+/// One overlay serves the keyboard-first navigation modes plus the layout
+/// gallery, which applies a whole pane arrangement in one step.
 #derive(Eq, Debug, ToJson)
 pub(all) enum PaletteMode {
   Files
   Commands
   Search
+  Layout
 }
 
 ///|
@@ -127,6 +148,7 @@ pub fn PaletteMode::label(self : PaletteMode) -> String {
     Files => "文件"
     Commands => "命令"
     Search => "搜索"
+    Layout => "布局"
   }
 }
 
@@ -136,6 +158,7 @@ pub fn PaletteMode::placeholder(self : PaletteMode) -> String {
     Files => "输入文件名或路径…"
     Commands => "输入命令名称…"
     Search => "搜索笔记、代码与标签…"
+    Layout => "选择布局，或输入「终端」「四格」…"
   }
 }
 
@@ -231,6 +254,311 @@ pub fn settings_sections() -> Array[SettingsSection] {
 }
 
 ///|
+/// A pane's frame in window points, captured during the render pass. The view
+/// is the only place that knows the resolved nested split geometry, so it
+/// records the frames for the pointer handler to hit-test; it is presentation
+/// cache, never layout state that survives a frame.
+pub(all) struct PaneBounds {
+  pane : Int32
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+///|
+/// An in-flight pane drag. `target` is -1 until the pointer is over another
+/// pane; `zone` drives both the live drop preview and the commit.
+#derive(Debug, Eq)
+pub(all) struct PaneDrag {
+  source : Int32
+  position : @core.Point
+  target : Int32
+  zone : @workbench.PaneDropZone
+}
+
+///|
+/// Hit-test a drag position against the frames captured by the pane renderer.
+/// Edge bands are proportional to the smaller side of the pane, capped so a
+/// large pane still has a generous centre target. The source pane is skipped:
+/// a drag only previews when it is over a different pane.
+fn pane_drag_target(
+  model : AppModel,
+  source : Int32,
+  point : @core.Point,
+) -> (Int32, @workbench.PaneDropZone)? {
+  for bounds in model.pane_bounds {
+    if bounds.pane != source &&
+      point.x >= bounds.x &&
+      point.x <= bounds.x + bounds.width &&
+      point.y >= bounds.y &&
+      point.y <= bounds.y + bounds.height {
+      let left = point.x - bounds.x
+      let right = bounds.x + bounds.width - point.x
+      let top = point.y - bounds.y
+      let bottom = bounds.y + bounds.height - point.y
+      let short_side = if bounds.width < bounds.height {
+        bounds.width
+      } else {
+        bounds.height
+      }
+      let threshold = (short_side * 0.22).min(36.0).max(14.0)
+      let zone = if left <= right && left <= top && left <= bottom {
+        if left <= threshold {
+          @workbench.PaneDropZone::Left
+        } else {
+          @workbench.PaneDropZone::Center
+        }
+      } else if right <= top && right <= bottom {
+        if right <= threshold {
+          @workbench.PaneDropZone::Right
+        } else {
+          @workbench.PaneDropZone::Center
+        }
+      } else if top <= bottom {
+        if top <= threshold {
+          @workbench.PaneDropZone::Up
+        } else {
+          @workbench.PaneDropZone::Center
+        }
+      } else if bottom <= threshold {
+        @workbench.PaneDropZone::Down
+      } else {
+        @workbench.PaneDropZone::Center
+      }
+      return Some((bounds.pane, zone))
+    }
+  }
+  None
+}
+
+///|
+/// A tab's frame in window points, captured by the tab strip renderer. Tabs are
+/// clipped to a visible window, so drags hit-test these slots instead of
+/// dividing the strip evenly across every tab in the group.
+pub(all) struct TabBounds {
+  group : Int32
+  index : Int32
+  path : String
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+///|
+/// An in-flight tab drag. `outside` switches the drop from a reorder inside the
+/// source strip to a pane target; `zone` then decides merge (`Center`) or split
+/// at an edge.
+#derive(Debug, Eq)
+pub(all) struct TabDrag {
+  group : Int32
+  path : String
+  position : @core.Point
+  index : Int32
+  outside : Bool
+  target_pane : Int32
+  target_group : Int32
+  zone : @workbench.PaneDropZone
+}
+
+///|
+/// A closed tab remembered for ⌘⇧T. Only presentation is stored: the document
+/// body is re-read through the normal open path, so an undo-close can never
+/// resurrect a stale draft over a newer file.
+pub(all) struct ClosedTab {
+  path : String
+  view : @workbench.DocumentView
+  pinned : Bool
+  group : Int32
+}
+
+///|
+/// Resolve a tab drag position into either a reorder slot in the source strip
+/// or a pane drop target. The source pane's strip bands are measured in window
+/// points; the strip itself is the top 40pt of the pane.
+fn tab_drag_target(
+  model : AppModel,
+  source_group : Int32,
+  path : String,
+  point : @core.Point,
+) -> TabDrag {
+  let source_pane = match model.layout.panes.find_document(source_group) {
+    Some(pane) => pane
+    None => -1
+  }
+  let mut source_bounds : PaneBounds? = None
+  for bounds in model.pane_bounds {
+    if bounds.pane == source_pane {
+      source_bounds = Some(bounds)
+    }
+  }
+  let in_strip = match source_bounds {
+    Some(bounds) =>
+      point.x >= bounds.x &&
+      point.x <= bounds.x + bounds.width &&
+      point.y >= bounds.y &&
+      point.y <= bounds.y + 44.0
+    None => false
+  }
+  if in_strip {
+    // Tabs are ordered left to right: the first slot whose midpoint is right of
+    // the pointer receives the tab. Past every slot appends to the visible end.
+    let visible : Array[TabBounds] = []
+    for bounds in model.tab_bounds {
+      if bounds.group == source_group {
+        visible.push(bounds)
+      }
+    }
+    let mut index = match visible.length() {
+      0 => 0
+      count => visible[count - 1].index + 1
+    }
+    for bounds in visible {
+      if point.x < bounds.x + bounds.width / 2.0 {
+        index = bounds.index
+        break
+      }
+    }
+    return {
+      group: source_group,
+      path,
+      position: point,
+      index,
+      outside: false,
+      target_pane: -1,
+      target_group: -1,
+      zone: @workbench.PaneDropZone::Center,
+    }
+  }
+  // Outside the strip the drag can merge into another document pane or split
+  // it at an edge. Terminal panes are skipped: a tab is a document, not a PTY.
+  let mut target_pane = -1
+  let mut target_group = -1
+  let mut zone = @workbench.PaneDropZone::Center
+  for bounds in model.pane_bounds {
+    if bounds.pane == source_pane {
+      continue
+    }
+    if point.x < bounds.x ||
+      point.x > bounds.x + bounds.width ||
+      point.y < bounds.y ||
+      point.y > bounds.y + bounds.height {
+      continue
+    }
+    let group = match model.layout.panes.leaf_kind(bounds.pane) {
+      Some(@workbench.Document(group)) => group
+      _ => continue
+    }
+    let left = point.x - bounds.x
+    let right = bounds.x + bounds.width - point.x
+    let top = point.y - bounds.y
+    let bottom = bounds.y + bounds.height - point.y
+    let short_side = if bounds.width < bounds.height {
+      bounds.width
+    } else {
+      bounds.height
+    }
+    let threshold = (short_side * 0.22).min(36.0).max(14.0)
+    let next_zone = if left <= right && left <= top && left <= bottom {
+      if left <= threshold {
+        @workbench.PaneDropZone::Left
+      } else {
+        @workbench.PaneDropZone::Center
+      }
+    } else if right <= top && right <= bottom {
+      if right <= threshold {
+        @workbench.PaneDropZone::Right
+      } else {
+        @workbench.PaneDropZone::Center
+      }
+    } else if top <= bottom {
+      if top <= threshold {
+        @workbench.PaneDropZone::Up
+      } else {
+        @workbench.PaneDropZone::Center
+      }
+    } else if bottom <= threshold {
+      @workbench.PaneDropZone::Down
+    } else {
+      @workbench.PaneDropZone::Center
+    }
+    target_pane = bounds.pane
+    target_group = group
+    zone = next_zone
+    break
+  }
+  {
+    group: source_group,
+    path,
+    position: point,
+    index: -1,
+    outside: true,
+    target_pane,
+    target_group,
+    zone,
+  }
+}
+
+///|
+/// One terminal pane's live state. A pane owns exactly one shell: its session
+/// id, transcript, cell grid and viewport measurements travel together, so
+/// two terminal panes can run different shells at different sizes.
+pub(all) struct TerminalPaneState {
+  mut session : Int32
+  mut running : Bool
+  /// A start was requested but the pane has not measured its first real cell
+  /// grid yet. Spawning earlier would give the shell a stale winsize.
+  mut start_pending : Bool
+  mut shell_label : String
+  transcript : @terminal.TerminalScreen
+  /// Follow the newest output. Cleared when the user scrolls back.
+  mut stick : Bool
+  mut scroll : Double
+  mut scroll_id : Int32
+  /// Latest scroll request; the scroll view applies each id exactly once.
+  mut scroll_request : @core.ScrollRequest
+  /// Live PTY geometry in cells, measured from this pane's own frame.
+  mut cols : Int32
+  mut rows : Int32
+  mut pane_height : Double
+  mut pane_width : Double
+  /// Mouse selection over the character grid, in transcript row/column space.
+  mut sel_active : Bool
+  mut sel_anchor_row : Int32
+  mut sel_anchor_col : Int32
+  mut sel_focus_row : Int32
+  mut sel_focus_col : Int32
+}
+
+///|
+pub fn TerminalPaneState::new() -> TerminalPaneState {
+  {
+    session: 0,
+    running: false,
+    start_pending: false,
+    shell_label: "",
+    transcript: @terminal.TerminalScreen::new(),
+    stick: true,
+    scroll: 0.0,
+    scroll_id: 0,
+    scroll_request: @core.ScrollRequest::new(
+      id=0,
+      offset=@core.Point::new(x=0.0, y=0.0),
+    ),
+    cols: 100,
+    rows: 30,
+    pane_height: 160.0,
+    pane_width: 0.0,
+    sel_active: false,
+    sel_anchor_row: -1,
+    sel_anchor_col: 0,
+    sel_focus_row: -1,
+    sel_focus_col: 0,
+  }
+}
+
+///|
 /// The complete application state. All content lives in `store`; the index is
 /// a rebuildable projection and never owns the only copy of a document.
 pub(all) struct AppModel {
@@ -249,6 +577,7 @@ pub(all) struct AppModel {
   mut palette_mode : PaletteMode
   mut palette_query : String
   mut palette_index : Int32
+  mut context_target : ContextTarget
   mut inspector_tab : InspectorTab
   mut sidebar_tab : SidebarTab
   mut file_view_mode : FileViewMode
@@ -310,27 +639,38 @@ pub(all) struct AppModel {
   /// is a view state, not a layout change: closing or splitting a pane clears
   /// it rather than rewriting the user's arrangement.
   mut maximized_pane : Int32
-  mut terminal_running : Bool
-  /// Id of the live PTY session, 0 when none. Output from another id belongs to
-  /// a shell that is already gone and is ignored, so a restart can never mix
-  /// two sessions into one transcript.
-  mut terminal_session : Int32
-  mut terminal_shell_label : String
-  mut terminal_transcript : @terminal.Transcript
-  /// Follow the newest output. Cleared when the user scrolls back through the
-  /// transcript, restored by the panel's follow button.
-  mut terminal_stick : Bool
-  mut terminal_scroll : Double
-  mut terminal_scroll_id : Int32
-  /// Latest scroll request; the scroll view applies each id exactly once, so
-  /// holding the last one is enough to pin the transcript to the newest row.
-  mut terminal_scroll_request : @core.ScrollRequest
-  /// Dragged height of the bottom panel, in points.
+  /// Free pane dragging: the source handle stays active until the pointer is
+  /// released. Bounds are refreshed each frame by the pane renderer.
+  mut pane_drag : PaneDrag?
+  mut pane_bounds : Array[PaneBounds]
+  /// Frames of the visible tab slots, refreshed each render; tab drags use them
+  /// for reorder hit-testing while the strip window changes with the pane.
+  mut tab_bounds : Array[TabBounds]
+  mut tab_drag : TabDrag?
+  /// Most-recently closed tabs for ⌘⇧T, newest at the end. Session-only, like
+  /// the terminal transcript: it is never serialized into the layout.
+  mut closed_tabs : Array[ClosedTab]
+  mut editor_origin_x : Double
+  mut editor_origin_y : Double
+  /// Dragged height of the legacy bottom panel, in points. The terminal is a
+  /// pane in the workspace tree now; this stays for the persisted settings and
+  /// old commands, while the live grid uses each pane's geometry.
   mut terminal_height : Double
+  /// Per-pane PTY state, keyed by pane id. Each terminal pane owns its own
+  /// shell, transcript, scroll position, selection and cell grid, so splitting
+  /// or opening a second terminal never steals the first one's session.
+  mut terminals : Map[Int32, TerminalPaneState]
   /// One poll job is in flight. The poll loop re-arms itself from `TerminalPoll`,
   /// and this flag keeps two panels' worth of re-arms from starting a second,
   /// parallel chain.
   mut terminal_poll_pending : Bool
+  /// The terminal surface claims focus on pointer presses, but a session that
+  /// starts from a header button or a restored layout has no click on the grid.
+  /// The first event after this is set makes the runtime focus
+  /// `terminal-input-<pane>` before handling that event, so typing works right
+  /// after pressing play (or immediately after a cold start).
+  mut terminal_focus_pending : Bool
+  mut terminal_focus_pane : Int32
   /// Remote folder browser, rendered as the sidebar's third page. Every `ssh`
   /// job runs through the worker queue.
   mut remote_host : String
@@ -363,6 +703,7 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     palette_mode: PaletteMode::Files,
     palette_query: "",
     palette_index: 0,
+    context_target: ContextTarget::ContextNone,
     inspector_tab: InspectorTab::Outline,
     sidebar_tab: SidebarTab::Files,
     file_view_mode: FileViewMode::List,
@@ -416,19 +757,18 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     focus_mode: false,
     terminal_open: false,
     maximized_pane: -1,
-    terminal_running: false,
-    terminal_session: 0,
-    terminal_shell_label: "",
-    terminal_transcript: @terminal.Transcript::new(),
-    terminal_stick: true,
-    terminal_scroll: 0.0,
-    terminal_scroll_id: 0,
-    terminal_scroll_request: @core.ScrollRequest::new(
-      id=0,
-      offset=@core.Point::new(x=0.0, y=0.0),
-    ),
+    pane_drag: None,
+    pane_bounds: [],
+    tab_bounds: [],
+    tab_drag: None,
+    closed_tabs: [],
+    editor_origin_x: 0.0,
+    editor_origin_y: 0.0,
     terminal_height: 220.0,
+    terminals: Map([]),
     terminal_poll_pending: false,
+    terminal_focus_pending: false,
+    terminal_focus_pane: -1,
     remote_host: "",
     remote_path: "",
     remote_entries: [],
@@ -438,6 +778,72 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     remote_file_text: "",
     remote_docs: [],
   }
+}
+
+///|
+/// The state of one terminal pane, created on first use. Pane ids are never
+/// reused by the tree, so the map can only grow with the workspace's panes.
+pub fn AppModel::terminal_state(
+  self : AppModel,
+  pane_id : Int32,
+) -> TerminalPaneState {
+  match self.terminals.get(pane_id) {
+    Some(state) => state
+    None => {
+      let state = TerminalPaneState::new()
+      self.terminals[pane_id] = state
+      state
+    }
+  }
+}
+
+///|
+/// Every terminal leaf in layout order. Used by lifecycle helpers that start
+/// restored panes and close shells whose pane disappeared.
+pub fn AppModel::terminal_pane_ids(self : AppModel) -> Array[Int32] {
+  let ids : Array[Int32] = []
+  for pane_id in self.layout.panes.leaf_order() {
+    match self.layout.panes.node(pane_id) {
+      Some(@workbench.Leaf(leaf)) =>
+        if leaf.kind is @workbench.Terminal {
+          ids.push(pane_id)
+        }
+      _ => ()
+    }
+  }
+  ids
+}
+
+///|
+/// Whether any terminal has a live shell or a spawn in flight. The poll loop
+/// stays armed while this is true and stops once every shell is gone.
+pub fn AppModel::terminal_live(self : AppModel) -> Bool {
+  for pane_id in self.terminal_pane_ids() {
+    match self.terminals.get(pane_id) {
+      Some(state) =>
+        if state.session != 0 || state.start_pending {
+          return true
+        }
+      None => ()
+    }
+  }
+  false
+}
+
+///|
+/// Find the pane that owns a PTY session id. Events from a session whose pane
+/// was closed are dropped instead of being mixed into another transcript.
+pub fn AppModel::terminal_pane_for_session(
+  self : AppModel,
+  session : Int32,
+) -> Int32 {
+  for pane_id in self.terminal_pane_ids() {
+    match self.terminals.get(pane_id) {
+      Some(state) => if state.session == session { return pane_id }
+      None => ()
+    }
+  }
+  -1
 }
 
 ///|

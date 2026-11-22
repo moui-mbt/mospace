@@ -71,6 +71,19 @@ pub(all) enum SplitDirection {
 }
 
 ///|
+/// The drop zone of a dragged pane over another pane. Edge zones split the
+/// target along that edge; `Center` swaps the two panes instead of changing the
+/// tree shape. The zones match what the drag preview draws.
+#derive(Eq, Debug, ToJson)
+pub(all) enum PaneDropZone {
+  Left
+  Right
+  Up
+  Down
+  Center
+}
+
+///|
 pub fn PaneTree::single(kind : PaneKind) -> PaneTree {
   { nodes: [Leaf({ kind, })], root: 0, }
 }
@@ -552,6 +565,169 @@ fn PaneTree::shift_node(
             self.nodes[node_id] = Leaf({ kind: Document(index + delta), })
           }
         Terminal => ()
+      }
+    None => ()
+  }
+}
+
+///|
+/// A structural copy of the tree. Leaf and child records are immutable, so
+/// only the node and children arrays need their own storage; pane ids stay
+/// stable, which lets a preset rearrange a copy without touching the live
+/// tree until it is ready to replace it.
+pub fn PaneTree::copy(self : PaneTree) -> PaneTree {
+  let nodes : Array[PaneNode] = []
+  for node in self.nodes {
+    match node {
+      Leaf(leaf) => nodes.push(Leaf(leaf))
+      Split(axis, children) => {
+        let copied : Array[PaneChild] = []
+        for child in children {
+          copied.push(child)
+        }
+        nodes.push(Split(axis, copied))
+      }
+    }
+  }
+  { nodes, root: self.root, }
+}
+
+///|
+/// Surround the whole tree with a new leaf on `axis`. Used by the terminal
+/// presets: the document arrangement keeps its nested geometry and the
+/// terminal becomes a full-height column or full-width strip beside it.
+/// Returns the new leaf id.
+pub fn PaneTree::wrap_root(
+  self : PaneTree,
+  axis : PaneAxis,
+  new_kind : PaneKind,
+  new_share : Double,
+  new_first : Bool,
+) -> Int32? {
+  if self.nodes.length() == 0 {
+    return None
+  }
+  let share = new_share.max(0.12).min(0.88)
+  let old_root = self.root
+  let fresh = self.append(Leaf({ kind: new_kind, }))
+  let children : Array[PaneChild] = if new_first {
+    [{ node: fresh, ratio: share, }, { node: old_root, ratio: 1.0 - share, }]
+  } else {
+    [{ node: old_root, ratio: 1.0 - share, }, { node: fresh, ratio: share, }]
+  }
+  let split_id = self.append(Split(axis, children))
+  self.root = split_id
+  Some(fresh)
+}
+
+///|
+/// Move a leaf pane to an edge of another leaf, or swap the two panes when the
+/// drop zone is `Center`. The moving node id is preserved, so focus, a shared
+/// terminal session and document tabs all follow the pane instead of jumping to
+/// a fresh node. Edge docking removes the leaf first: that collapses a parent
+/// split which dropped to one child before the target is split again, so a pane
+/// can be dragged out of a nested arrangement and re-docked anywhere.
+pub fn PaneTree::dock_leaf(
+  self : PaneTree,
+  moving : Int32,
+  target : Int32,
+  zone : PaneDropZone,
+) -> Bool {
+  if moving == target ||
+    !self.leaf(moving) ||
+    !self.leaf(target) ||
+    !self.contains_node(self.root, moving) ||
+    !self.contains_node(self.root, target) {
+    return false
+  }
+  if zone is Center {
+    let moving_kind = match self.leaf_kind(moving) {
+      Some(kind) => kind
+      None => return false
+    }
+    let target_kind = match self.leaf_kind(target) {
+      Some(kind) => kind
+      None => return false
+    }
+    self.nodes[moving] = Leaf({ kind: target_kind, })
+    self.nodes[target] = Leaf({ kind: moving_kind, })
+    return true
+  }
+  // The only way to remove the root leaf is a single-pane tree, which has no
+  // other pane to target. Guard before mutating so a failed drag is a no-op.
+  if self.root == moving {
+    return false
+  }
+  let (axis, new_first) = match zone {
+    Left => (Row, true)
+    Right => (Row, false)
+    Up => (Column, true)
+    Down => (Column, false)
+    Center => (Row, false)
+  }
+  match self.remove_leaf(moving) {
+    Some(_) => ()
+    None => return false
+  }
+  // `remove_leaf` keeps the arena append-only; the moving node must no longer
+  // be reachable before it can be spliced in under the target.
+  if self.contains_node(self.root, moving) {
+    return false
+  }
+  let share = 0.5
+  let children : Array[PaneChild] = if new_first {
+    [{ node: moving, ratio: share, }, { node: target, ratio: 1.0 - share, }]
+  } else {
+    [{ node: target, ratio: 1.0 - share, }, { node: moving, ratio: share, }]
+  }
+  let split_id = self.append(Split(axis, children))
+  if self.root == target {
+    self.root = split_id
+    true
+  } else {
+    self.replace_reference(self.root, target, split_id)
+  }
+}
+
+///|
+/// Give every child of a split the same share. Double-clicking a seam is the
+/// quick "reset this split" gesture; nested splits are untouched.
+pub fn PaneTree::equalize_split(self : PaneTree, node_id : Int32) -> Bool {
+  match self.node(node_id) {
+    Some(Split(_, children)) => {
+      if children.length() == 0 {
+        return false
+      }
+      let even = 1.0 / children.length().to_double()
+      for index, child in children {
+        children[index] = { ..child, ratio: even, }
+      }
+      true
+    }
+    _ => false
+  }
+}
+
+///|
+/// Every leaf in visual order, terminals included. Focus cycling uses this so
+/// a docked shell is reachable from the keyboard like any document pane.
+pub fn PaneTree::leaf_order(self : PaneTree) -> Array[Int32] {
+  let order : Array[Int32] = []
+  self.collect_leaves(self.root, order)
+  order
+}
+
+///|
+fn PaneTree::collect_leaves(
+  self : PaneTree,
+  node_id : Int32,
+  order : Array[Int32],
+) -> Unit {
+  match self.node(node_id) {
+    Some(Leaf(_)) => order.push(node_id)
+    Some(Split(_, children)) =>
+      for child in children {
+        self.collect_leaves(child.node, order)
       }
     None => ()
   }

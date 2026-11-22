@@ -32,8 +32,35 @@ pub fn program(
   ).with_commands(commands=current => {
     app_program_commands(current, primary_modifier~)
   })
-  @runtime.AppRuntime::new_program(
+  let runtime = @runtime.AppRuntime::new_program(
     program~,
     size=@core.Size::new(width=1280.0, height=800.0),
   )
+  // A terminal pane has to own the keyboard the moment it starts or is
+  // restored, without waiting for a click on the grid. The update loop can only
+  // set a flag; focusing an element is a runtime operation, so the observer
+  // consumes the flag before the next event is dispatched — which also makes
+  // the very first keystroke land in the PTY.
+  runtime.set_event_observer(event => {
+    // A right-click menu must describe *this* press, not the previous target.
+    // Clear the slot before the hit view's `ContextMenuOpened` handler runs;
+    // the native menu is built after the event has been dispatched.
+    match event {
+      @core.Pointer(pointer) =>
+        if pointer.phase is @core.PointerPhase::Down {
+          model.context_target = ContextTarget::ContextNone
+        }
+      _ => ()
+    }
+    if model.terminal_focus_pending && model.terminal_focus_pane >= 0 {
+      ignore(
+        runtime.focus_key(
+          "terminal-input-" + model.terminal_focus_pane.to_string(),
+        ),
+      )
+      model.terminal_focus_pending = false
+      model.terminal_focus_pane = -1
+    }
+  })
+  runtime
 }

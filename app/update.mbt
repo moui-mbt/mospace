@@ -11,6 +11,16 @@ pub(all) enum Msg {
   SaveRequested(String)
   FileSaved(String, Result[@filesystem.SaveResult, String])
   CloseTabRequested(String)
+  CloseOtherTabsRequested(String)
+  ToggleTabPinnedRequested(String)
+  /// Reorder inside the source strip or move/split into another pane.
+  TabDrag(Int32, String, @core.DragGesturePhase, @core.Point)
+  /// Reopen the most recently closed tab (⌘⇧T).
+  UndoCloseTabRequested
+  Noop
+  ContextMenuOpened(ContextTarget)
+  TrashPathRequested(String)
+  ClosePaneById(Int32)
   SplitRequested
   SplitPane(@workbench.SplitDirection)
   CloseSplitRequested
@@ -18,6 +28,10 @@ pub(all) enum Msg {
   FocusPane(Int32)
   ToggleMaximizePane
   MaximizePane(Int32)
+  ApplyLayoutPreset(@workbench.LayoutPreset)
+  FocusPaneStep(Int32)
+  EqualizePane(Int32)
+  PaneDrag(Int32, @core.DragGesturePhase, @core.Point)
   ToggleSidebar
   ToggleInspector
   ToggleFocusMode
@@ -94,15 +108,31 @@ pub(all) enum Msg {
   WorkspaceIgnoreChanged(String)
   WorkspaceFollowSymlinksChanged(Bool)
   TerminalToggle
-  TerminalStartRequested
-  TerminalStopRequested
-  TerminalKey(@core.KeyboardEvent)
-  TerminalTextInput(String)
-  TerminalInterrupt
-  TerminalClear
+  /// Open a new terminal pane beside the active one (and start its shell).
+  NewTerminalRequested
+  TerminalStartRequested(Int32)
+  TerminalStopRequested(Int32)
+  TerminalKey(Int32, @core.KeyboardEvent)
+  TerminalTextInput(Int32, String)
+  TerminalInterrupt(Int32)
+  TerminalClear(Int32)
   TerminalPoll
-  TerminalScrolled(Double)
-  TerminalFollow
+  TerminalScrolled(Int32, Double)
+  /// Wheel event over a pane's grid. Drag scrolling is disabled so a vertical
+  /// drag selects rows instead of being claimed by the scroll container; the
+  /// wheel drives the transcript offset here.
+  TerminalWheel(Int32, Double)
+  TerminalFollow(Int32)
+  /// Mouse selection over a pane's character grid. Every phase comes from the
+  /// same pointer stream, so the anchor and focus always share one coordinate
+  /// space.
+  TerminalSelected(Int32, @core.PointerPhase, Int32, Int32)
+  TerminalCopy(Int32)
+  /// Edit > Copy: copy whichever terminal pane owns the keyboard.
+  TerminalCopyFocused
+  /// Read the system clipboard and send its text to the pane's shell.
+  TerminalPasteRequested(Int32)
+  TerminalPasteFinished(Int32, Result[String, String])
   RemoteToggle
   RemoteHostChanged(String)
   RemotePathChanged(String)
@@ -374,22 +404,10 @@ fn save_workspace_config_effect(model : AppModel) -> @moui.Effect[Msg] {
 }
 
 ///|
-/// The terminal panel's PTY geometry. The panel is a transcript, not a
-/// character grid: output rows wrap to the panel width, so only the row count
-/// matters for the shell's own layout (prompts, `ls` columns, pagers).
-fn terminal_rows_for(height : Double, font_size : Double) -> Int32 {
-  let line_height = (font_size * 1.45).max(12.0)
-  let usable = (height - 60.0).max(80.0)
-  (usable / line_height).to_int().max(6)
-}
-
-///|
 /// Translate a focused-surface key event into the bytes a VT100 shell expects.
-/// Printable characters are deliberately *not* taken from `event.text`: the
-/// host delivers every typed character twice, once as a keyboard event and
-/// again as the IME commit (`TerminalTextInput`), so forwarding both echoes
-/// `ls` as `lsls`. Text input owns printable characters; this function only
-/// maps the keys a terminal treats as control codes. Meta combinations are app
+/// The terminal surface deliberately does not advertise an IME session, so the
+/// host reports printable keys as key events whose `key` is the character; the
+/// fallback below sends it directly to the PTY. Meta combinations are app
 /// shortcuts, not terminal input, so they are left alone.
 fn terminal_key_bytes(event : @core.KeyboardEvent) -> String {
   if !event.pressed || event.modifiers.meta {
@@ -416,7 +434,21 @@ fn terminal_key_bytes(event : @core.KeyboardEvent) -> String {
     "PageDown" => "\u{1B}[6~"
     "Insert" => "\u{1B}[2~"
     "Delete" => "\u{1B}[3~"
-    _ => ""
+    "Space" | " " => " "
+    // Without a text-input/IME session the macOS host delivers printable keys
+    // as key events. The key name carries the character, so use it directly:
+    // the shell only saw Enter/Backspace before this fallback and typing
+    // letters looked like a dead terminal. Ctrl/Meta combos are handled above;
+    // Alt is left alone because a terminal would need its ESC prefix
+    // convention.
+    _ =>
+      if event.modifiers.alt {
+        ""
+      } else if event.key.length() == 1 {
+        event.key
+      } else {
+        ""
+      }
   }
 }
 
@@ -461,15 +493,12 @@ fn terminal_text_input(event : @core.TextInputEvent) -> String {
 }
 
 ///|
-/// Keep the panel's poll loop running: it is one queued job per interval,
-/// re-armed from `TerminalPoll`. A job rather than a timer subscription because
-/// the host timer source is unusable on some backends (the X11 host has no GLib
-/// main loop, so its timeout source never fires), and only a live session with
-/// the panel open needs draining: a hidden panel stops polling and the pump's
-/// acknowledgement window is what bounds the shell meanwhile.
+/// Keep every terminal pane's poll loop running: one queued job per interval,
+/// re-armed from `TerminalPoll`. Only a workspace with a terminal leaf needs
+/// draining, and only an open terminal panel shows it.
 fn terminal_poll_effect(model : AppModel) -> @moui.Effect[Msg] {
   if !model.terminal_open ||
-    model.terminal_session == 0 ||
+    !model.terminal_live() ||
     model.terminal_poll_pending {
     return @moui.Effect::none()
   }
@@ -481,73 +510,205 @@ fn terminal_poll_effect(model : AppModel) -> @moui.Effect[Msg] {
 }
 
 ///|
-/// The transcript viewport's height in points. `terminal_panel` lays out with
-/// the same numbers, and the update side needs them because a scroll request is
-/// applied verbatim: the scroll container does not clamp an offset to its
-/// content, so "go to the bottom" has to be computed here.
-fn terminal_transcript_height(panel_height : Double) -> Double {
-  (panel_height - 60.0).max(56.0)
-}
-
-///|
-/// One transcript row's height. It matches the frame `terminal_panel` gives each
+/// One transcript row's height. It matches the frame `terminal_pane` gives each
 /// row, which is what makes the content height exactly `rows * line_height`.
 fn terminal_line_height(font_size : Double) -> Double {
   (font_size.max(10.0) * 1.45).max(14.0)
 }
 
 ///|
-/// Content-space y that puts the newest row at the bottom of the viewport.
-fn terminal_bottom_offset(model : AppModel) -> Double {
-  let rows = model.terminal_transcript.rows().length().to_double()
+/// Content-space y that puts the newest row at the bottom of `state`'s
+/// viewport. Each pane measures its own viewport, so two terminals at
+/// different sizes still land on their own last row.
+fn terminal_bottom_offset(
+  model : AppModel,
+  state : TerminalPaneState,
+) -> Double {
+  let rows = state.transcript.line_count().to_double()
   let content = rows * terminal_line_height(model.settings.terminal.font_size)
-  (content - terminal_transcript_height(model.terminal_height)).max(0.0)
+  (content - state.pane_height).max(0.0)
 }
 
 ///|
-/// Ask the transcript to follow the newest output. A fresh request id is what
-/// the scroll view applies exactly once, and the offset is the real bottom: a
-/// far offset would scroll the rows out of the viewport instead of clamping.
-fn terminal_scroll_to_bottom(model : AppModel) -> Unit {
-  model.terminal_scroll_id = model.terminal_scroll_id + 1
-  model.terminal_scroll_request = @core.ScrollRequest::new(
-    id=model.terminal_scroll_id,
-    offset=@core.Point::new(x=0.0, y=terminal_bottom_offset(model)),
+/// Ask one pane's transcript to follow the newest output. A fresh request id is
+/// what the scroll view applies exactly once; the offset is the real bottom.
+fn terminal_scroll_to_bottom(
+  model : AppModel,
+  state : TerminalPaneState,
+) -> Unit {
+  let bottom = terminal_bottom_offset(model, state)
+  // The scroll view is controlled by this offset, so the model's copy has to
+  // move with the request or the next rebuild would snap back.
+  state.scroll = bottom
+  state.scroll_id = state.scroll_id + 1
+  state.scroll_request = @core.ScrollRequest::new(
+    id=state.scroll_id,
+    offset=@core.Point::new(x=0.0, y=bottom),
   )
+}
+
+///|
+/// Ask the runtime observer to put keyboard focus on this terminal pane's
+/// surface before the next input event. Called when the user focuses a
+/// terminal, starts a shell, or restores a layout with a terminal pane.
+fn request_terminal_focus(model : AppModel, pane_id : Int32) -> Unit {
+  match model.layout.panes.node(pane_id) {
+    Some(@workbench.Leaf(leaf)) =>
+      if leaf.kind is @workbench.Terminal {
+        model.terminal_focus_pending = true
+        model.terminal_focus_pane = pane_id
+      }
+    _ => ()
+  }
+}
+
+///|
+/// Prefer the focused terminal, otherwise the first terminal leaf. A layout
+/// with only document panes leaves the pending flag untouched.
+fn request_terminal_focus_active(model : AppModel) -> Unit {
+  let active = model.layout.active_pane
+  match model.layout.panes.node(active) {
+    Some(@workbench.Leaf(leaf)) =>
+      if leaf.kind is @workbench.Terminal {
+        request_terminal_focus(model, active)
+        return
+      }
+    _ => ()
+  }
+  let primary = terminal_primary_pane(model)
+  if primary >= 0 {
+    request_terminal_focus(model, primary)
+  }
+}
+
+///|
+/// Only arm focus when the newly active pane is itself a terminal. Used by
+/// step-navigation, where moving to a document must not pull focus back to a
+/// background terminal leaf.
+fn request_terminal_focus_if_active(model : AppModel) -> Unit {
+  let active = model.layout.active_pane
+  match model.layout.panes.node(active) {
+    Some(@workbench.Leaf(leaf)) =>
+      if leaf.kind is @workbench.Terminal {
+        request_terminal_focus(model, active)
+      }
+    _ => ()
+  }
 }
 
 ///|
 /// Start a shell in the workspace root. The pump reports the real outcome as
-/// events: `Started` flips the panel to running, `Failed` writes the reason
-/// into the transcript, so a bad path in the settings page is visible instead
-/// of a panel stuck on "starting".
-fn start_terminal_session(model : AppModel) -> Unit {
+/// events: `Started` flips that pane to running, `Failed` writes the reason
+/// into its transcript, so a bad path in the settings page is visible instead
+/// of a pane stuck on "starting".
+fn terminal_shell_path(model : AppModel) -> String {
   let configured = model.settings.terminal.shell.trim()
-  let shell = if configured == "" {
+  if configured == "" {
     @terminal.default_shell()
   } else {
     model.settings.terminal.shell
   }
-  let rows = terminal_rows_for(
-    model.terminal_height,
-    model.settings.terminal.font_size,
-  )
-  let id = @terminal.spawn(shell~, cwd=model.root, cols=100, rows~)
-  model.terminal_transcript.set_max_lines(model.settings.terminal.scrollback)
+}
+
+///|
+/// Start shells for terminal leaves that have never had one. A restored layout,
+/// a layout preset and a fresh split all create terminal leaves without state;
+/// a session the user stopped on purpose still has a shell label and is left
+/// alone. Returns whether at least one shell was queued.
+fn ensure_terminal_sessions(model : AppModel) -> Bool {
+  let mut started = false
+  for pane_id in model.terminal_pane_ids() {
+    let fresh = match model.terminals.get(pane_id) {
+      None => true
+      Some(state) =>
+        state.session == 0 &&
+        !state.start_pending &&
+        state.shell_label == "" &&
+        state.transcript.is_empty()
+    }
+    if fresh {
+      begin_terminal_session(model, pane_id)
+      started = true
+    }
+  }
+  started
+}
+
+///|
+/// Close shells whose terminal leaf no longer exists in the tree. Node ids are
+/// never reused, so the state map can keep old entries without ever pointing a
+/// new pane at an old shell; this pass only stops the orphaned children.
+fn reap_terminal_sessions(model : AppModel) -> Unit {
+  let alive = model.terminal_pane_ids()
+  for pane_id, state in model.terminals {
+    if !alive.contains(pane_id) && state.session != 0 {
+      ignore(@terminal.close_session(id=state.session))
+      state.session = 0
+      state.running = false
+      state.start_pending = false
+    }
+  }
+}
+
+///|
+/// Defer the spawn to the pane's first real layout pass. `tput` and full-screen
+/// programs query winsize as soon as the shell starts, so spawning before the
+/// pane is measured leaves them on a stale grid.
+fn begin_terminal_session(model : AppModel, pane_id : Int32) -> Unit {
+  let state = model.terminal_state(pane_id)
+  if state.session != 0 || state.start_pending {
+    return
+  }
+  state.start_pending = true
+  state.running = false
+  state.shell_label = terminal_shell_path(model)
+  // Starting a shell is an explicit request to see it; a maximized document
+  // pane would otherwise keep the new terminal leaf off-screen.
+  if model.maximized_pane == pane_id ||
+    model.layout.panes.valid_leaf(model.maximized_pane) {
+    model.maximized_pane = -1
+  }
+  // Force one fresh layout pass before spawning so the winsize handed to the
+  // shell is this pane's, never a size left over from a previous session.
+  state.pane_width = 0.0
+  state.pane_height = 0.0
+  request_terminal_focus_active(model)
+  model.set_status("正在启动终端…", false)
+}
+
+///|
+fn start_terminal_session(
+  model : AppModel,
+  pane_id : Int32,
+  cols : Int32,
+  rows : Int32,
+) -> Unit {
+  let state = model.terminal_state(pane_id)
+  state.start_pending = false
+  let shell = terminal_shell_path(model)
+  let rows = rows.max(2)
+  let cols = cols.max(8)
+  let id = @terminal.spawn(shell~, cwd=model.root, cols~, rows~)
+  state.transcript.set_max_lines(model.settings.terminal.scrollback)
   if id == 0 {
-    model.terminal_transcript.push_line(
+    state.transcript.push_line(
       "✕ 终端服务未启动：PTY 泵由桌面入口托管，请从应用窗口重试。",
     )
-    model.terminal_session = 0
-    model.terminal_running = false
+    state.session = 0
+    state.running = false
   } else {
-    model.terminal_session = id
-    model.terminal_running = false
-    model.terminal_shell_label = shell
-    model.terminal_transcript.clear()
-    model.terminal_transcript.push_line("$ " + shell)
-    model.terminal_stick = true
-    terminal_scroll_to_bottom(model)
+    state.session = id
+    state.running = false
+    state.shell_label = shell
+    // No synthetic banner lines: a terminal shows the shell's own prompt, the
+    // way VS Code does.
+    state.transcript.clear()
+    state.stick = true
+    terminal_scroll_to_bottom(model, state)
+    // The flag may have been consumed by an event while the spawn was pending;
+    // arm it again so the first keystroke after the shell starts goes to the
+    // surface rather than nowhere.
+    request_terminal_focus_active(model)
   }
 }
 
@@ -902,15 +1063,8 @@ fn apply_pane_resize(
       let height = (model.resize_base - translation).max(140.0).min(640.0)
       if height.to_int() != model.terminal_height.to_int() {
         model.terminal_height = height
-        // The shell's row count follows the seam; only the running session
-        // needs to hear about it.
-        if model.terminal_session != 0 {
-          let rows = terminal_rows_for(
-            height,
-            model.settings.terminal.font_size,
-          )
-          ignore(@terminal.resize(id=model.terminal_session, cols=100, rows~))
-        }
+        // Terminal panes measure themselves on the next layout pass; the
+        // legacy seam only changes the stored preference.
       }
     }
     ResizeNone => ()
@@ -1405,6 +1559,31 @@ fn note_find_jump(model : AppModel, index : Int32) -> Unit {
 }
 
 ///|
+/// Keep a bounded LIFO of closed tabs for ⌘⇧T. Storing only the presentation
+/// means undo-close goes through the normal disk-open path and cannot restore a
+/// stale draft over a newer file.
+fn remember_closed_tab(
+  model : AppModel,
+  tab : @workbench.Tab,
+  group : Int32,
+) -> Unit {
+  // Remote previews are not backed by the local document store, so the normal
+  // reopen path cannot restore them; keep them out of the undo stack.
+  if is_remote_path(tab.path) {
+    return
+  }
+  model.closed_tabs.push({
+    path: tab.path,
+    view: tab.view,
+    pinned: tab.pinned,
+    group,
+  })
+  if model.closed_tabs.length() > 16 {
+    ignore(model.closed_tabs.remove(0))
+  }
+}
+
+///|
 pub fn update(
   model : AppModel,
   msg : Msg,
@@ -1599,8 +1778,25 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     CloseTabRequested(path) => {
+      // Capture the tab's presentation before the store drops the document.
+      let mut closing : (@workbench.Tab, Int32)? = None
+      for group_index, group in model.layout.groups {
+        match closing {
+          None => {
+            let index = group.find(path)
+            if index >= 0 {
+              closing = Some((group.tabs[index], group_index))
+            }
+          }
+          Some(_) => ()
+        }
+      }
       match model.store.close(path, false) {
         @workbench.Closed => {
+          match closing {
+            Some((tab, group)) => remember_closed_tab(model, tab, group)
+            None => ()
+          }
           ignore(model.layout.forget_path(path))
           if is_remote_path(path) {
             let remaining : Array[String] = []
@@ -1619,6 +1815,215 @@ pub fn update(
       }
       (model, @moui.Effect::none())
     }
+    ContextMenuOpened(target) => {
+      // The native menu is built from the program commands right after this
+      // message is applied, so this slot has to be current before it returns.
+      model.context_target = target
+      (model, @moui.Effect::none())
+    }
+    CloseOtherTabsRequested(path) => {
+      let mut group_index = -1
+      for index, group in model.layout.groups {
+        if group.find(path) >= 0 {
+          group_index = index
+        }
+      }
+      if group_index < 0 {
+        model.set_status("标签不存在。", true)
+        (model, @moui.Effect::none())
+      } else {
+        let group = model.layout.groups[group_index]
+        let mut blocked = false
+        for tab in group.tabs {
+          if tab.path != path {
+            match model.store.get(tab.path) {
+              Some(doc) => if doc.is_dirty() { blocked = true }
+              None => ()
+            }
+          }
+        }
+        if blocked {
+          model.set_status(
+            "其他标签有未保存修改，已保留。", true,
+          )
+          (model, @moui.Effect::none())
+        } else {
+          let kept : Array[@workbench.Tab] = []
+          let removed : Array[String] = []
+          for tab in group.tabs {
+            if tab.path == path {
+              kept.push(tab)
+            } else {
+              removed.push(tab.path)
+            }
+          }
+          for removed_path in removed {
+            let mut elsewhere = false
+            for index, other in model.layout.groups {
+              if index != group_index && other.find(removed_path) >= 0 {
+                elsewhere = true
+              }
+            }
+            if !elsewhere {
+              let removed_index = group.find(removed_path)
+              if removed_index >= 0 {
+                remember_closed_tab(
+                  model,
+                  group.tabs[removed_index],
+                  group_index,
+                )
+              }
+              ignore(model.store.close(removed_path, false))
+            }
+          }
+          model.layout.groups[group_index] = { tabs: kept, active: 0, }
+          model.set_status("已关闭其他标签。", false)
+          (model, layout_effect(model, services))
+        }
+      }
+    }
+    ToggleTabPinnedRequested(path) => {
+      for group in model.layout.groups {
+        let index = group.find(path)
+        if index >= 0 {
+          let tab = group.tabs[index]
+          group.tabs[index] = { ..tab, pinned: !tab.pinned, }
+        }
+      }
+      (model, layout_effect(model, services))
+    }
+    TabDrag(group_index, path, phase, position) =>
+      match phase {
+        @core.DragGesturePhase::Started | @core.DragGesturePhase::Changed => {
+          if phase is @core.DragGesturePhase::Started {
+            model.maximized_pane = -1
+            match model.layout.panes.find_document(group_index) {
+              Some(pane) => model.layout = model.layout.focus_pane(pane)
+              None => ()
+            }
+            model.set_status(
+              "拖动标签：在同一标签栏内排序，拖到其他分区边缘拆分，放到中间移动。",
+              false,
+            )
+          }
+          // Recompute on every move so the preview follows the pointer.
+          model.tab_drag = Some(
+            tab_drag_target(model, group_index, path, position),
+          )
+          (model, @moui.Effect::none())
+        }
+        @core.DragGesturePhase::Ended => {
+          let pending = model.tab_drag
+          model.tab_drag = None
+          let mut changed = false
+          match pending {
+            Some(drag) =>
+              if !drag.outside && drag.target_pane < 0 {
+                if model.layout.move_tab(group_index, path, drag.index) {
+                  model.set_status("已调整标签顺序。", false)
+                  changed = true
+                } else {
+                  model.set_status("标签不存在。", true)
+                }
+              } else if drag.target_pane >= 0 {
+                match drag.zone {
+                  @workbench.PaneDropZone::Center =>
+                    match
+                      model.layout.move_tab_to_group(
+                        group_index,
+                        path,
+                        drag.target_group,
+                      ) {
+                      Some(next) => {
+                        model.layout = next
+                        model.set_status(
+                          "已把标签移到目标分区。", false,
+                        )
+                        changed = true
+                      }
+                      None => model.set_status("无法移动标签。", true)
+                    }
+                  _ => {
+                    let direction = match drag.zone {
+                      @workbench.PaneDropZone::Left =>
+                        @workbench.SplitDirection::Left
+                      @workbench.PaneDropZone::Right =>
+                        @workbench.SplitDirection::Right
+                      @workbench.PaneDropZone::Up =>
+                        @workbench.SplitDirection::Up
+                      _ => @workbench.SplitDirection::Down
+                    }
+                    match
+                      model.layout.split_tab_out(
+                        group_index,
+                        path,
+                        drag.target_group,
+                        drag.target_pane,
+                        direction,
+                      ) {
+                      Some(next) => {
+                        model.layout = next
+                        model.set_status(
+                          "已把标签拆分为新分区。", false,
+                        )
+                        changed = true
+                      }
+                      None =>
+                        model.set_status("无法拆分标签分区。", true)
+                    }
+                  }
+                }
+              } else {
+                model.set_status(
+                  "未放到有效分区，标签保持不变。", false,
+                )
+              }
+            None => ()
+          }
+          (
+            model,
+            if changed {
+              layout_effect(model, services)
+            } else {
+              @moui.Effect::none()
+            },
+          )
+        }
+        @core.DragGesturePhase::Cancelled => {
+          model.tab_drag = None
+          model.set_status("已取消拖动标签。", false)
+          (model, @moui.Effect::none())
+        }
+        _ => (model, @moui.Effect::none())
+      }
+    UndoCloseTabRequested =>
+      match model.closed_tabs.pop() {
+        None => {
+          model.set_status("没有可恢复的标签。", false)
+          (model, @moui.Effect::none())
+        }
+        Some(entry) => {
+          let group_index = if entry.group >= 0 &&
+            entry.group < model.layout.groups.length() {
+            entry.group
+          } else {
+            model.layout.active_group
+          }
+          model.layout = model.layout.activate_group(group_index)
+          let effect = open_location(model, entry.path, 0, false, services)
+          let group = model.layout.groups[group_index]
+          let index = group.find(entry.path)
+          if index >= 0 {
+            ignore(group.set_view(entry.path, entry.view))
+            let tab = group.tabs[index]
+            group.tabs[index] = { ..tab, pinned: entry.pinned, }
+            group.active = index
+          }
+          model.set_status("已重新打开 " + entry.path, false)
+          (model, @moui.Effect::batch([effect, layout_effect(model, services)]))
+        }
+      }
+    Noop => (model, @moui.Effect::none())
     SplitRequested => {
       // The historical command splits to the right. Directional splits below
       // use the same pane tree, so a later down-split can nest in a row.
@@ -1644,10 +2049,10 @@ pub fn update(
       let before = model.layout.panes.leaf_count()
       model.layout = model.layout.split_direction(direction)
       let label = match direction {
-        @workbench.Left => "左"
-        @workbench.Right => "右"
-        @workbench.Up => "上"
-        @workbench.Down => "下"
+        @workbench.SplitDirection::Left => "左"
+        @workbench.SplitDirection::Right => "右"
+        @workbench.SplitDirection::Up => "上"
+        @workbench.SplitDirection::Down => "下"
       }
       if model.layout.panes.leaf_count() > before {
         model.set_status(
@@ -1668,6 +2073,7 @@ pub fn update(
     CloseSplitRequested => {
       model.layout = model.layout.close_split()
       model.maximized_pane = -1
+      reap_terminal_sessions(model)
       model.set_status("已关闭当前分栏。", false)
       (model, layout_effect(model, services))
     }
@@ -1675,12 +2081,22 @@ pub fn update(
       model.layout = model.layout.close_active_pane()
       model.maximized_pane = -1
       model.terminal_open = model.layout.has_terminal()
+      reap_terminal_sessions(model)
       model.set_status("已关闭当前分区。", false)
+      (model, layout_effect(model, services))
+    }
+    ClosePaneById(pane_id) => {
+      model.layout = model.layout.focus_pane(pane_id).close_active_pane()
+      model.maximized_pane = -1
+      model.terminal_open = model.layout.has_terminal()
+      reap_terminal_sessions(model)
+      model.set_status("已关闭分区。", false)
       (model, layout_effect(model, services))
     }
     FocusPane(pane_id) => {
       model.layout = model.layout.focus_pane(pane_id)
       model.terminal_open = model.layout.has_terminal()
+      request_terminal_focus(model, pane_id)
       (model, @moui.Effect::none())
     }
     ToggleMaximizePane => {
@@ -1695,6 +2111,7 @@ pub fn update(
     }
     MaximizePane(pane_id) => {
       model.layout = model.layout.focus_pane(pane_id)
+      request_terminal_focus(model, pane_id)
       if model.maximized_pane == pane_id {
         model.maximized_pane = -1
         model.set_status("已恢复分区布局。", false)
@@ -1703,6 +2120,125 @@ pub fn update(
         model.set_status("已最大化当前分区。", false)
       }
       (model, @moui.Effect::none())
+    }
+    ApplyLayoutPreset(preset) => {
+      // Presets replace the arrangement but keep every open tab. A terminal
+      // preset docks the shell and starts a session only when none exists, so
+      // switching layouts never restarts a shell that is already running.
+      let before_terminal = model.layout.has_terminal()
+      model.layout = model.layout.apply_preset(preset).clamp()
+      model.maximized_pane = -1
+      model.terminal_open = model.layout.has_terminal()
+      reap_terminal_sessions(model)
+      if model.terminal_open {
+        ignore(ensure_terminal_sessions(model))
+      }
+      model.set_status(preset.label() + "布局已应用。", false)
+      let layout = layout_effect(model, services)
+      let effect = if model.terminal_open && !before_terminal {
+        @moui.Effect::batch([layout, terminal_poll_effect(model)])
+      } else {
+        layout
+      }
+      (model, effect)
+    }
+    FocusPaneStep(delta) => {
+      let before = model.layout.active_pane
+      model.layout = model.layout.focus_step(delta)
+      model.terminal_open = model.layout.has_terminal()
+      if model.layout.active_pane != before {
+        request_terminal_focus_if_active(model)
+        let label = match model.layout.active_pane_kind() {
+          Some(@workbench.Terminal) => "终端分区"
+          _ => "文档分区"
+        }
+        model.set_status("已聚焦" + label + "。", false)
+        (model, layout_effect(model, services))
+      } else {
+        (model, @moui.Effect::none())
+      }
+    }
+    EqualizePane(node_id) =>
+      if model.layout.panes.split_node(node_id) {
+        model.layout = model.layout.equalize_split(node_id)
+        model.set_status("已平均分配该分隔。", false)
+        (model, layout_effect(model, services))
+      } else {
+        (model, @moui.Effect::none())
+      }
+    PaneDrag(pane_id, phase, position) => {
+      let is_active = model.layout.panes.valid_leaf(pane_id)
+      match phase {
+        @core.DragGesturePhase::Started | @core.DragGesturePhase::Changed => {
+          if is_active {
+            let (target, zone) = match
+              pane_drag_target(model, pane_id, position) {
+              Some(pair) => pair
+              None => (-1, @workbench.PaneDropZone::Center)
+            }
+            model.pane_drag = Some({ source: pane_id, position, target, zone, })
+            if phase is @core.DragGesturePhase::Started {
+              model.maximized_pane = -1
+              model.layout = model.layout.focus_pane(pane_id)
+              model.terminal_open = model.layout.has_terminal()
+              if model.layout.panes.leaf_count() < 2 {
+                model.set_status(
+                  "只有一个分区，先拆分或打开终端再拖动。", false,
+                )
+              } else {
+                model.set_status(
+                  "拖到目标分区边缘拆分，放到中间交换位置。",
+                  false,
+                )
+              }
+            }
+          }
+          (model, @moui.Effect::none())
+        }
+        @core.DragGesturePhase::Ended => {
+          let pending = model.pane_drag
+          model.pane_drag = None
+          match pending {
+            Some(drag) => {
+              let (target, zone) = match
+                pane_drag_target(model, drag.source, position) {
+                Some(pair) => pair
+                None => (drag.target, drag.zone)
+              }
+              if target >= 0 &&
+                model.layout.panes.dock_leaf(drag.source, target, zone) {
+                model.layout = model.layout.focus_pane(drag.source)
+                model.terminal_open = model.layout.has_terminal()
+                let zone_label = match zone {
+                  @workbench.PaneDropZone::Left => "左侧"
+                  @workbench.PaneDropZone::Right => "右侧"
+                  @workbench.PaneDropZone::Up => "上方"
+                  @workbench.PaneDropZone::Down => "下方"
+                  @workbench.PaneDropZone::Center => "中间"
+                }
+                model.set_status(
+                  "已把分区移到" + zone_label + "。",
+                  false,
+                )
+                (model, layout_effect(model, services))
+              } else {
+                model.set_status(
+                  "未放到其他分区，布局保持不变。", false,
+                )
+                (model, @moui.Effect::none())
+              }
+            }
+            None => (model, @moui.Effect::none())
+          }
+        }
+        @core.DragGesturePhase::Cancelled => {
+          model.pane_drag = None
+          model.set_status("已取消移动分区。", false)
+          (model, @moui.Effect::none())
+        }
+        @core.DragGesturePhase::Idle | @core.DragGesturePhase::Pending =>
+          (model, @moui.Effect::none())
+      }
     }
     ToggleSidebar => {
       if model.focus_mode {
@@ -1847,6 +2383,16 @@ pub fn update(
                 let command = commands[index]
                 model.palette_open = false
                 update(model, command.message, services)
+              } else {
+                (model, @moui.Effect::none())
+              }
+            }
+            Layout => {
+              let presets = palette_layout_results(model)
+              if index < presets.length() {
+                let preset = presets[index]
+                model.palette_open = false
+                update(model, ApplyLayoutPreset(preset), services)
               } else {
                 (model, @moui.Effect::none())
               }
@@ -2306,13 +2852,21 @@ pub fn update(
         (model, open_location(model, path, 0, true, services))
       }
     FocusGroup(group_index) =>
-      if group_index < 0 ||
-        group_index >= model.layout.groups.length() ||
-        group_index == model.layout.active_group {
+      if group_index < 0 || group_index >= model.layout.groups.length() {
         (model, @moui.Effect::none())
       } else {
+        // Re-activate even when the group is already active: focus may be on a
+        // terminal pane, and clicking its neighboring document must move focus
+        // back to that group's document leaf.
+        let before_group = model.layout.active_group
+        let before_pane = model.layout.active_pane
         model.layout = model.layout.activate_group(group_index)
-        (model, layout_effect(model, services))
+        if model.layout.active_group != before_group ||
+          model.layout.active_pane != before_pane {
+          (model, layout_effect(model, services))
+        } else {
+          (model, @moui.Effect::none())
+        }
       }
     CodeScrolled(offset) => {
       model.code_scroll = offset
@@ -2442,9 +2996,9 @@ pub fn update(
           }
         None => ()
       }
-      model.terminal_transcript.set_max_lines(
-        model.settings.terminal.scrollback,
-      )
+      for _, state in model.terminals {
+        state.transcript.set_max_lines(model.settings.terminal.scrollback)
+      }
       model.accent_draft = model.settings.theme.accent
       apply_settings_theme(model)
       if model.provider.endpoint == "" {
@@ -2516,14 +3070,8 @@ pub fn update(
           font_size: model.settings.terminal.font_size + delta.to_double(),
         },
       }.clamp()
-      // The shell's row count depends on the type size the panel renders with.
-      if model.terminal_session != 0 {
-        let rows = terminal_rows_for(
-          model.terminal_height,
-          model.settings.terminal.font_size,
-        )
-        ignore(@terminal.resize(id=model.terminal_session, cols=100, rows~))
-      }
+      // Every terminal pane re-measures on the next layout pass and resizes
+      // its own shell then; nothing global to poke here.
       (model, save_app_settings_effect(model, services))
     }
     TerminalScrollbackStep(delta) => {
@@ -2534,9 +3082,9 @@ pub fn update(
           scrollback: model.settings.terminal.scrollback + delta * 500,
         },
       }.clamp()
-      model.terminal_transcript.set_max_lines(
-        model.settings.terminal.scrollback,
-      )
+      for _, state in model.terminals {
+        state.transcript.set_max_lines(model.settings.terminal.scrollback)
+      }
       (model, save_app_settings_effect(model, services))
     }
     RemoteIdentityChanged(value) => {
@@ -2633,6 +3181,17 @@ pub fn update(
         (model, effect)
       }
     }
+    TrashPathRequested(path) =>
+      if path == "" {
+        model.set_status("没有可删除的文件。", true)
+        (model, @moui.Effect::none())
+      } else {
+        let effect = @moui.Effect::task(key="trash:" + path, start=emit => {
+          trash_effect(model, emit, path)
+          Some(job_cancel())
+        })
+        (model, effect)
+      }
     TrashDone(result) =>
       match result {
         Ok(path) => {
@@ -2999,6 +3558,16 @@ pub fn update(
           }
         None => ()
       }
+      // A restored layout that contains a terminal should come back with a
+      // live shell, like an editor restoring its terminal tab. Without this
+      // the pane says "未运行" and typing does nothing until the user finds
+      // the play button.
+      let terminal_effect = if model.terminal_open &&
+        ensure_terminal_sessions(model) {
+        terminal_poll_effect(model)
+      } else {
+        @moui.Effect::none()
+      }
       // Restored tabs reference paths, not document contents. Load every
       // group's active tab so a cold start does not leave a pane stuck on
       // "reading" (split panes restore two documents).
@@ -3013,8 +3582,9 @@ pub fn update(
         }
       }
       if loads.length() == 0 {
-        (model, @moui.Effect::none())
+        (model, terminal_effect)
       } else {
+        loads.push(terminal_effect)
         (model, @moui.Effect::batch(loads))
       }
     }
@@ -3084,133 +3654,350 @@ pub fn update(
       if !model.layout.panes.valid_leaf(model.maximized_pane) {
         model.maximized_pane = -1
       }
-      if model.terminal_open && model.terminal_session == 0 {
-        start_terminal_session(model)
-      }
       if model.terminal_open && !had_terminal {
+        ignore(ensure_terminal_sessions(model))
         model.set_status("终端分区已打开。", false)
       } else if !model.terminal_open && had_terminal {
+        reap_terminal_sessions(model)
         model.set_status("终端分区已关闭。", false)
       } else if model.terminal_open {
+        ignore(ensure_terminal_sessions(model))
         model.set_status("已定位到终端分区。", false)
       }
       (model, terminal_poll_effect(model))
     }
-    TerminalStartRequested => {
-      model.settings_open = false
-      model.layout = model.layout.open_terminal()
-      model.terminal_open = true
-      if model.terminal_session != 0 {
+    NewTerminalRequested => {
+      // A new terminal is a new pane with its own shell. Splitting right of the
+      // active pane matches the editor's own split gesture, so opening a second
+      // shell never replaces or resizes the first.
+      let before = model.layout.panes.leaf_count()
+      model.layout = model.layout.split_direction(@workbench.Right)
+      model.maximized_pane = -1
+      if model.layout.panes.leaf_count() > before {
+        ignore(ensure_terminal_sessions(model))
         model.set_status(
-          "终端会话已在运行，先结束当前会话。", false,
+          "已新建终端分区（" +
+          model.layout.panes.leaf_count().to_string() +
+          " 个分区）。",
+          false,
         )
       } else {
-        start_terminal_session(model)
+        model.set_status(
+          "无法继续拆分（最多 " +
+          @workbench.MAX_PANES.to_string() +
+          " 个分区）。",
+          false,
+        )
       }
       (model, terminal_poll_effect(model))
     }
-    TerminalStopRequested => {
-      if model.terminal_session != 0 {
-        ignore(@terminal.close_session(id=model.terminal_session))
-        model.terminal_session = 0
-        model.terminal_running = false
-        model.terminal_transcript.push_line("● 会话已结束。")
+    TerminalStartRequested(pane_id) => {
+      model.settings_open = false
+      let state = model.terminal_state(pane_id)
+      if state.session != 0 {
+        model.set_status(
+          "该终端会话已在运行，先结束当前会话。", false,
+        )
+      } else {
+        begin_terminal_session(model, pane_id)
+      }
+      (model, terminal_poll_effect(model))
+    }
+    TerminalStopRequested(pane_id) => {
+      let state = model.terminal_state(pane_id)
+      state.start_pending = false
+      if state.session != 0 {
+        ignore(@terminal.close_session(id=state.session))
+        state.session = 0
+        state.running = false
+        state.transcript.push_line("● 会话已结束。")
       }
       (model, @moui.Effect::none())
     }
-    TerminalKey(event) => {
-      if model.terminal_session != 0 {
-        let bytes = terminal_key_bytes(event)
-        if bytes != "" {
-          ignore(@terminal.write_text(id=model.terminal_session, text=bytes))
-          model.terminal_stick = true
-          terminal_scroll_to_bottom(model)
+    TerminalKey(pane_id, event) => {
+      let state = model.terminal_state(pane_id)
+      // Meta+C / Meta+V are the platform clipboard gestures: a terminal
+      // selection is copied into the system clipboard, and a paste is read
+      // back into the shell, instead of reaching the PTY as stray bytes.
+      // Meta+V is handled solely by the Edit > Paste command registered for a
+      // focused terminal; handling it here as well would paste twice.
+      if event.modifiers.meta && event.key == "c" {
+        let text = terminal_selection_text(state)
+        if text != "" {
+          model.set_status("已复制终端选中内容。", false)
+          (model, @moui.Effect::send(ClipboardWriteRequested(text)))
+        } else {
+          (model, @moui.Effect::none())
         }
+      } else {
+        if state.session != 0 {
+          let bytes = terminal_key_bytes(event)
+          if bytes != "" {
+            ignore(@terminal.write_text(id=state.session, text=bytes))
+            state.stick = true
+            terminal_scroll_to_bottom(model, state)
+          }
+        }
+        (model, @moui.Effect::none())
+      }
+    }
+    TerminalTextInput(pane_id, value) => {
+      let state = model.terminal_state(pane_id)
+      if state.session != 0 && value != "" {
+        ignore(@terminal.write_text(id=state.session, text=value))
+        state.stick = true
+        terminal_scroll_to_bottom(model, state)
       }
       (model, @moui.Effect::none())
     }
-    TerminalTextInput(value) => {
-      if model.terminal_session != 0 && value != "" {
-        ignore(@terminal.write_text(id=model.terminal_session, text=value))
-        model.terminal_stick = true
-        terminal_scroll_to_bottom(model)
+    TerminalInterrupt(pane_id) => {
+      let state = model.terminal_state(pane_id)
+      if state.session != 0 {
+        ignore(@terminal.write_text(id=state.session, text="\u{03}"))
+        state.stick = true
+        terminal_scroll_to_bottom(model, state)
       }
       (model, @moui.Effect::none())
     }
-    TerminalInterrupt => {
-      if model.terminal_session != 0 {
-        ignore(@terminal.write_text(id=model.terminal_session, text="\u{03}"))
-        model.terminal_stick = true
-        terminal_scroll_to_bottom(model)
-      }
+    TerminalClear(pane_id) => {
+      let state = model.terminal_state(pane_id)
+      state.transcript.clear()
+      state.stick = true
+      state.sel_active = false
+      terminal_scroll_to_bottom(model, state)
       (model, @moui.Effect::none())
     }
-    TerminalClear => {
-      model.terminal_transcript.clear()
-      model.terminal_stick = true
-      terminal_scroll_to_bottom(model)
-      (model, @moui.Effect::none())
-    }
-    TerminalFollow => {
-      model.terminal_stick = true
-      terminal_scroll_to_bottom(model)
+    TerminalFollow(pane_id) => {
+      let state = model.terminal_state(pane_id)
+      state.stick = true
+      terminal_scroll_to_bottom(model, state)
       (model, @moui.Effect::none())
     }
     TerminalPoll => {
-      let session = model.terminal_session
       model.terminal_poll_pending = false
-      let events = @terminal.poll_events(64)
-      let mut last_sequence = 0
-      let mut fed = false
-      for event in events {
-        match event {
-          Started(id~, pid~) =>
-            if id == session {
-              model.terminal_running = true
-              model.terminal_transcript.push_line(
-                "● 会话已启动（pid " + pid.to_string() + "）",
-              )
-            }
-          Output(id~, sequence~, data~) =>
-            if id == session {
-              model.terminal_transcript.feed(data)
-              last_sequence = sequence
-              fed = true
-            }
-          Exited(id~, code~) =>
-            if id == session {
-              model.terminal_running = false
-              // The shell is gone: forget the id so the panel offers a fresh
-              // start instead of a stop button for a dead session.
-              model.terminal_session = 0
-              model.terminal_transcript.flush()
-              model.terminal_transcript.push_line(
-                "● 进程已退出（" + code.to_string() + "）",
-              )
-            }
-          Failed(id~, message~) =>
-            if id == session {
-              model.terminal_running = false
-              model.terminal_session = 0
-              model.terminal_transcript.push_line("✕ " + message)
-            }
+      // Every pending pane starts once its own grid has a real size. A pane
+      // restored from disk waits for its first layout pass too.
+      for pane_id in model.terminal_pane_ids() {
+        let state = model.terminal_state(pane_id)
+        if state.start_pending &&
+          state.session == 0 &&
+          model.terminal_open &&
+          state.pane_width > 0.0 &&
+          state.pane_height > 0.0 {
+          start_terminal_session(model, pane_id, state.cols, state.rows)
         }
       }
-      if last_sequence > 0 && session != 0 {
-        ignore(@terminal.ack(id=session, sequence=last_sequence))
+      if !model.terminal_live() {
+        (model, terminal_poll_effect(model))
+      } else {
+        let events = @terminal.poll_events(128)
+        let ack_sessions : Array[Int32] = []
+        let ack_sequences : Array[Int32] = []
+        let fed_panes : Array[Int32] = []
+        for event in events {
+          match event {
+            Started(id~, pid~) => {
+              ignore(pid)
+              let pane_id = model.terminal_pane_for_session(id)
+              if pane_id >= 0 {
+                let state = model.terminal_state(pane_id)
+                state.running = true
+                // Session state lives in the pane header and the status bar;
+                // printing it into the transcript would pollute the shell.
+                model.set_status("终端会话已启动。", false)
+              }
+            }
+            Output(id~, sequence~, data~) => {
+              let pane_id = model.terminal_pane_for_session(id)
+              if pane_id >= 0 {
+                let state = model.terminal_state(pane_id)
+                state.transcript.feed(data)
+                if !fed_panes.contains(pane_id) {
+                  fed_panes.push(pane_id)
+                }
+                ack_sessions.push(id)
+                ack_sequences.push(sequence)
+              }
+            }
+            Exited(id~, code~) => {
+              let pane_id = model.terminal_pane_for_session(id)
+              if pane_id >= 0 {
+                let state = model.terminal_state(pane_id)
+                state.running = false
+                // The shell is gone: forget the id so the header offers a fresh
+                // start instead of a stop button for a dead session.
+                state.session = 0
+                state.transcript.flush()
+                state.transcript.push_line(
+                  "● 进程已退出（" + code.to_string() + "）",
+                )
+                model.set_status("终端进程已退出。", false)
+              }
+            }
+            Failed(id~, message~) => {
+              let pane_id = model.terminal_pane_for_session(id)
+              if pane_id >= 0 {
+                let state = model.terminal_state(pane_id)
+                state.running = false
+                state.session = 0
+                state.transcript.push_line("✕ " + message)
+                model.set_status("终端启动失败：" + message, false)
+              }
+            }
+          }
+        }
+        for index in 0..<ack_sessions.length() {
+          ignore(
+            @terminal.ack(id=ack_sessions[index], sequence=ack_sequences[index]),
+          )
+        }
+        for pane_id in fed_panes {
+          let state = model.terminal_state(pane_id)
+          if state.stick {
+            terminal_scroll_to_bottom(model, state)
+          }
+        }
+        (model, terminal_poll_effect(model))
       }
-      if fed && model.terminal_stick {
-        terminal_scroll_to_bottom(model)
-      }
-      (model, terminal_poll_effect(model))
     }
-    TerminalScrolled(y) => {
+    TerminalScrolled(pane_id, y) => {
+      let state = model.terminal_state(pane_id)
       // Scrolling towards the top means the user is reading history: stop
       // following. A programmatic jump lands further down and keeps it.
-      if y + 1.0 < model.terminal_scroll {
-        model.terminal_stick = false
+      if y + 1.0 < state.scroll {
+        state.stick = false
       }
-      model.terminal_scroll = y
+      state.scroll = y
+      (model, @moui.Effect::none())
+    }
+    TerminalWheel(pane_id, delta) => {
+      let state = model.terminal_state(pane_id)
+      let bottom = terminal_bottom_offset(model, state)
+      let next = (state.scroll - delta).max(0.0).min(bottom)
+      // Moving towards older output stops following; landing back at the
+      // bottom resumes it, so new output can never leave the user stranded.
+      if next + 0.5 < state.scroll {
+        state.stick = false
+      } else if next >= bottom - 0.5 {
+        state.stick = true
+      }
+      state.scroll = next
+      state.scroll_id = state.scroll_id + 1
+      state.scroll_request = @core.ScrollRequest::new(
+        id=state.scroll_id,
+        offset=@core.Point::new(x=0.0, y=next),
+      )
+      (model, @moui.Effect::none())
+    }
+    TerminalSelected(pane_id, phase, row, col) => {
+      let state = model.terminal_state(pane_id)
+      let total = state.transcript.line_count()
+      let last_row = (total - 1).max(0)
+      let last_col = (state.cols - 1).max(0)
+      let row = row.max(0).min(last_row)
+      let col = col.max(0).min(last_col)
+      match phase {
+        @core.Down => {
+          state.sel_active = true
+          state.sel_anchor_row = row
+          state.sel_anchor_col = col
+          state.sel_focus_row = row
+          state.sel_focus_col = col
+        }
+        @core.Move =>
+          if state.sel_active {
+            state.sel_focus_row = row
+            state.sel_focus_col = col
+          }
+        @core.Up =>
+          if state.sel_active &&
+            state.sel_anchor_row == state.sel_focus_row &&
+            state.sel_anchor_col == state.sel_focus_col {
+            // A plain click is not a selection.
+            state.sel_active = false
+          }
+        _ => ()
+      }
+      (model, @moui.Effect::none())
+    }
+    TerminalCopy(pane_id) => {
+      // -1 means "whatever terminal is focused": the palette and menu command
+      // has no pane of its own to point at.
+      let pane_id = if pane_id >= 0 {
+        pane_id
+      } else {
+        terminal_primary_pane(model)
+      }
+      if pane_id < 0 {
+        model.set_status("当前没有终端分区。", false)
+        (model, @moui.Effect::none())
+      } else {
+        let state = model.terminal_state(pane_id)
+        let text = terminal_selection_text(state)
+        if text == "" {
+          model.set_status("终端没有选中的文本。", false)
+          (model, @moui.Effect::none())
+        } else {
+          model.set_status("已复制终端选中内容。", false)
+          (model, @moui.Effect::send(ClipboardWriteRequested(text)))
+        }
+      }
+    }
+    TerminalCopyFocused => {
+      let pane_id = terminal_focused_pane(model)
+      if pane_id >= 0 {
+        let text = terminal_selection_text(model.terminal_state(pane_id))
+        if text != "" {
+          model.set_status("已复制终端选中内容。", false)
+          (model, @moui.Effect::send(ClipboardWriteRequested(text)))
+        } else {
+          // A menu click with no selection is not an error; stay quiet.
+          (model, @moui.Effect::none())
+        }
+      } else {
+        (model, @moui.Effect::none())
+      }
+    }
+    TerminalPasteRequested(pane_id) => {
+      let pane_id = if pane_id >= 0 {
+        pane_id
+      } else {
+        terminal_focused_pane(model)
+      }
+      if pane_id < 0 {
+        (model, @moui.Effect::none())
+      } else if model.terminal_state(pane_id).session == 0 {
+        model.set_status("终端会话尚未启动。", false)
+        (model, @moui.Effect::none())
+      } else {
+        let effect = services
+          .clipboard()
+          .read_text()
+          .effect(map=result => {
+            match result {
+              Success(text) => TerminalPasteFinished(pane_id, Ok(text))
+              Failure(error) =>
+                TerminalPasteFinished(pane_id, Err(error.message))
+              Cancelled => TerminalPasteFinished(pane_id, Err("已取消"))
+            }
+          })
+        (model, effect)
+      }
+    }
+    TerminalPasteFinished(pane_id, result) => {
+      match result {
+        Ok(text) =>
+          if text != "" {
+            let state = model.terminal_state(pane_id)
+            if state.session != 0 {
+              ignore(@terminal.write_text(id=state.session, text~))
+              state.stick = true
+              model.set_status("已粘贴剪贴板内容。", false)
+            }
+          }
+        Err(message) =>
+          model.set_status("无法读取剪贴板：" + message, true)
+      }
       (model, @moui.Effect::none())
     }
     RemoteToggle => {

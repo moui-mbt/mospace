@@ -358,6 +358,44 @@ pub fn EditorGroupState::close(self : EditorGroupState, path : String) -> Bool {
 }
 
 ///|
+/// Remove one tab and hand it back so it can be moved into another group.
+/// The active index shifts the same way it does on close.
+pub fn EditorGroupState::take(self : EditorGroupState, path : String) -> Tab? {
+  let index = self.find(path)
+  if index < 0 {
+    return None
+  }
+  let tab = self.tabs.remove(index)
+  if self.tabs.length() == 0 {
+    self.active = -1
+  } else if self.active >= self.tabs.length() {
+    self.active = self.tabs.length() - 1
+  } else if index < self.active {
+    self.active = self.active - 1
+  }
+  Some(tab)
+}
+
+///|
+/// Reorder a tab inside its group. Dropping past the end appends it, and the
+/// moved tab becomes active so the drag always lands on a visible result.
+pub fn EditorGroupState::move_tab(
+  self : EditorGroupState,
+  path : String,
+  to : Int32,
+) -> Bool {
+  let index = self.find(path)
+  if index < 0 {
+    return false
+  }
+  let tab = self.tabs.remove(index)
+  let target = to.max(0).min(self.tabs.length())
+  self.tabs.insert(target, tab)
+  self.active = target
+  true
+}
+
+///|
 /// A stable, compact description of the layout that can be restored after a
 /// restart. It never contains document content.
 #derive(Eq, Debug, ToJson)

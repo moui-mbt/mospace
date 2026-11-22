@@ -141,6 +141,20 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: TerminalToggle,
     },
     {
+      id: "new-terminal",
+      label: "新建终端分区",
+      group: "视图",
+      shortcut: Some(primary_shortcut("j", shift=true)),
+      message: NewTerminalRequested,
+    },
+    {
+      id: "copy-terminal-selection",
+      label: "复制终端选中内容",
+      group: "编辑",
+      shortcut: None,
+      message: TerminalCopy(-1),
+    },
+    {
       id: "toggle-remote",
       label: "远程文件夹",
       group: "视图",
@@ -190,6 +204,13 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: CloseTabRequested(model.active_path()),
     },
     {
+      id: "reopen-tab",
+      label: "重新打开关闭的标签",
+      group: "文件",
+      shortcut: Some(primary_shortcut("t", shift=true)),
+      message: UndoCloseTabRequested,
+    },
+    {
       id: "refresh",
       label: "刷新工作空间",
       group: "文件",
@@ -232,12 +253,11 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: ToggleCodeMode,
     },
     {
+      // Stable label: the native menu bar is installed once at launch and
+      // dispatches by exact ActionCommand equality, so a label that flipped
+      // with the mode would silently stop matching after the first toggle.
       id: "focus-mode",
-      label: if model.focus_mode {
-        "退出专注模式"
-      } else {
-        "专注模式"
-      },
+      label: "专注模式",
       group: "视图",
       shortcut: Some(primary_shortcut("d", shift=true)),
       message: ToggleFocusMode,
@@ -271,12 +291,31 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: SplitPane(@workbench.Up),
     },
     {
+      id: "layout-presets",
+      label: "布局预设…",
+      group: "视图",
+      shortcut: Some(primary_shortcut("l", shift=true)),
+      message: PaletteOpen(PaletteMode::Layout),
+    },
+    {
+      id: "pane-focus-next",
+      label: "聚焦下一个分区",
+      group: "视图",
+      shortcut: Some(primary_alt_shortcut("]")),
+      message: FocusPaneStep(1),
+    },
+    {
+      id: "pane-focus-prev",
+      label: "聚焦上一个分区",
+      group: "视图",
+      shortcut: Some(primary_alt_shortcut("[")),
+      message: FocusPaneStep(-1),
+    },
+    {
+      // Same stable-label rule as focus-mode: the menu bar cannot re-derive
+      // model-dependent titles after launch.
       id: "maximize-pane",
-      label: if model.maximized_pane >= 0 {
-        "还原分区布局"
-      } else {
-        "最大化当前分区"
-      },
+      label: "最大化分区",
       group: "视图",
       shortcut: Some(primary_shortcut("m", shift=true)),
       message: ToggleMaximizePane,
@@ -474,20 +513,54 @@ fn app_program_command(
   alt~ : Bool,
 ) -> @moui.ProgramCommand[Msg] {
   @moui.ProgramCommand::new(
-    command=@views.ActionCommand::new(
-      intent=@views.CommandIntent::Activate,
-      label=command.label,
-      shortcut=Some(
-        @views.KeyboardShortcut::new(
-          key~,
-          modifiers=@views.KeyModifiers::new(shift~, control~, alt~, meta~),
-        ),
-      ),
-      group=command.group,
-      context_menu=false,
-    ),
+    command=app_action_command(command, key, meta~, control~, shift~, alt~),
     message=command.message,
   )
+}
+
+///|
+/// The single ActionCommand shape shared by the runtime shortcut table and the
+/// native menu bar. Menu dispatch compares the whole struct, so both sides must
+/// build it here instead of hand-copying labels or modifiers.
+fn app_action_command(
+  command : AppCommand,
+  key : String,
+  meta~ : Bool,
+  control~ : Bool,
+  shift~ : Bool,
+  alt~ : Bool,
+) -> @views.ActionCommand {
+  @views.ActionCommand::new(
+    intent=@views.CommandIntent::Activate,
+    label=command.label,
+    shortcut=Some(
+      @views.KeyboardShortcut::new(
+        key~,
+        modifiers=@views.KeyModifiers::new(shift~, control~, alt~, meta~),
+      ),
+    ),
+    group=command.group,
+    context_menu=false,
+  )
+}
+
+///|
+/// Resolve a catalog shortcut under the platform's primary modifier. The native
+/// macOS menu needs the same key/mask pair the runtime table registers.
+fn shortcut_accelerator(
+  shortcut : ShortcutSpec,
+  primary_modifier~ : PrimaryModifier,
+) -> (Bool, Bool, Bool, Bool) {
+  if shortcut.primary {
+    match primary_modifier {
+      PrimaryModifier::Meta => (true, false, shortcut.shift, shortcut.alt)
+      PrimaryModifier::Control => (false, true, shortcut.shift, shortcut.alt)
+    }
+  } else if shortcut.control_only {
+    (false, true, shortcut.shift, false)
+  } else {
+    (false, false, shortcut.shift, shortcut.alt)
+  }
 }
 
 ///|
@@ -501,54 +574,13 @@ fn push_shortcut_commands(
   shortcut : ShortcutSpec,
   primary_modifier~ : PrimaryModifier = Control,
 ) -> Unit {
-  if shortcut.primary {
-    match primary_modifier {
-      PrimaryModifier::Meta =>
-        commands.push(
-          app_program_command(
-            command,
-            key,
-            meta=true,
-            control=false,
-            shift=shortcut.shift,
-            alt=shortcut.alt,
-          ),
-        )
-      PrimaryModifier::Control =>
-        commands.push(
-          app_program_command(
-            command,
-            key,
-            meta=false,
-            control=true,
-            shift=shortcut.shift,
-            alt=shortcut.alt,
-          ),
-        )
-    }
-  } else if shortcut.control_only {
-    commands.push(
-      app_program_command(
-        command,
-        key,
-        meta=false,
-        control=true,
-        shift=shortcut.shift,
-        alt=false,
-      ),
-    )
-  } else {
-    commands.push(
-      app_program_command(
-        command,
-        key,
-        meta=false,
-        control=false,
-        shift=shortcut.shift,
-        alt=shortcut.alt,
-      ),
-    )
-  }
+  let (meta, control, shift, alt) = shortcut_accelerator(
+    shortcut,
+    primary_modifier~,
+  )
+  commands.push(
+    app_program_command(command, key, meta~, control~, shift~, alt~),
+  )
 }
 
 ///|
@@ -610,6 +642,25 @@ pub fn app_program_commands(
       None => ()
     }
   }
+  // A focused terminal owns the standard Edit actions. Without a registered
+  // Copy/Paste command the native menu click falls through to the canvas first
+  // responder and does nothing, because a terminal grid is not a text field.
+  if !model.palette_open &&
+    !model.settings_open &&
+    terminal_focused_pane(model) >= 0 {
+    commands.push(
+      @moui.ProgramCommand::new(
+        command=native_edit_action(@views.CommandIntent::Copy, "复制", "c"),
+        message=TerminalCopyFocused,
+      ),
+    )
+    commands.push(
+      @moui.ProgramCommand::new(
+        command=native_edit_action(@views.CommandIntent::Paste, "粘贴", "v"),
+        message=TerminalPasteRequested(-1),
+      ),
+    )
+  }
   if model.palette_open {
     commands.push(
       @moui.ProgramCommand::new(
@@ -641,6 +692,163 @@ pub fn app_program_commands(
         message=PaletteRunSelected,
       ),
     )
+  }
+  for command in context_menu_commands(model) {
+    commands.push(command)
+  }
+  commands
+}
+
+///|
+/// Context-menu-only entries. They carry `context_menu=true`, so the host
+/// includes them in the native right-click menu; without that flag the same
+/// message would be dead weight in every frame's command table.
+fn context_command(
+  label : String,
+  group : String,
+  message : Msg,
+) -> @moui.ProgramCommand[Msg] {
+  @moui.ProgramCommand::new(
+    command=@views.ActionCommand::new(
+      intent=@views.CommandIntent::Activate,
+      label~,
+      group~,
+      context_menu=true,
+    ),
+    message~,
+  )
+}
+
+///|
+/// The menu for whatever was secondary-clicked. A hit view records the target
+/// through `ContextMenuOpened`, and the host reads the command table right
+/// after the event is applied, so the list reflects this slot exactly.
+fn context_menu_commands(model : AppModel) -> Array[@moui.ProgramCommand[Msg]] {
+  let commands : Array[@moui.ProgramCommand[Msg]] = []
+  match model.context_target {
+    ContextNone => ()
+    ContextTab(group_index, path) => {
+      let mut pinned = false
+      if group_index >= 0 && group_index < model.layout.groups.length() {
+        let group = model.layout.groups[group_index]
+        let index = group.find(path)
+        if index >= 0 {
+          pinned = group.tabs[index].pinned
+        }
+      }
+      commands.push(
+        context_command("关闭标签", "标签", CloseTabRequested(path)),
+      )
+      commands.push(
+        context_command(
+          "关闭其他标签",
+          "标签",
+          CloseOtherTabsRequested(path),
+        ),
+      )
+      commands.push(
+        context_command(
+          "重新打开关闭的标签",
+          "标签",
+          UndoCloseTabRequested,
+        ),
+      )
+      commands.push(
+        context_command(
+          if pinned {
+            "取消固定标签"
+          } else {
+            "固定标签"
+          },
+          "标签",
+          ToggleTabPinnedRequested(path),
+        ),
+      )
+      commands.push(
+        context_command(
+          "复制文件路径",
+          "标签",
+          ClipboardWriteRequested(path),
+        ),
+      )
+    }
+    ContextFile(path, is_dir) => {
+      commands.push(
+        context_command(
+          if is_dir {
+            "展开 / 收起目录"
+          } else {
+            "打开文件"
+          },
+          "文件",
+          if is_dir {
+            ToggleDir(path)
+          } else {
+            SelectFile(path)
+          },
+        ),
+      )
+      commands.push(
+        context_command(
+          "复制文件路径",
+          "文件",
+          ClipboardWriteRequested(path),
+        ),
+      )
+      if !is_dir {
+        commands.push(
+          context_command("移到回收站", "文件", TrashPathRequested(path)),
+        )
+      }
+    }
+    ContextEditor(_) => {
+      let path = model.active_path()
+      if path != "" {
+        commands.push(
+          context_command("保存当前文件", "编辑", SaveRequested(path)),
+        )
+      }
+      commands.push(context_command("撤销", "编辑", UndoRequested))
+      commands.push(context_command("重做", "编辑", RedoRequested))
+      if model.note_source_mode {
+        commands.push(
+          context_command(
+            "复制选中代码",
+            "编辑",
+            CodeCopySelectionRequested,
+          ),
+        )
+      }
+    }
+    ContextTerminal(pane_id) => {
+      commands.push(
+        context_command("复制选中内容", "终端", TerminalCopy(pane_id)),
+      )
+      commands.push(
+        context_command(
+          "粘贴剪贴板",
+          "终端",
+          TerminalPasteRequested(pane_id),
+        ),
+      )
+      commands.push(context_command("清屏", "终端", TerminalClear(pane_id)))
+      commands.push(
+        context_command("中断命令", "终端", TerminalInterrupt(pane_id)),
+      )
+      commands.push(
+        context_command(
+          "结束会话",
+          "终端",
+          TerminalStopRequested(pane_id),
+        ),
+      )
+      commands.push(
+        context_command("新建终端分区", "终端", NewTerminalRequested),
+      )
+      commands.push(
+        context_command("关闭分区", "终端", ClosePaneById(pane_id)),
+      )
+    }
   }
   commands
 }

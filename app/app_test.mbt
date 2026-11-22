@@ -59,6 +59,94 @@ test "layout toggles and split are reflected in the model" {
 }
 
 ///|
+test "layout presets and pane focus are applied through the update loop" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  let (grid, _) = @app.update(
+    model,
+    ApplyLayoutPreset(@workbench.Grid),
+    services,
+  )
+  assert_eq(grid.layout.groups.length(), 4)
+  assert_eq(grid.layout.panes.leaf_count(), 4)
+  assert_eq(grid.layout.panes.document_order(), [0, 1, 2, 3])
+  assert_true(grid.status.contains("四宫格"))
+  let (previous, _) = @app.update(grid, FocusPaneStep(-1), services)
+  assert_eq(previous.layout.active_group, 2)
+  assert_true(previous.status.contains("文档分区"))
+  // Clicking a document in the active group must pull focus back from a
+  // terminal pane; the group index alone did not change in that case.
+  previous.layout = previous.layout.open_terminal()
+  assert_true(
+    previous.layout.panes.leaf_kind(previous.layout.active_pane)
+    is Some(@workbench.Terminal),
+  )
+  let (refocused, _) = @app.update(previous, FocusGroup(0), services)
+  assert_true(
+    refocused.layout.panes.leaf_kind(refocused.layout.active_pane)
+    is Some(@workbench.Document(0)),
+  )
+}
+
+///|
+test "dragging a pane grip docks it from the rendered pane frames" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  let (grid, _) = @app.update(
+    model,
+    ApplyLayoutPreset(@workbench.Grid),
+    services,
+  )
+  // A view pass records the resolved split frames. The drag hit-test consumes
+  // exactly these window points, so the test exercises the real pipeline.
+  ignore(@app.root(grid, 1280.0, 800.0))
+  assert_eq(grid.pane_bounds.length(), 4)
+  let source = grid.layout.panes.find_document(0).unwrap()
+  let target = grid.layout.panes.find_document(2).unwrap()
+  let mut source_bounds : @app.PaneBounds? = None
+  let mut target_bounds : @app.PaneBounds? = None
+  for bounds in grid.pane_bounds {
+    if bounds.pane == source {
+      source_bounds = Some(bounds)
+    }
+    if bounds.pane == target {
+      target_bounds = Some(bounds)
+    }
+  }
+  let from = source_bounds.unwrap()
+  let to = target_bounds.unwrap()
+  let start = @core.Point::new(
+    x=from.x + from.width / 2.0,
+    y=from.y + from.height / 2.0,
+  )
+  let (started, _) = @app.update(
+    grid,
+    PaneDrag(source, @core.DragGesturePhase::Started, start),
+    services,
+  )
+  assert_true(started.pane_drag is Some(_))
+  let over_edge = @core.Point::new(x=to.x + 2.0, y=to.y + to.height / 2.0)
+  let (moved, _) = @app.update(
+    started,
+    PaneDrag(source, @core.DragGesturePhase::Changed, over_edge),
+    services,
+  )
+  assert_true(
+    moved.pane_drag is Some(drag) &&
+    drag.target == target &&
+    drag.zone == @workbench.PaneDropZone::Left,
+  )
+  let (dropped, _) = @app.update(
+    moved,
+    PaneDrag(source, @core.DragGesturePhase::Ended, over_edge),
+    services,
+  )
+  assert_true(dropped.pane_drag is None)
+  assert_eq(dropped.layout.panes.document_order(), [1, 0, 2, 3])
+  assert_true(dropped.status.contains("左侧"))
+}
+
+///|
 test "workspace scan indexes unopened notes and backlinks" {
   let root = "/tmp/mospace-app-index-" + @env.now().to_string()
   @filesystem.create_directory_sync(root, "") catch {

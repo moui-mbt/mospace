@@ -38,12 +38,55 @@ pub fn palette_layout_results(
 }
 
 ///|
+fn palette_line_number(query : String) -> Int32? {
+  let trimmed = query.trim()
+  if trimmed == "" {
+    return None
+  }
+  let chars = trimmed.to_array()
+  let mut value = 0
+  for ch in chars {
+    if ch < '0' || ch > '9' {
+      return None
+    }
+    value = value * 10 + (ch.to_int() - '0'.to_int())
+    if value > 1_000_000 {
+      return None
+    }
+  }
+  if value <= 0 {
+    None
+  } else {
+    Some(value)
+  }
+}
+
+///|
+fn palette_line_start_offset(text : String, line : Int32) -> Int32 {
+  let chars = text.to_array()
+  let mut offset = 0
+  let mut current = 1
+  while offset < chars.length() && current < line {
+    if chars[offset] == '\n' {
+      current = current + 1
+    }
+    offset = offset + 1
+  }
+  offset
+}
+
+///|
 pub fn palette_result_count(model : AppModel) -> Int32 {
   match model.palette_mode {
     Files => palette_file_results(model).length()
     Commands => palette_command_results(model).length()
     Search => palette_search_results(model).length()
     Layout => palette_layout_results(model).length()
+    Line =>
+      match palette_line_number(model.palette_query) {
+        Some(_) => 1
+        None => 0
+      }
   }
 }
 
@@ -79,6 +122,7 @@ fn palette_row_height(mode : PaletteMode) -> Double {
     Search => 52.0
     Files => 46.0
     Layout => 46.0
+    Line => 38.0
   }
 }
 
@@ -124,6 +168,7 @@ fn palette_mode_shortcut(mode : PaletteMode) -> String {
     Commands => "⌘⇧P"
     Search => "⌘⇧F"
     Layout => "⌘⇧L"
+    Line => "⌘G"
   }
 }
 
@@ -624,6 +669,7 @@ fn palette_tab_key(mode : PaletteMode) -> String {
     Commands => "palette:tab:commands"
     Search => "palette:tab:search"
     Layout => "palette:tab:layout"
+    Line => "palette:tab:line"
   }
 }
 
@@ -881,6 +927,41 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
         }
       }
     }
+    Line =>
+      match palette_line_number(model.palette_query) {
+        Some(line) => {
+          let label = match model.settings.language {
+            @domain.Zh => "跳转到第 " + line.to_string() + " 行"
+            @domain.En => "Go to line " + line.to_string()
+          }
+          let command : AppCommand = {
+            id: "line-jump",
+            label,
+            group: "导航",
+            shortcut: None,
+            message: JumpToOffset(0),
+          }
+          rows.push(
+            palette_command_row(
+              command,
+              0,
+              true,
+              model.hover_key == "palette:0",
+              language=model.settings.language,
+            ),
+          )
+        }
+        None =>
+          rows.push(
+            palette_empty_row(
+              trm(model, "输入行号", "Type a line number"),
+              trm(
+                model, "例如 12，回车跳转到第 12 行。", "e.g. 12 then press Enter.",
+              ),
+              "№",
+            ),
+          )
+      }
     Layout => {
       let presets = palette_layout_results(model)
       if presets.length() == 0 {
@@ -1098,6 +1179,20 @@ pub fn app_overlay_host(
   model : AppModel,
 ) -> @core.View[Msg] {
   let specs : Array[@views.PresentationSpec[Msg]] = [
+    @views.PresentationSpec::new(
+      id="mospace-find",
+      kind=@views.PresentationKind::Popover,
+      content=note_find_bar_view(model),
+      anchor=@views.PresentationAnchor::Viewport(
+        @core.Point::new(x=280.0, y=96.0),
+      ),
+      modality=@views.PresentationModality::NonModal,
+      dismiss=@views.PresentationDismissPolicy::new(
+        outside_tap=false,
+        message=Some(NoteFindClosed),
+      ),
+      presented=model.note_find_open,
+    ),
     @views.PresentationSpec::new(
       id="mospace-palette",
       kind=@views.PresentationKind::Dialog,

@@ -343,7 +343,7 @@ test "note find selects matches and advances" {
     text,
   )
   let (found, _) = @app.update(model, NoteFindChanged("流程"), services)
-  assert_eq(found.note_find_offsets.length(), 2)
+  assert_eq(found.note_find_matches.length(), 2)
   assert_eq(found.note_sel_start, 2)
   assert_eq(found.note_sel_end, 4)
   let first_start = found.note_sel_start

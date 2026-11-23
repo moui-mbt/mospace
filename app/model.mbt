@@ -195,6 +195,17 @@ pub(all) enum PaletteMode {
   Commands
   Search
   Layout
+  Line
+}
+
+///|
+/// Find-bar option toggles. The markdown addon owns the matcher; the app only
+/// flips these booleans.
+#derive(Eq, Debug, ToJson)
+pub(all) enum FindOption {
+  MatchCase
+  WholeWord
+  Regex
 }
 
 ///|
@@ -204,6 +215,7 @@ pub fn PaletteMode::label(self : PaletteMode) -> String {
     Commands => "命令"
     Search => "搜索"
     Layout => "布局"
+    Line => "行"
   }
 }
 
@@ -217,6 +229,7 @@ pub fn PaletteMode::display_label(
     Commands => tr(language, "命令", "Commands")
     Search => tr(language, "搜索", "Search")
     Layout => tr(language, "布局", "Layout")
+    Line => tr(language, "跳转行", "Go to Line")
   }
 }
 
@@ -236,6 +249,10 @@ pub fn PaletteMode::placeholder(
     Layout =>
       tr(
         language, "选择布局，或输入「终端」「四格」…", "Choose a layout, or type terminal / grid…",
+      )
+    Line =>
+      tr(
+        language, "输入行号，回车跳转…", "Type a line number and press Enter…",
       )
   }
 }
@@ -726,7 +743,14 @@ pub(all) struct AppModel {
   mut note_sessions : Map[String, @moui_richtext.MarkdownDocumentSession]
   mut histories : Map[String, @workbench.DocHistory]
   mut note_find : String
-  mut note_find_offsets : Array[Int32]
+  /// The find bar replaced the old header field: it is a modal-ish editor
+  /// widget that stays open across edits until Escape or its close button.
+  mut note_find_open : Bool
+  mut note_replace : String
+  mut note_find_options : @moui_markdown.MarkdownFindOptions
+  /// Matches of `note_find` under `note_find_options`, recomputed on every
+  /// query/option/source change. Ranges are editor offsets, not byte offsets.
+  mut note_find_matches : Array[@core.TextRange]
   mut note_find_index : Int32
   mut note_scroll_request : @core.ScrollRequest?
   mut note_scroll_id : Int32
@@ -907,7 +931,10 @@ pub fn AppModel::new(
     note_sessions: Map([]),
     histories: Map([]),
     note_find: "",
-    note_find_offsets: [],
+    note_find_open: false,
+    note_replace: "",
+    note_find_options: @moui_markdown.MarkdownFindOptions::default(),
+    note_find_matches: [],
     note_find_index: 0,
     note_scroll_request: None,
     note_scroll_id: 0,

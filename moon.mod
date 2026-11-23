@@ -28,6 +28,7 @@ description = "A local knowledge workbench for notes, code reading and bidirecti
 import {
   "wzzc-dev/moui@0.8.0",
   "wzzc-dev/moui_richtext@0.8.0",
+  "wzzc-dev/moui_markdown@0.8.0",
   "mizchi/markdown@0.8.4",
   "moonbitlang/async@0.22.5",
   "moonbit-community/pty@0.4.4",

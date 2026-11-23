@@ -2873,15 +2873,7 @@ fn note_editor(
       None
     },
   }
-  let matches = if model.note_find_offsets.length() == 0 {
-    "0"
-  } else {
-    (model.note_find_index + 1).to_string() +
-    "/" +
-    model.note_find_offsets.length().to_string()
-  }
   let inner_width = (width - 34.0).max(120.0)
-  let compact = width < 620.0
   // A 188pt split pane leaves 154pt of content, while an editing header needs
   // about 176pt of chrome plus a name. The old single row pushed 源码 past the
   // card edge and clipped it, so below 206pt the header stacks: the name keeps
@@ -2931,38 +2923,6 @@ fn note_editor(
         padding=0.0,
       ),
     )
-  }
-  if !compact && !read_mode {
-    control_items.push(
-      @views.text_field(
-        model.note_find,
-        on_input=value => NoteFindChanged(value),
-        placeholder=trm(model, "在笔记中查找", "Find in note"),
-        width=126.0,
-        height=28.0,
-      ).accessibility_label(trm(model, "在笔记中查找", "Find in note")),
-    )
-    control_items.push(
-      icon_button(
-        model,
-        "chevron-left",
-        NoteFindPrev,
-        trm(model, "上一个匹配", "Previous match"),
-        26.0,
-        28.0,
-      ),
-    )
-    control_items.push(
-      icon_button(
-        model,
-        "chevron-right",
-        NoteFindNext,
-        trm(model, "下一个匹配", "Next match"),
-        26.0,
-        28.0,
-      ),
-    )
-    control_items.push(label(matches, 10.5, ui_faint()))
   }
   // Reading mode drops edit-only chrome instead of greying it out, so the
   // toolbar stays as calm as the page.
@@ -3425,6 +3385,62 @@ fn preview_header(
 /// transactions and undo history. Clicking anywhere in a pane — its tab strip
 /// or its body — makes it active, so reading the other half of a split needs
 /// no aim.
+
+///|
+fn note_find_status(model : AppModel) -> String {
+  if !model.note_find_open || model.note_find == "" {
+    return ""
+  }
+  let raw = @moui_markdown.markdown_find_status_label(
+    model.note_find,
+    model.note_find_matches,
+    note_find_selection(model),
+    options=model.note_find_options,
+  )
+  match raw {
+    "Ready" => ""
+    "No match" => trm(model, "无匹配", "No match")
+    "Invalid regex" => trm(model, "正则无效", "Invalid regex")
+    _ => raw
+  }
+}
+
+///|
+fn note_find_bar_view(model : AppModel) -> @core.View[Msg] {
+  @moui_markdown.markdown_find_bar(
+    theme=app_theme(),
+    query=model.note_find,
+    replace_text=model.note_replace,
+    options=model.note_find_options,
+    status_label=note_find_status(model),
+    on_query_input=query => NoteFindChanged(query),
+    on_replace_input=text => NoteReplaceChanged(text),
+    on_submit_query=NoteFindNext,
+    on_submit_replace=NoteReplaceCurrent,
+    on_toggle_case_sensitive=NoteFindOptionToggled(MatchCase),
+    on_toggle_whole_word=NoteFindOptionToggled(WholeWord),
+    on_toggle_regex=NoteFindOptionToggled(Regex),
+    on_previous=NoteFindPrev,
+    on_next=NoteFindNext,
+    on_replace_current=NoteReplaceCurrent,
+    on_replace_all=NoteReplaceAll,
+    on_close=NoteFindClosed,
+    width=960.0,
+    find_label=trm(model, "查找", "Find"),
+    replace_label=trm(model, "替换", "Replace"),
+    search_placeholder=trm(model, "在笔记中查找", "Find in note"),
+    replacement_placeholder=trm(model, "替换为", "Replace with"),
+    replace_button_label=trm(model, "替换", "Replace"),
+    replace_all_button_label=trm(model, "全部", "All"),
+    match_case_tooltip=trm(model, "区分大小写", "Match case"),
+    whole_word_tooltip=trm(model, "全词匹配", "Whole word"),
+    regex_tooltip=trm(model, "正则表达式", "Regex"),
+    previous_tooltip=trm(model, "上一个匹配", "Previous match"),
+    next_tooltip=trm(model, "下一个匹配", "Next match"),
+    close_tooltip=trm(model, "关闭查找", "Close find bar"),
+    key_prefix="mospace-find",
+  )
+}
 
 ///|
 /// Read-only Markdown surface shared by the split reading pane and reading

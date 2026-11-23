@@ -197,6 +197,14 @@ pub(all) enum Msg {
   NoteFindChanged(String)
   NoteFindNext
   NoteFindPrev
+  NoteFindOpened
+  NoteReplaceOpened
+  NoteFindClosed
+  NoteReplaceChanged(String)
+  NoteFindOptionToggled(FindOption)
+  NoteReplaceCurrent
+  NoteReplaceAll
+  FormatCommandRequested(@moui_richtext.MarkdownEditorCommand)
   UndoRequested
   RedoRequested
 }
@@ -1957,15 +1965,66 @@ fn scroll_note_to(model : AppModel, offset : Int32) -> Unit {
 }
 
 ///|
+fn note_find_selection(
+  model : AppModel,
+) -> @moui_richtext.MarkdownEditorSelection {
+  let has_selection = model.note_sel_start >= 0 &&
+    model.note_sel_end > model.note_sel_start
+  {
+    caret: model.note_sel_end.max(0),
+    selection: if has_selection {
+      Some(
+        @core.TextRange::new(start=model.note_sel_start, end=model.note_sel_end),
+      )
+    } else {
+      None
+    },
+  }
+}
+
+///|
+/// Recompute matches from the active draft with the current query and options.
+fn note_find_refresh(model : AppModel) -> Unit {
+  let path = model.active_path()
+  match model.store.get(path) {
+    Some(doc) if doc.kind is @domain.Markdown =>
+      model.note_find_matches = @moui_markdown.markdown_find_matches(
+        doc.draft,
+        model.note_find,
+        options=model.note_find_options,
+      )
+    _ => model.note_find_matches = []
+  }
+}
+
+///|
 fn note_find_jump(model : AppModel, index : Int32) -> Unit {
-  if model.note_find_offsets.length() == 0 {
+  if model.note_find_matches.length() == 0 {
     return
   }
-  let clamped = index.max(0).min(model.note_find_offsets.length() - 1)
+  let clamped = index.max(0).min(model.note_find_matches.length() - 1)
   model.note_find_index = clamped
-  let offset = model.note_find_offsets[clamped]
-  select_note_range(model, offset, offset + model.note_find.length())
-  scroll_note_to(model, offset)
+  let range = model.note_find_matches[clamped]
+  select_note_range(model, range.start, range.end)
+  scroll_note_to(model, range.start)
+}
+
+///|
+fn note_find_toggle(model : AppModel, option : FindOption) -> Unit {
+  model.note_find_options = match option {
+    MatchCase =>
+      {
+        ..model.note_find_options,
+        case_sensitive: !model.note_find_options.case_sensitive,
+      }
+    WholeWord =>
+      {
+        ..model.note_find_options,
+        whole_word: !model.note_find_options.whole_word,
+      }
+    Regex =>
+      { ..model.note_find_options, regex: !model.note_find_options.regex, }
+  }
 }
 
 ///|
@@ -2062,7 +2121,7 @@ fn apply_loaded_file(
       model.note_sessions[path] = note_session(loaded.text)
       model.histories[path] = @workbench.DocHistory::new()
       model.note_find = ""
-      model.note_find_offsets = []
+      model.note_find_matches = []
       model.note_find_index = 0
     }
     model.code_sel_start = -1
@@ -3165,6 +3224,21 @@ pub fn update(
                 (model, @moui.Effect::none())
               }
             }
+            Line =>
+              match palette_line_number(model.palette_query) {
+                Some(line) => {
+                  let path = model.active_path()
+                  match model.store.get(path) {
+                    Some(doc) => {
+                      let offset = palette_line_start_offset(doc.draft, line)
+                      model.palette_open = false
+                      update(model, JumpToOffset(offset), services)
+                    }
+                    None => (model, @moui.Effect::none())
+                  }
+                }
+                None => (model, @moui.Effect::none())
+              }
           }
         }
       }
@@ -4568,6 +4642,19 @@ pub fn update(
       let after = next.source()
       ignore(model.store.set_draft(path, after))
       index_text(model, path, after, @domain.content_revision(after))
+      let selection_end = match transaction.selection {
+        Some(range) => range.end
+        None => transaction.caret
+      }
+      let selection_start = match transaction.selection {
+        Some(range) => range.start
+        None => transaction.caret
+      }
+      let selection_before = if model.note_sel_start >= 0 {
+        Some((model.note_sel_start, model.note_sel_end))
+      } else {
+        None
+      }
       if before != after {
         let history = match model.histories.get(path) {
           Some(history) => history
@@ -4577,66 +4664,211 @@ pub fn update(
             history
           }
         }
-        history.record(before, after, @env.now().reinterpret_as_int64())
-      }
-      let selection_end = match transaction.selection {
-        Some(range) => range.end
-        None => transaction.caret
-      }
-      let selection_start = match transaction.selection {
-        Some(range) => range.start
-        None => transaction.caret
+        history.record(
+          before,
+          after,
+          @env.now().reinterpret_as_int64(),
+          selection_before~,
+          selection_after=Some((selection_start, selection_end)),
+        )
       }
       select_note_range(model, selection_start, selection_end)
+      if model.note_find_open {
+        note_find_refresh(model)
+      }
       (model, @moui.Effect::none())
     }
     NoteFindChanged(query) => {
       model.note_find = query
-      let path = model.active_path()
-      match model.store.get(path) {
-        Some(doc) if doc.kind is @domain.Markdown => {
-          model.note_find_offsets = @workbench.find_offsets(doc.draft, query)
-          model.note_find_index = 0
-          if model.note_find_offsets.length() > 0 {
-            note_find_jump(model, 0)
-            model.set_status(
-              trm(model, "匹配 ", "Matches: ") +
-              model.note_find_offsets.length().to_string() +
-              trm(model, " 处", ""),
-              false,
-            )
-          } else if query != "" {
-            model.set_status(
-              trm(
-                model, "笔记中未找到匹配。", "No matches found in the note.",
-              ),
-              false,
-            )
-          }
+      note_find_refresh(model)
+      model.note_find_index = 0
+      if model.note_find_matches.length() > 0 {
+        note_find_jump(model, 0)
+      }
+      (model, @moui.Effect::none())
+    }
+    NoteFindOpened => {
+      model.note_find_open = true
+      if model.note_find == "" {
+        let path = model.active_path()
+        match model.store.get(path) {
+          Some(doc) if doc.kind is @domain.Markdown =>
+            match
+              @moui_markdown.markdown_find_seed_from_caret_word(
+                doc.draft,
+                note_find_selection(model),
+              ) {
+              Some(seed) => model.note_find = seed.query
+              None => ()
+            }
+          _ => ()
         }
-        _ => ()
+      }
+      note_find_refresh(model)
+      if model.note_find_matches.length() > 0 {
+        let active = @moui_markdown.markdown_find_active_index(
+          model.note_find_matches,
+          note_find_selection(model),
+        )
+        note_find_jump(model, if active >= 0 { active } else { 0 })
+      }
+      (model, @moui.Effect::none())
+    }
+    NoteReplaceOpened => {
+      model.note_find_open = true
+      note_find_refresh(model)
+      if model.note_find_matches.length() > 0 {
+        note_find_jump(model, 0)
+      }
+      (model, @moui.Effect::none())
+    }
+    NoteFindClosed => {
+      model.note_find_open = false
+      model.note_find_matches = []
+      (model, @moui.Effect::none())
+    }
+    NoteReplaceChanged(text) => {
+      model.note_replace = text
+      (model, @moui.Effect::none())
+    }
+    NoteFindOptionToggled(option) => {
+      note_find_toggle(model, option)
+      note_find_refresh(model)
+      model.note_find_index = 0
+      if model.note_find_matches.length() > 0 {
+        note_find_jump(model, 0)
       }
       (model, @moui.Effect::none())
     }
     NoteFindNext => {
-      if model.note_find_offsets.length() > 0 {
+      if model.note_find_matches.length() > 0 {
         note_find_jump(model, model.note_find_index + 1)
       }
       (model, @moui.Effect::none())
     }
     NoteFindPrev => {
-      if model.note_find_offsets.length() > 0 {
+      if model.note_find_matches.length() > 0 {
         note_find_jump(model, model.note_find_index - 1)
       }
       (model, @moui.Effect::none())
+    }
+    NoteReplaceCurrent => {
+      let path = model.active_path()
+      match model.store.get(path) {
+        Some(doc) if doc.kind is @domain.Markdown => {
+          let matches = model.note_find_matches
+          if matches.length() > 0 {
+            let active = @moui_markdown.markdown_find_active_index(
+              matches,
+              note_find_selection(model),
+            )
+            let index = if active >= 0 {
+              active
+            } else {
+              model.note_find_index.max(0).min(matches.length() - 1)
+            }
+            let range = matches[index]
+            let replacement = model.note_replace
+            let after = @moui_markdown.markdown_replace_source_range(
+              doc.draft,
+              range,
+              replacement,
+            )
+            let replacement_length = @moui_richtext.markdown_editor_text_length(
+              replacement,
+            )
+            let transaction = @moui_richtext.MarkdownEditTransaction::from_sources(
+              doc.draft,
+              after,
+              caret=range.start + replacement_length,
+              selection=Some(
+                @core.TextRange::new(
+                  start=range.start,
+                  end=range.start + replacement_length,
+                ),
+              ),
+            )
+            update(model, NoteTransaction(path, transaction), services)
+          } else {
+            (model, @moui.Effect::none())
+          }
+        }
+        _ => (model, @moui.Effect::none())
+      }
+    }
+    NoteReplaceAll => {
+      let path = model.active_path()
+      match model.store.get(path) {
+        Some(doc) if doc.kind is @domain.Markdown => {
+          let matches = model.note_find_matches
+          if matches.length() > 0 {
+            let after = @moui_markdown.markdown_replace_all_matches(
+              doc.draft,
+              matches,
+              model.note_replace,
+            )
+            let caret = model.note_sel_start.max(0)
+            let transaction = @moui_richtext.MarkdownEditTransaction::from_sources(
+              doc.draft,
+              after,
+              caret~,
+            )
+            update(model, NoteTransaction(path, transaction), services)
+          } else {
+            (model, @moui.Effect::none())
+          }
+        }
+        _ => (model, @moui.Effect::none())
+      }
+    }
+    FormatCommandRequested(command) => {
+      let group = model.layout.groups[model.layout.active_group]
+      let editable = match group.active_tab() {
+        Some(tab) => tab.view is @workbench.NoteEdit
+        None => false
+      }
+      if !editable {
+        (model, @moui.Effect::none())
+      } else {
+        let path = model.active_path()
+        match model.store.get(path) {
+          Some(doc) if doc.kind is @domain.Markdown => {
+            let source = doc.draft
+            let result = @moui_richtext.markdown_editor_apply_command_at(
+              source,
+              command,
+              Some(note_find_selection(model)),
+            )
+            if result.source == source {
+              (model, @moui.Effect::none())
+            } else {
+              let transaction = @moui_richtext.MarkdownEditTransaction::from_sources(
+                source,
+                result.source,
+                caret=result.caret,
+                selection=result.selection,
+              )
+              update(model, NoteTransaction(path, transaction), services)
+            }
+          }
+          _ => (model, @moui.Effect::none())
+        }
+      }
     }
     UndoRequested => {
       let path = model.active_path()
       match model.histories.get(path) {
         Some(history) =>
-          match history.undo() {
-            Some(text) => {
-              set_note_text(model, path, text, false)
+          match history.undo_entry() {
+            Some(entry) => {
+              set_note_text(model, path, entry.before, false)
+              match entry.selection_before {
+                Some((start, end)) => select_note_range(model, start, end)
+                None => ()
+              }
+              if model.note_find_open {
+                note_find_refresh(model)
+              }
               model.set_status(trm(model, "已撤销。", "Undone."), false)
             }
             None =>
@@ -4657,9 +4889,16 @@ pub fn update(
       let path = model.active_path()
       match model.histories.get(path) {
         Some(history) =>
-          match history.redo() {
-            Some(text) => {
-              set_note_text(model, path, text, false)
+          match history.redo_entry() {
+            Some(entry) => {
+              set_note_text(model, path, entry.after, false)
+              match entry.selection_after {
+                Some((start, end)) => select_note_range(model, start, end)
+                None => ()
+              }
+              if model.note_find_open {
+                note_find_refresh(model)
+              }
               model.set_status(trm(model, "已重做。", "Redone."), false)
             }
             None =>

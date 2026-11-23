@@ -16,6 +16,7 @@ import {
   "wzzc-dev/moui/core",
   "wzzc-dev/moui/runtime",
   "wzzc-dev/moui/services",
+  "wzzc-dev/moui_markdown",
   "wzzc-dev/moui_richtext",
 }
 
@@ -221,7 +222,10 @@ pub(all) struct AppModel {
   mut note_sessions : Map[String, @moui_richtext.MarkdownDocumentSession]
   mut histories : Map[String, @workbench.DocHistory]
   mut note_find : String
-  mut note_find_offsets : Array[Int32]
+  mut note_find_open : Bool
+  mut note_replace : String
+  mut note_find_options : @moui_markdown.MarkdownFindOptions
+  mut note_find_matches : Array[@core.TextRange]
   mut note_find_index : Int32
   mut note_scroll_request : @core.ScrollRequest?
   mut note_scroll_id : Int32
@@ -334,6 +338,13 @@ pub fn FileViewMode::label(Self) -> String
 pub fn FileViewMode::not_equal(Self, Self) -> Bool
 pub fn FileViewMode::to_json(Self) -> @json.Json
 pub fn FileViewMode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum FindOption {
+  MatchCase
+  WholeWord
+  Regex
+}
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum InspectorTab {
@@ -542,6 +553,14 @@ pub(all) enum Msg {
   NoteFindChanged(String)
   NoteFindNext
   NoteFindPrev
+  NoteFindOpened
+  NoteReplaceOpened
+  NoteFindClosed
+  NoteReplaceChanged(String)
+  NoteFindOptionToggled(FindOption)
+  NoteReplaceCurrent
+  NoteReplaceAll
+  FormatCommandRequested(@moui_richtext.MarkdownEditorCommand)
   UndoRequested
   RedoRequested
 }
@@ -552,6 +571,7 @@ pub(all) enum PaletteMode {
   Commands
   Search
   Layout
+  Line
 }
 pub fn PaletteMode::display_label(Self, @domain.Language) -> String
 pub fn PaletteMode::equal(Self, Self) -> Bool

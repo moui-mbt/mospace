@@ -5,6 +5,10 @@
 pub(all) struct HistoryEntry {
   before : String
   after : String
+  /// Caret/selection snapshots captured at record time. `None` keeps the old
+  /// text-only behaviour for callers that do not track a selection.
+  selection_before : (Int32, Int32)?
+  selection_after : (Int32, Int32)?
 }
 
 ///|
@@ -37,6 +41,8 @@ pub fn DocHistory::record(
   before : String,
   after : String,
   now_ms : Int64,
+  selection_before~ : (Int32, Int32)? = None,
+  selection_after~ : (Int32, Int32)? = None,
 ) -> Unit {
   if before == after {
     return
@@ -47,9 +53,13 @@ pub fn DocHistory::record(
   self.redo_stack.clear()
   if merge {
     let last = self.undo_stack[self.undo_stack.length() - 1]
-    self.undo_stack[self.undo_stack.length() - 1] = { ..last, after, }
+    self.undo_stack[self.undo_stack.length() - 1] = {
+      ..last,
+      after,
+      selection_after,
+    }
   } else {
-    self.undo_stack.push({ before, after, })
+    self.undo_stack.push({ before, after, selection_before, selection_after, })
     if self.undo_stack.length() > 200 {
       ignore(self.undo_stack.remove(0))
     }
@@ -58,25 +68,41 @@ pub fn DocHistory::record(
 }
 
 ///|
-pub fn DocHistory::undo(self : DocHistory) -> String? {
+pub fn DocHistory::undo_entry(self : DocHistory) -> HistoryEntry? {
   if self.undo_stack.length() == 0 {
     return None
   }
   let entry = self.undo_stack.pop().unwrap()
   self.redo_stack.push(entry)
   self.last_ms = -1L
-  Some(entry.before)
+  Some(entry)
 }
 
 ///|
-pub fn DocHistory::redo(self : DocHistory) -> String? {
+pub fn DocHistory::undo(self : DocHistory) -> String? {
+  match self.undo_entry() {
+    Some(entry) => Some(entry.before)
+    None => None
+  }
+}
+
+///|
+pub fn DocHistory::redo_entry(self : DocHistory) -> HistoryEntry? {
   if self.redo_stack.length() == 0 {
     return None
   }
   let entry = self.redo_stack.pop().unwrap()
   self.undo_stack.push(entry)
   self.last_ms = -1L
-  Some(entry.after)
+  Some(entry)
+}
+
+///|
+pub fn DocHistory::redo(self : DocHistory) -> String? {
+  match self.redo_entry() {
+    Some(entry) => Some(entry.after)
+    None => None
+  }
 }
 
 ///|

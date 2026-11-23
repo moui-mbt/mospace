@@ -206,6 +206,63 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: PaletteOpen(PaletteMode::Search),
     },
     {
+      id: "find-in-note",
+      label: "在笔记中查找",
+      group: "编辑",
+      shortcut: Some(primary_shortcut("f")),
+      message: NoteFindOpened,
+    },
+    {
+      id: "replace-in-note",
+      label: "在笔记中替换",
+      group: "编辑",
+      shortcut: Some(primary_shortcut("h")),
+      message: NoteReplaceOpened,
+    },
+    {
+      id: "go-to-line",
+      label: "跳转到行",
+      group: "导航",
+      shortcut: Some(primary_shortcut("g")),
+      message: PaletteOpen(PaletteMode::Line),
+    },
+    {
+      id: "format-bold",
+      label: "粗体",
+      group: "编辑",
+      shortcut: Some(primary_shortcut("b")),
+      message: FormatCommandRequested(
+        @moui_richtext.MarkdownEditorCommand::Bold,
+      ),
+    },
+    {
+      id: "format-italic",
+      label: "斜体",
+      group: "编辑",
+      shortcut: Some(primary_shortcut("i")),
+      message: FormatCommandRequested(
+        @moui_richtext.MarkdownEditorCommand::Italic,
+      ),
+    },
+    {
+      id: "format-code",
+      label: "行内代码",
+      group: "编辑",
+      shortcut: Some(primary_shortcut("e")),
+      message: FormatCommandRequested(
+        @moui_richtext.MarkdownEditorCommand::Code,
+      ),
+    },
+    {
+      id: "format-link",
+      label: "插入链接",
+      group: "编辑",
+      shortcut: Some(primary_shortcut("k")),
+      message: FormatCommandRequested(
+        @moui_richtext.MarkdownEditorCommand::Link,
+      ),
+    },
+    {
       id: "back",
       label: "后退",
       group: "导航",

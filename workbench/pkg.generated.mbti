@@ -44,10 +44,12 @@ pub fn DocHistory::can_redo(Self) -> Bool
 pub fn DocHistory::can_undo(Self) -> Bool
 pub fn DocHistory::clear(Self) -> Unit
 pub fn DocHistory::new() -> Self
-pub fn DocHistory::record(Self, String, String, Int64) -> Unit
+pub fn DocHistory::record(Self, String, String, Int64, selection_before? : (Int32, Int32)?, selection_after? : (Int32, Int32)?) -> Unit
 pub fn DocHistory::redo(Self) -> String?
+pub fn DocHistory::redo_entry(Self) -> HistoryEntry?
 pub fn DocHistory::to_repr(Self) -> @debug.Repr
 pub fn DocHistory::undo(Self) -> String?
+pub fn DocHistory::undo_entry(Self) -> HistoryEntry?
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct DocumentStore {
@@ -108,6 +110,8 @@ pub fn EditorGroupState::to_repr(Self) -> @debug.Repr
 pub(all) struct HistoryEntry {
   before : String
   after : String
+  selection_before : (Int32, Int32)?
+  selection_after : (Int32, Int32)?
 }
 pub fn HistoryEntry::equal(Self, Self) -> Bool
 pub fn HistoryEntry::not_equal(Self, Self) -> Bool

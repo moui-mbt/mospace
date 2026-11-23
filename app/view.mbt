@@ -3214,6 +3214,7 @@ fn empty_stage(
       break
     }
     let title = @domain.file_name(path) catch { _ => path }
+    let recent_key = "recent:" + path
     let recent_base = @views.container(
       @views.row(
         [
@@ -3229,7 +3230,11 @@ fn empty_stage(
       ),
       width=460.0,
       height=28.0,
-      background=ui_surface(),
+      background=if model.hover_key == recent_key {
+        ui_hover()
+      } else {
+        ui_surface()
+      },
       corner_radius=5.0,
       padding=6.0,
     )
@@ -3241,9 +3246,11 @@ fn empty_stage(
         title +
         trm(model, "，", ", ") +
         path,
-        key="recent:" + path,
+        key=recent_key,
         radius=5.0,
-      ),
+      )
+      .on_hover(inside => RowHover(recent_key, inside))
+      .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer)),
     )
   }
   let recent = if recent_rows.length() == 0 {

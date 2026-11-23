@@ -22,6 +22,19 @@ pub(all) enum Msg {
   UndoCloseTabRequested
   Noop
   ContextMenuOpened(ContextTarget)
+  /// File-tree actions that open the shared name/path prompt.
+  NewFileInFolderRequested(String)
+  NewFolderInFolderRequested(String)
+  /// Rename or move one path; the prompt value is a name or a folder.
+  RenamePathRequested(String)
+  MovePathRequested(String)
+  /// Reveal a path's containing folder in the workspace tree.
+  RevealPathRequested(String)
+  PromptChanged(String)
+  PromptAccept
+  PromptClose
+  /// Disk result of a create action: whether it was a file, plus the path.
+  PromptCreated(Bool, Result[String, String])
   TrashPathRequested(String)
   ClosePaneById(Int32)
   SplitRequested
@@ -1476,6 +1489,44 @@ fn expand_folder_with_ancestors(model : AppModel, folder : String) -> Unit {
 }
 
 ///|
+
+///|
+/// Expand a folder and request whichever listings are missing. Revealing a
+/// nested folder in a tree that was never opened must load every ancestor, and
+/// creating a file under it has the same requirement: a row only exists once
+/// its parent's children are known.
+fn reveal_folder_effects(
+  model : AppModel,
+  folder : String,
+) -> Array[@moui.Effect[Msg]] {
+  let effects : Array[@moui.Effect[Msg]] = []
+  if folder == "" {
+    return effects
+  }
+  let parts = folder.split("/")
+  let current = StringBuilder()
+  for part in parts {
+    if part == "" {
+      continue
+    }
+    if current.to_string() != "" {
+      current.write_char('/')
+    }
+    current.write_string(part.to_owned())
+    let path = current.to_string()
+    if !model.expanded.contains(path) {
+      model.expanded.push(path)
+    }
+    match model.tree_children.get(path) {
+      Some(_) => ()
+      None => effects.push(list_dir_effect(model, path))
+    }
+  }
+  model.refresh_tree_rows()
+  effects
+}
+
+///|
 fn refresh_folder_sync(model : AppModel, folder : String) -> Unit {
   let entries = @filesystem.list_directory_sync(
     model.root,
@@ -1870,6 +1921,79 @@ fn rename_effect(model : AppModel, emit : (Msg) -> Unit) -> Unit {
       emit~,
     ),
   )
+}
+
+///|
+fn prompt_parent_folder(path : String) -> String {
+  @domain.parent_rel(path) catch {
+    _ => ""
+  }
+}
+
+///|
+fn prompt_join(folder : String, name : String) -> String {
+  if folder == "" {
+    name
+  } else {
+    folder + "/" + name
+  }
+}
+
+///|
+/// A create/rename prompt takes one segment, not a path: a slash would silently
+/// create a directory tree from a mistyped name.
+fn prompt_valid_name(name : String) -> Bool {
+  name != "" &&
+  name != "." &&
+  name != ".." &&
+  !name.contains("/") &&
+  !name.contains("\\")
+}
+
+///|
+/// A folder move must not land inside its own subtree, and a no-op move does
+/// not deserve an error message from the rename pipeline.
+fn prompt_move_allowed(source : String, target : String) -> Bool {
+  target != source && !target.has_prefix(source + "/")
+}
+
+///|
+fn prompt_show(
+  model : AppModel,
+  kind : PromptKind,
+  target : String,
+  value : String,
+) -> Unit {
+  model.prompt_open = true
+  model.prompt_kind = kind
+  model.prompt_target = target
+  model.prompt_value = value
+  model.prompt_error = ""
+}
+
+///|
+/// Create a file or folder off the UI thread, then let `PromptCreated` refresh
+/// the tree and open the new file. The dialog closes before the disk work so a
+/// slow disk never freezes the name input.
+fn prompt_create_effect(
+  model : AppModel,
+  path : String,
+  file : Bool,
+) -> @moui.Effect[Msg] {
+  @moui.Effect::task(key="prompt-create:" + path, start=emit => {
+    let result = try {
+      if file {
+        @filesystem.create_empty_file_sync(model.root, path)
+      } else {
+        @filesystem.create_directory_sync(model.root, path)
+      }
+      Ok(path)
+    } catch {
+      error => Err(error.to_string())
+    }
+    emit(PromptCreated(file, result))
+    Some(job_cancel())
+  })
 }
 
 ///|
@@ -4365,6 +4489,146 @@ pub fn update(
         Err(message) => {
           model.set_status(
             trm(model, "删除失败：", "Delete failed: ") + message,
+            true,
+          )
+          (model, @moui.Effect::none())
+        }
+      }
+    NewFileInFolderRequested(folder) => {
+      prompt_show(model, PromptKind::NewFile, folder, "untitled.md")
+      (model, @moui.Effect::none())
+    }
+    NewFolderInFolderRequested(folder) => {
+      prompt_show(model, PromptKind::NewFolder, folder, "untitled-folder")
+      (model, @moui.Effect::none())
+    }
+    RenamePathRequested(path) =>
+      if path == "" {
+        (model, @moui.Effect::none())
+      } else {
+        let name = @domain.file_name(path) catch { _ => path }
+        prompt_show(model, PromptKind::RenamePath, path, name)
+        (model, @moui.Effect::none())
+      }
+    MovePathRequested(path) =>
+      if path == "" {
+        (model, @moui.Effect::none())
+      } else {
+        prompt_show(
+          model,
+          PromptKind::MovePath,
+          path,
+          prompt_parent_folder(path),
+        )
+        (model, @moui.Effect::none())
+      }
+    RevealPathRequested(folder) => {
+      let effects = reveal_folder_effects(model, folder)
+      model.layout.show_left = true
+      model.sidebar_tab = SidebarTab::Files
+      model.set_status(
+        trm(model, "已展开所在目录：", "Revealed folder: ") +
+        (if folder == "" { "/" } else { folder }),
+        false,
+      )
+      if effects.length() == 0 {
+        (model, @moui.Effect::none())
+      } else {
+        (model, @moui.Effect::batch(effects))
+      }
+    }
+    PromptChanged(value) => {
+      model.prompt_value = value
+      model.prompt_error = ""
+      (model, @moui.Effect::none())
+    }
+    PromptClose => {
+      model.prompt_open = false
+      model.prompt_error = ""
+      (model, @moui.Effect::none())
+    }
+    PromptAccept =>
+      if !model.prompt_open {
+        (model, @moui.Effect::none())
+      } else {
+        let value = model.prompt_value.trim().to_owned()
+        let kind = model.prompt_kind
+        let source = model.prompt_target
+        match kind {
+          NewFile | NewFolder =>
+            if !prompt_valid_name(value) {
+              model.prompt_error = trm(
+                model, "名称不能为空，也不能包含 / 或 \\。", "Name must be non-empty and cannot contain / or \\.",
+              )
+              (model, @moui.Effect::none())
+            } else {
+              let target = prompt_join(source, value)
+              if @filesystem.path_exists_sync(model.root, target) {
+                model.prompt_error = trm(
+                  model, "同名文件或文件夹已存在。", "A file or folder with that name already exists.",
+                )
+                (model, @moui.Effect::none())
+              } else {
+                model.prompt_open = false
+                model.prompt_error = ""
+                let file = kind is NewFile
+                (model, prompt_create_effect(model, target, file))
+              }
+            }
+          RenamePath =>
+            if !prompt_valid_name(value) {
+              model.prompt_error = trm(
+                model, "新名称不能为空，也不能包含 / 或 \\。", "New name must be non-empty and cannot contain / or \\.",
+              )
+              (model, @moui.Effect::none())
+            } else {
+              let target = prompt_join(prompt_parent_folder(source), value)
+              if target == source {
+                model.prompt_open = false
+                (model, @moui.Effect::none())
+              } else {
+                model.prompt_open = false
+                model.prompt_error = ""
+                model.rename_source = source
+                model.rename_target = target
+                update(model, RenameApplyRequested, services)
+              }
+            }
+          MovePath => {
+            let name = @domain.file_name(source) catch { _ => source }
+            let target = prompt_join(value, name)
+            if !prompt_move_allowed(source, target) {
+              model.prompt_error = trm(
+                model, "不能移动到自身或其子目录。", "Cannot move a path into itself or its own subfolder.",
+              )
+              (model, @moui.Effect::none())
+            } else {
+              model.prompt_open = false
+              model.prompt_error = ""
+              model.rename_source = source
+              model.rename_target = target
+              update(model, RenameApplyRequested, services)
+            }
+          }
+        }
+      }
+    PromptCreated(file, result) =>
+      match result {
+        Ok(path) => {
+          let folder = prompt_parent_folder(path)
+          let reveal = reveal_folder_effects(model, folder)
+          reveal.push(list_dir_effect(model, ""))
+          model.set_status(trm(model, "已创建 ", "Created ") + path, false)
+          if file {
+            let open_effect = open_location(model, path, 0, true, services)
+            reveal.push(open_effect)
+          }
+          (model, @moui.Effect::batch(reveal))
+        }
+        Err(message) => {
+          model.prompt_error = ""
+          model.set_status(
+            trm(model, "创建失败：", "Create failed: ") + message,
             true,
           )
           (model, @moui.Effect::none())

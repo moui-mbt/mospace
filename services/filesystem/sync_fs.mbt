@@ -22,6 +22,35 @@ pub fn file_exists_sync(root : String, rel : String) -> Bool {
 }
 
 ///|
+/// Whether a path exists at all — file or directory. Folder actions have to ask
+/// this before creating or moving, because `file_exists_sync` only answers for
+/// regular files while a name collision with a folder must fail the same way.
+pub fn path_exists_sync(root : String, rel : String) -> Bool {
+  let abs = absolute_path(root, rel) catch { _ => return false }
+  @xfs.path_exists(abs)
+}
+
+///|
+/// Create an empty UTF-8 text file, creating parent directories first. A new
+/// file has no on-disk revision, so the write passes the zero revision rather
+/// than pretending the caller opened an existing document.
+pub fn create_empty_file_sync(
+  root : String,
+  rel : String,
+) -> Unit raise FsError {
+  ignore(
+    write_text_sync(
+      root,
+      rel,
+      "",
+      TextEncoding::Utf8,
+      LineEnding::Lf,
+      @domain.Revision::zero(),
+    ),
+  )
+}
+
+///|
 pub fn list_directory_sync(
   root : String,
   rel : String,

@@ -388,7 +388,9 @@ fn palette_row(
     key~,
     selected=Some(selected),
     radius=6.0,
-  ).on_hover(inside => RowHover(key, inside))
+  )
+  .on_hover(inside => RowHover(key, inside))
+  .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
 }
 
 ///|
@@ -1418,6 +1420,19 @@ pub fn app_overlay_host(
       presented=model.palette_open,
     ),
   ]
+  specs.push(
+    @views.PresentationSpec::new(
+      id="mospace-prompt",
+      kind=@views.PresentationKind::Dialog,
+      content=prompt_view(model),
+      modality=@views.PresentationModality::Modal,
+      dismiss=@views.PresentationDismissPolicy::new(
+        outside_tap=true,
+        message=Some(PromptClose),
+      ),
+      presented=model.prompt_open,
+    ),
+  )
   specs.push(
     @views.PresentationSpec::new(
       id="mospace-settings",

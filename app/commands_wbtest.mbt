@@ -86,3 +86,31 @@ test "english program commands use the same localized labels as native menus" {
   assert_true(labels.contains("Toggle Reading Mode"))
   assert_false(labels.contains("快速打开文件"))
 }
+
+///|
+test "file context menu offers create, rename, move and reveal" {
+  let model = command_test_model()
+  model.context_target = ContextFile("notes", true)
+  let labels : Array[String] = []
+  for command in context_menu_commands(model) {
+    labels.push(command.command.label)
+  }
+  assert_true(labels.contains("新建文件"))
+  assert_true(labels.contains("新建文件夹"))
+  assert_true(labels.contains("重命名"))
+  assert_true(labels.contains("移动到文件夹"))
+  assert_true(labels.contains("打开所在目录"))
+  // A file contributes its containing folder as the create target.
+  model.context_target = ContextFile("notes/a.md", false)
+  let mut create_folder = ""
+  let mut renamed = ""
+  for command in context_menu_commands(model) {
+    match command.message {
+      NewFileInFolderRequested(folder) => create_folder = folder
+      RenamePathRequested(path) => renamed = path
+      _ => ()
+    }
+  }
+  assert_eq(create_folder, "notes")
+  assert_eq(renamed, "notes/a.md")
+}

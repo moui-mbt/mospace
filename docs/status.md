@@ -293,3 +293,19 @@
 | 验证 | completed | `moon fmt --check` 退出 0；11 个包 `moon check` 全 exit 0、0 error；逐包 `moon test` 297/297（app 145、domain 26、ai 10、filesystem 20、index 10、recovery 3、refactor 7、remote 4、terminal 42、workbench 30；较 A 层 288 新增 9：app 8 + index 1）；`moon info` 后 `.mbti` 只新增 `PalettePrefix`、`quick_symbols`、三个 `AppModel` 字段与两条 `Msg` |
 | 截图 | completed | `01-tab-overflow-picker.png`（10 标签折叠、下拉 6 项含关闭）、`02-quickopen-symbol.png`（`@` 26 个标题）、`03-quickopen-recent.png`（`~` 最近 10 个按打开顺序）、`04-quickopen-line.png`（`:5` 单行跳转）、`05-focus-ring.png`（Tab 走到侧栏工具栏，焦点环可见），均为 1280×800 |
 | 待复核 | pending | 下拉在窄分栏（单栏 < 700pt）时的锚点位置未逐档截图；`~` 只覆盖已建索引的文件；MoUI 侧 `markdown_find_bar` 紧凑布局与树/标签键盘导航仍待 0.9.0 |
+
+## 2026-11-24 B 层第二批：文件树动作与窄分栏下拉锚点
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| B2 文件树动作 | completed | `app/commands.mbt` 的 `ContextFile` 菜单新增「新建文件、新建文件夹、重命名、移动到文件夹、打开所在目录」，同一批消息 `NewFileInFolderRequested` / `NewFolderInFolderRequested` / `RenamePathRequested` / `MovePathRequested` / `RevealPathRequested` 同时写进命令面板（`new-file` / `new-folder` / `rename-file` / `move-file` / `reveal-folder`，补了 `command_english_label` 的英文标签，可用英文名检索）；文件行以父目录为目标，文件夹行以自身为目标 |
+| 名称提示框 | completed | 新增 `app/prompt.mbt`：一个 Modal 提示框承载新建文件/文件夹、重命名、移动到文件夹四种动作，标题/提示/占位/确认按钮按 `PromptKind` 分派；`app/update.mbt` 做单段名校验（空、`.`、`..`、`/`、`\\` 拒绝）、同名冲突检查（`@filesystem.path_exists_sync`）、移动防自嵌套，错误就地显示且提示框不关；Enter 提交、Esc/点空白取消 |
+| 重命名 / 移动事务 | completed | 接受后写 `rename_source` / `rename_target` 再走既有的 `RenameApplyRequested` 异步事务（`@refactor.plan_rename` + journal + 引用更新）；实机验证 `demo-new.md → demo-renamed.md`，再 `notes → docs` 移动，磁盘与标签栏同步 |
+| 服务层新增 | completed | `services/filesystem/sync_fs.mbt` 新增 `path_exists_sync`（文件或目录是否存在，创建/移动前的冲突判断）与 `create_empty_file_sync`（父目录自动建、以零 revision 写入空 UTF-8 文件）；移动复用既有 `rename_path_sync` |
+| 新文件创建 | completed | `prompt_create_effect` 在 worker 任务里创建并回 `PromptCreated`，随后展开父目录、列目录、打开新文件；实机新建 `notes/demo-new.md` 后标签栏与面包屑立即切到空文件 |
+| 打开所在目录 | completed | 新增 `reveal_folder_effects`：逐级展开祖先目录并只对未缓存子项的目录发 `list_dir_effect`，然后展开左侧栏、切回文件页签；实机执行后 `notes` 展开并列出 9 个文件 |
+| C 剩余 hover / cursor | completed | 文件树行、标签、命令面板行、溢出下拉行、欢迎页最近文件行统一补 `CursorStyle::CursorPointer`；欢迎页最近文件行补 `RowHover` 悬停底色；标签行与欢迎页行在指针悬停/U 键路径上都可读 |
+| 窄分栏下拉锚点 | completed | 双分栏（单栏约 290pt）下点「全部标签」：下拉左缘贴住该分栏左侧、右缘不越过分栏边界，不覆盖右侧检查器；表头「更多标签 / 10 个隐藏」在 264pt 宽内完整显示（此前 184+64+间距超出 248pt 内宽被裁） |
+| 白盒测试 | completed | 新增 `app/prompt_wbtest.mbt` 7 条：单段名校验、重命名交接与无操作关闭、移动保留文件名与自嵌套拒绝、打开所在目录展开祖先、同名冲突就地报错、新文件夹默认名与分隔符拒绝；`commands_wbtest` 新增 1 条断言文件菜单含五项且文件行以其父目录为目标；全量 305/305（app 153，A 层 288 → +17，其中 B1/B5/C/B4 九条、本批八条） |
+| 截图 | completed | 目录 `/home/chuang/.dsh/bot/workspace/mospace-b2-shots/`：`01-new-file-prompt.png`、`02-new-file-created.png`、`03-rename-prompt.png`、`04-renamed.png`、`05-file-moved.png`、`06-reveal-folder.png`、`07-narrow-picker.png`，均 1280×800 |
+| 待复核 | pending | Linux 的 MoUI 后端没有原生右键菜单宿主（`ShowMenu` 只在 macOS/Windows 实现），本机只能从命令面板触发同一批动作；右键菜单项本身由 `context_menu_commands` 的白盒测试覆盖，macOS 实机未复测。提示框打开时输入框不会自动获得键盘焦点，需点一下或用 Tab 走过去 |

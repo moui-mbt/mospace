@@ -101,6 +101,11 @@ fn command_english_label(command : AppCommand) -> String {
     "open-settings" => "Settings"
     "save" => "Save Current File"
     "new-note" => "New Note"
+    "new-file" => "New File"
+    "new-folder" => "New Folder"
+    "rename-file" => "Rename Current File"
+    "move-file" => "Move to Folder"
+    "reveal-folder" => "Reveal Folder"
     "new-window" => "New Window"
     "close-window" => "Close Window"
     "import-file" => "Import Files…"
@@ -338,6 +343,56 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       group: "文件",
       shortcut: Some(primary_shortcut("n")),
       message: NewNoteRequested,
+    },
+    {
+      id: "new-file",
+      label: "新建文件…",
+      group: "文件",
+      shortcut: None,
+      message: NewFileInFolderRequested(
+        match model.active_path() {
+          "" => ""
+          path => @domain.parent_rel(path) catch { _ => "" }
+        },
+      ),
+    },
+    {
+      id: "new-folder",
+      label: "新建文件夹…",
+      group: "文件",
+      shortcut: None,
+      message: NewFolderInFolderRequested(
+        match model.active_path() {
+          "" => ""
+          path => @domain.parent_rel(path) catch { _ => "" }
+        },
+      ),
+    },
+    {
+      id: "rename-file",
+      label: "重命名当前文件…",
+      group: "文件",
+      shortcut: None,
+      message: RenamePathRequested(model.active_path()),
+    },
+    {
+      id: "move-file",
+      label: "移动到文件夹…",
+      group: "文件",
+      shortcut: None,
+      message: MovePathRequested(model.active_path()),
+    },
+    {
+      id: "reveal-folder",
+      label: "打开所在目录",
+      group: "文件",
+      shortcut: None,
+      message: RevealPathRequested(
+        match model.active_path() {
+          "" => ""
+          path => @domain.parent_rel(path) catch { _ => "" }
+        },
+      ),
     },
     {
       id: "new-window",
@@ -992,6 +1047,29 @@ fn context_menu_commands(model : AppModel) -> Array[@moui.ProgramCommand[Msg]] {
       )
     }
     ContextFile(path, is_dir) => {
+      // Creating inside the clicked row is VSCode's rule: a folder is its own
+      // target, a file contributes its containing folder.
+      let folder = if is_dir {
+        path
+      } else {
+        @domain.parent_rel(path) catch {
+          _ => ""
+        }
+      }
+      commands.push(
+        context_command(
+          trm(model, "新建文件", "New File"),
+          trm(model, "文件", "File"),
+          NewFileInFolderRequested(folder),
+        ),
+      )
+      commands.push(
+        context_command(
+          trm(model, "新建文件夹", "New Folder"),
+          trm(model, "文件", "File"),
+          NewFolderInFolderRequested(folder),
+        ),
+      )
       commands.push(
         context_command(
           if is_dir {
@@ -1005,6 +1083,27 @@ fn context_menu_commands(model : AppModel) -> Array[@moui.ProgramCommand[Msg]] {
           } else {
             SelectFile(path)
           },
+        ),
+      )
+      commands.push(
+        context_command(
+          trm(model, "重命名", "Rename"),
+          trm(model, "文件", "File"),
+          RenamePathRequested(path),
+        ),
+      )
+      commands.push(
+        context_command(
+          trm(model, "移动到文件夹", "Move to Folder"),
+          trm(model, "文件", "File"),
+          MovePathRequested(path),
+        ),
+      )
+      commands.push(
+        context_command(
+          trm(model, "打开所在目录", "Reveal Folder"),
+          trm(model, "文件", "File"),
+          RevealPathRequested(folder),
         ),
       )
       commands.push(

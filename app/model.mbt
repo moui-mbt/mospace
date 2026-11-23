@@ -38,6 +38,18 @@ pub(all) enum ContextTarget {
 }
 
 ///|
+/// The small name/path prompt that file-tree actions open. One dialog serves
+/// create, rename and move so those flows share validation, focus and dismissal
+/// semantics instead of growing three near-identical overlays.
+#derive(Eq, Debug, ToJson)
+pub(all) enum PromptKind {
+  NewFile
+  NewFolder
+  RenamePath
+  MovePath
+}
+
+///|
 /// Right inspector pages. The outline is the default reading companion; links
 /// keeps backlinks, tags and broken references together; trash keeps deleted
 /// resources recoverable. AI configuration lives in Settings instead of a
@@ -736,6 +748,14 @@ pub(all) struct AppModel {
   mut palette_mode : PaletteMode
   mut palette_query : String
   mut palette_index : Int32
+  /// File-tree prompt (new file/folder, rename, move). `prompt_target` is the
+  /// folder being created into or the path being renamed/moved; `prompt_value`
+  /// is the text the dialog shows.
+  mut prompt_open : Bool
+  mut prompt_kind : PromptKind
+  mut prompt_target : String
+  mut prompt_value : String
+  mut prompt_error : String
   mut context_target : ContextTarget
   mut inspector_tab : InspectorTab
   mut sidebar_tab : SidebarTab
@@ -940,6 +960,11 @@ pub fn AppModel::new(
     palette_mode: PaletteMode::Files,
     palette_query: "",
     palette_index: 0,
+    prompt_open: false,
+    prompt_kind: PromptKind::NewFile,
+    prompt_target: "",
+    prompt_value: "",
+    prompt_error: "",
     context_target: ContextTarget::ContextNone,
     inspector_tab: InspectorTab::Outline,
     sidebar_tab: SidebarTab::Files,

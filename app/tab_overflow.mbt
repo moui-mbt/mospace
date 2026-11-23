@@ -155,7 +155,9 @@ fn tab_overflow_row(
       }),
     )
     .on_hover(inside => RowHover(key, inside))
-  focus_frame(view, ActivateTabInGroup(group_index, path), key~, radius=5.0)
+  focus_frame(view, ActivateTabInGroup(group_index, path), key~, radius=5.0).cursor(
+    @core.CursorStyle::Icon(@core.CursorIcon::CursorPointer),
+  )
 }
 
 ///|
@@ -210,7 +212,7 @@ fn tab_overflow_view(model : AppModel) -> @core.View[Msg] {
       @views.text(
         trm(model, "更多标签", "More tabs"),
         role=Caption,
-        width=(width - 80.0).max(80.0),
+        width=(width - 86.0).max(96.0),
         height=18.0,
         align=TextStart,
       )
@@ -220,7 +222,7 @@ fn tab_overflow_view(model : AppModel) -> @core.View[Msg] {
       @views.text(
         hidden_count.to_string() + tr(language, " 个隐藏", " hidden"),
         role=Caption,
-        width=64.0,
+        width=60.0,
         height=18.0,
         align=TextEnd,
       )

@@ -16,6 +16,8 @@ pub async fn create_directory(String, String) -> Unit raise FsError
 
 pub fn create_directory_sync(String, String) -> Unit raise FsError
 
+pub fn create_empty_file_sync(String, String) -> Unit raise FsError
+
 pub fn decide_write(@domain.Revision, @domain.Revision?, @domain.Revision) -> WriteDecision
 
 pub fn decode_text(Bytes) -> DecodedText raise FsError
@@ -59,6 +61,8 @@ pub async fn move_to_trash(String, String, String) -> String raise FsError
 pub fn move_to_trash_sync(String, String, String) -> String raise FsError
 
 pub fn normalize_line_endings(String) -> (String, LineEnding, Bool)
+
+pub fn path_exists_sync(String, String) -> Bool
 
 pub async fn read_binary(String, String) -> Bytes raise FsError
 

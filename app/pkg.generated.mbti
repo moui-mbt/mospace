@@ -194,6 +194,11 @@ pub(all) struct AppModel {
   mut palette_mode : PaletteMode
   mut palette_query : String
   mut palette_index : Int32
+  mut prompt_open : Bool
+  mut prompt_kind : PromptKind
+  mut prompt_target : String
+  mut prompt_value : String
+  mut prompt_error : String
   mut context_target : ContextTarget
   mut inspector_tab : InspectorTab
   mut sidebar_tab : SidebarTab
@@ -400,6 +405,15 @@ pub(all) enum Msg {
   UndoCloseTabRequested
   Noop
   ContextMenuOpened(ContextTarget)
+  NewFileInFolderRequested(String)
+  NewFolderInFolderRequested(String)
+  RenamePathRequested(String)
+  MovePathRequested(String)
+  RevealPathRequested(String)
+  PromptChanged(String)
+  PromptAccept
+  PromptClose
+  PromptCreated(Bool, Result[String, String])
   TrashPathRequested(String)
   ClosePaneById(Int32)
   SplitRequested
@@ -618,6 +632,14 @@ pub(all) struct PaneDrag {
 pub(all) enum PrimaryModifier {
   Meta
   Control
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum PromptKind {
+  NewFile
+  NewFolder
+  RenamePath
+  MovePath
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)

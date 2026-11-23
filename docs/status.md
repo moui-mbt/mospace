@@ -331,3 +331,17 @@
 | 解析证据 | completed | `moon tree` exit 0，MoUI 族 11 行全部 0.9.0（`moui@0.9.0`、`moui_markdown@0.9.0`、`moui_richtext@0.9.0`、`moui_skia_renderer@0.9.0`、`moui_skia@0.9.0`、`moui_webview@0.9.0`），没有 0.8.x 残留、没有指向本地源码副本的路径依赖；完整树 `/home/chuang/.dsh/bot/workspace/mospace-b3-shots/moon-tree-0.9.0.txt` |
 | 门禁 | completed | `moon fmt --check` exit 0；11 个包 `moon check` 全部 exit 0、0 error；逐包 `moon test` **306/306**（app 154、domain 26、ai 10、filesystem 20、index 10、recovery 3、refactor 7、remote 4、terminal 42、workbench 30），与切依赖前的 0.8.0 基线一致，说明 0.9.0 的纯增量改动没有行为漂移 |
 | 双链回归 | completed | `app/wiki_link_wbtest.mbt` 7 条全过（opt-in、默认关闭、片段锚点、embed 与行内代码保持字面、palette 刷新保留、`[[notes/q\|队列]]` 增量编辑后 text/target 仍保留）；`moon test app -f "*wiki*"` 8/8（含 `navigation_wbtest` 的 `wiki link text uses a path target and readable alias`），`*embeds*` 1/1 |
+
+## 2026-11-24 B3 文件树键盘导航
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 键盘走查 | completed | 新增 `app/tree_nav.mbt`：`tree_items_from_rows` 把扁平可见行按缩进重建成嵌套 `TreeItem` 骨架，`tree_nav_step` 调 0.9.0 的 `@data.tree_navigation_target` 得到目标行；Up/Down 逐行、Home/End 到首末可见行，折叠子树不会被当成落点；光标锚点用「收到按键的那一行」而不是模型里的旧光标，Tab 焦点换行后不会错位 |
+| 折叠分支展开 | completed | 可见行重建看不到折叠目录的子行，MoUI 对 ArrowRight 返回 None；app 侧补一条规则：目标行是目录且未展开时给 `ExpandRow`，复用 `expand_tree_dir`（push `expanded` → `refresh_tree_rows` → `list_dir_effect`）|
+| 左右键语义 | completed | 展开目录 ArrowLeft 折叠（`CollapseRow`），文件或已折叠目录 ArrowLeft 退到父行（`FocusRow`）；ArrowRight 在展开目录上进第一子行、在折叠目录上展开 |
+| active / selected 分离 | completed | `AppModel` 新增 `tree_active`（键盘光标）与 `tree_focus_pending`（待落位行），`active_path()`（当前打开文档）不变；行底色：打开文档 `ui_accent_soft()`、键盘光标 `ui_hover()`，焦点环仍由 `FocusFrame` 按 `ctx.focused` 画。实机点 `docs` 再按两次 Down，光标停在 `index.md` 且编辑器仍开 `kbd-created.md`，再按 Enter 才切标签 |
+| 焦点落位 | completed | `focus_frame` / `action_control` 增加可选 `on_key`（返回 `Msg?`，未认领的键继续走 Enter/Space 回退和全局快捷键）；树行用 `TreeNavKey(path, event)` 上报。`app/program.mbt` 的事件观察者消费 `tree_focus_pending`：`AppRuntime::focus_key("tree:<path>")` 再 `scroll_to_key(..., alignment=Nearest)` |
+| 滚动跟随 | completed | 在 `docs/bulk/` 的 40 行里连按 30 次 Down，光标到 `item-30.md` 时侧栏自动滚到中段（滚动条可见）；Home 回 `docs` 并滚到顶，End 到 `notes` 并滚到底 |
+| 白盒测试 | completed | 新增 `app/tree_nav_wbtest.mbt` 7 条：可见行顺序走查（折叠子树不可落点）、Home/End、左折叠与退父、右展开与进子（含折叠目录回退）、未按下与无关键不移动、方向键只移光标不开文档、右箭头原地展开分支；全量 **313/313**（app 161，上一批 306 → +7）|
+| 截图 | completed | `/home/chuang/.dsh/bot/workspace/mospace-b3-shots/`：`01-tree-cursor.png`（光标 `auto-focus.md`、打开文档 `kbd-created.md`）、`02-cursor-separate-from-open.png`（光标第三行 `index.md`）、`03-enter-opens-row.png`（Enter 打开并切换标签）、`04-left-steps-out.png`、`05-left-collapses.png`、`06-right-expands.png`、`07-walk-scrolls.png`（30 步滚动）、`08-home-to-top.png`、`09-end-to-bottom.png`，均 1280×800 |
+| 待复核 | pending | 折叠目录尚未加载子项时 ArrowRight 靠 app 侧回退（MoUI 可见行重建看不到隐藏子行）；`tree_active` 在 Tab 焦点离开树后仍留浅色底（与 VSCode 的暗选中一致，是否要随焦点淡出待定）；0.9.0 的 `markdown_find_bar` 紧凑布局本轮未接 |

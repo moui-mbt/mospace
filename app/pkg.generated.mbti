@@ -187,6 +187,8 @@ pub(all) struct AppModel {
   mut tree_children : Map[String, Array[@filesystem.DirectoryEntry]]
   mut expanded : Array[String]
   mut tree_error : String
+  mut tree_active : String
+  mut tree_focus_pending : String
   mut search_query : String
   mut search_results : Array[@index.SearchHit]
   mut recent_paths : Array[String]
@@ -395,6 +397,7 @@ pub(all) enum Msg {
   DirLoaded(String, Result[Array[@filesystem.DirectoryEntry], String])
   ToggleDir(String)
   SelectFile(String)
+  TreeNavKey(String, @core.KeyboardEvent)
   FileLoaded(String, Result[@filesystem.LoadedFile, String])
   FileLoadTick
   DraftChanged(String, String)
@@ -748,6 +751,20 @@ pub(all) struct TerminalPaneState {
   mut sel_focus_col : Int32
 }
 pub fn TerminalPaneState::new() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TreeNavEffect {
+  FocusRow
+  ExpandRow
+  CollapseRow
+  ActivateRow
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TreeNavStep {
+  id : String
+  effect : TreeNavEffect
+}
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct TreeRow {

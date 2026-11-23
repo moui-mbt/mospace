@@ -749,6 +749,15 @@ pub(all) struct AppModel {
   mut tree_children : Map[String, Array[@filesystem.DirectoryEntry]]
   mut expanded : Array[String]
   mut tree_error : String
+  /// The tree row under the keyboard cursor. This is deliberately separate from
+  /// the open document: arrow keys walk the tree without opening anything, so
+  /// the row with the focus ring and the row painted as "currently open" can be
+  /// two different rows.
+  mut tree_active : String
+  /// Row waiting for a runtime focus move. The update loop cannot call
+  /// `AppRuntime::focus_key`; the event observer consumes this before the next
+  /// event is dispatched, the same way the prompt dialog focuses its field.
+  mut tree_focus_pending : String
   mut search_query : String
   mut search_results : Array[@index.SearchHit]
   mut recent_paths : Array[String]
@@ -966,6 +975,8 @@ pub fn AppModel::new(
     tree_children: Map([]),
     expanded: [],
     tree_error: "",
+    tree_active: "",
+    tree_focus_pending: "",
     search_query: "",
     search_results: [],
     recent_paths: [],

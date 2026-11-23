@@ -6,6 +6,8 @@ pub(all) enum Msg {
   DirLoaded(String, Result[Array[@filesystem.DirectoryEntry], String])
   ToggleDir(String)
   SelectFile(String)
+  /// One file-tree key press: the row that received it plus the raw event.
+  TreeNavKey(String, @core.KeyboardEvent)
   FileLoaded(String, Result[@filesystem.LoadedFile, String])
   /// One frame of chunked document loading; carries no payload because the
   /// active loads already live in the model keyed by path.
@@ -2382,17 +2384,56 @@ pub fn update(
       }
       (model, @moui.Effect::none())
     }
-    ToggleDir(path) =>
+    ToggleDir(path) => {
+      model.tree_active = path
       if model.expanded.contains(path) {
-        model.expanded = model.expanded.filter(item => item != path)
-        model.refresh_tree_rows()
+        collapse_tree_dir(model, path)
         (model, @moui.Effect::none())
       } else {
-        model.expanded.push(path)
-        model.refresh_tree_rows()
-        (model, list_dir_effect(model, path))
+        (model, expand_tree_dir(model, path))
       }
-    SelectFile(path) => (model, open_location(model, path, 0, true, services))
+    }
+    SelectFile(path) => {
+      model.tree_active = path
+      (model, open_location(model, path, 0, true, services))
+    }
+    /// One file-tree key press. The path is the row that received the key, which
+    /// is also the keyboard cursor at that moment; the walk is resolved against
+    /// the visible rows so a collapsed branch is never a landing spot.
+    TreeNavKey(path, event) => {
+      model.tree_active = path
+      match tree_nav_step(event, model.tree_rows, model.expanded, path) {
+        Some(target) => {
+          let effect = match target.effect {
+            FocusRow => @moui.Effect::none()
+            ExpandRow => expand_tree_dir(model, target.id)
+            CollapseRow => {
+              collapse_tree_dir(model, target.id)
+              @moui.Effect::none()
+            }
+            ActivateRow =>
+              match tree_row_by_path(model.tree_rows, target.id) {
+                Some(row) =>
+                  if row.is_dir {
+                    if model.expanded.contains(row.path) {
+                      collapse_tree_dir(model, row.path)
+                      @moui.Effect::none()
+                    } else {
+                      expand_tree_dir(model, row.path)
+                    }
+                  } else {
+                    open_location(model, row.path, 0, true, services)
+                  }
+                None => @moui.Effect::none()
+              }
+          }
+          model.tree_active = target.id
+          model.tree_focus_pending = target.id
+          (model, effect)
+        }
+        None => (model, @moui.Effect::none())
+      }
+    }
     FileLoaded(path, result) => {
       // A worker completion supersedes any chunked read for the same path.
       model.file_loads.remove(path)

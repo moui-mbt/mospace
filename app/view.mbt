@@ -127,7 +127,10 @@ fn tree_row_view(
     height=26.0,
     background=if active {
       ui_accent_soft()
-    } else if model.hover_key == key {
+    } else if model.tree_active == row.path || model.hover_key == key {
+      // The keyboard cursor keeps a dim background where it was left, the way
+      // VSCode's explorer does: the open document keeps its accent fill, and
+      // the cursor row is a separate, lighter mark.
       ui_hover()
     } else {
       ui_surface()
@@ -144,6 +147,7 @@ fn tree_row_view(
     selected=Some(active),
     expanded=if row.is_dir { Some(open) } else { None },
     radius=5.0,
+    on_key=Some(event => tree_nav_message(row.path, event)),
   )
   view
   .on_secondary_tap(ContextMenuOpened(ContextFile(row.path, row.is_dir)))

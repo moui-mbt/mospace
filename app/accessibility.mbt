@@ -11,6 +11,10 @@ priv struct FocusFrame {
   message : Msg
   radius : Double
   key : String
+  /// Keys the wrapped control handles itself before the Enter/Space fallback.
+  /// A tree row returns `None` for every key it does not own, so typing and
+  /// global shortcuts still fall through to the runtime.
+  key_handler : ((@core.KeyboardEvent) -> Msg?)?
 }
 
 ///|
@@ -102,20 +106,31 @@ fn focus_frame(
   message : Msg,
   key~ : String,
   radius~ : Double = 6.0,
+  on_key~ : ((@core.KeyboardEvent) -> Msg?)? = None,
 ) -> @core.View[Msg] {
   let visual = child.focusable(focusable=false)
   @core.View::from_node(
-    FocusFrame::{ message, radius, key, },
+    FocusFrame::{ message, radius, key, key_handler: on_key, },
     children=_node => [visual],
     event=(node, ctx) => {
       match ctx.event {
         @core.Keyboard(event) =>
-          if ctx.focused &&
-            event.pressed &&
-            (event.key == "Enter" || event.key == " ") {
-            @core.ViewEventResult::message(node.message)
-          } else {
+          if !ctx.focused || !event.pressed {
             @core.ViewEventResult::ignored()
+          } else {
+            let handled = match node.key_handler {
+              Some(handler) => handler(event)
+              None => None
+            }
+            match handled {
+              Some(message) => @core.ViewEventResult::message(message)
+              None =>
+                if event.key == "Enter" || event.key == " " {
+                  @core.ViewEventResult::message(node.message)
+                } else {
+                  @core.ViewEventResult::ignored()
+                }
+            }
           }
         _ => @core.ViewEventResult::ignored()
       }
@@ -138,11 +153,12 @@ fn action_control(
   expanded~ : Bool? = None,
   radius~ : Double = 6.0,
   disabled~ : Bool = false,
+  on_key~ : ((@core.KeyboardEvent) -> Msg?)? = None,
 ) -> @core.View[Msg] {
   // Pointer activation must be transparent: `on_tap` would add its own
   // focusable Button element, duplicating this control's focus stop.
   let visual = child.on_tap_with_frame((_, _) => message).hide_semantics()
-  let framed = focus_frame(visual, message, key~, radius~)
+  let framed = focus_frame(visual, message, key~, radius~, on_key~)
   let view = framed.semantics_role(role).accessibility_label(label)
   let view = match selected {
     Some(value) => view.semantics_selected(selected=value)

@@ -148,6 +148,18 @@ pub fn program(
       model.terminal_focus_pending = false
       model.terminal_focus_pane = -1
     }
+    if model.tree_focus_pending != "" {
+      // The keyboard cursor moved: put the real focus on that row and keep it
+      // inside the sidebar viewport, so arrow-walking never scrolls rows out of
+      // sight. `Nearest` is deliberate — a one-row step should not re-center
+      // the whole tree.
+      let key = "tree:" + model.tree_focus_pending
+      ignore(runtime.focus_key(key))
+      ignore(
+        runtime.scroll_to_key(key, alignment=@core.ScrollAlignment::Nearest),
+      )
+      model.tree_focus_pending = ""
+    }
   })
   runtime
 }

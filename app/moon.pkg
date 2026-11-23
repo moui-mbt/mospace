@@ -12,6 +12,7 @@ import {
   "wzzc-dev/moui",
   "wzzc-dev/moui/runtime",
   "wzzc-dev/moui/views",
+  "wzzc-dev/moui/views/data",
   "wzzc-dev/moui/views/style",
   "wzzc-dev/moui/core",
   "wzzc-dev/moui_richtext",

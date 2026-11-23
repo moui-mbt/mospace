@@ -59,6 +59,18 @@ pub fn InspectorTab::label(self : InspectorTab) -> String {
 }
 
 ///|
+pub fn InspectorTab::display_label(
+  self : InspectorTab,
+  language : @domain.Language,
+) -> String {
+  match self {
+    Outline => tr(language, "大纲", "Outline")
+    Links => tr(language, "链接", "Links")
+    Trash => tr(language, "回收站", "Trash")
+  }
+}
+
+///|
 /// Draggable chrome edges. `ResizeNone` means no active resize.
 #derive(Eq, Debug, ToJson)
 pub(all) enum ResizeTarget {
@@ -92,9 +104,40 @@ pub fn FileViewMode::label(self : FileViewMode) -> String {
 }
 
 ///|
+pub fn FileViewMode::display_label(
+  self : FileViewMode,
+  language : @domain.Language,
+) -> String {
+  match self {
+    List => tr(language, "列表", "List")
+    Grid => tr(language, "图标", "Grid")
+  }
+}
+
+///|
 pub fn sort_directory_entries(
   entries : Array[@filesystem.DirectoryEntry],
 ) -> Array[@filesystem.DirectoryEntry] {
+  let sorted = entries.copy()
+  sorted.sort_by((a, b) => {
+    if a.is_dir != b.is_dir {
+      if a.is_dir {
+        -1
+      } else {
+        1
+      }
+    } else {
+      @domain.compare_text(a.name.to_lower(), b.name.to_lower())
+    }
+  })
+  sorted
+}
+
+///|
+/// Remote tree rows: folders first, then files, names case-insensitively.
+pub fn sort_remote_entries(
+  entries : Array[@remote.Entry],
+) -> Array[@remote.Entry] {
   let sorted = entries.copy()
   sorted.sort_by((a, b) => {
     if a.is_dir != b.is_dir {
@@ -132,6 +175,18 @@ pub fn SidebarTab::label(self : SidebarTab) -> String {
 }
 
 ///|
+pub fn SidebarTab::display_label(
+  self : SidebarTab,
+  language : @domain.Language,
+) -> String {
+  match self {
+    Files => tr(language, "文件", "Files")
+    Tags => tr(language, "标签", "Tags")
+    Remote => tr(language, "远程", "Remote")
+  }
+}
+
+///|
 /// One overlay serves the keyboard-first navigation modes plus the layout
 /// gallery, which applies a whole pane arrangement in one step.
 #derive(Eq, Debug, ToJson)
@@ -153,12 +208,35 @@ pub fn PaletteMode::label(self : PaletteMode) -> String {
 }
 
 ///|
-pub fn PaletteMode::placeholder(self : PaletteMode) -> String {
+pub fn PaletteMode::display_label(
+  self : PaletteMode,
+  language : @domain.Language,
+) -> String {
   match self {
-    Files => "输入文件名或路径…"
-    Commands => "输入命令名称…"
-    Search => "搜索笔记、代码与标签…"
-    Layout => "选择布局，或输入「终端」「四格」…"
+    Files => tr(language, "文件", "Files")
+    Commands => tr(language, "命令", "Commands")
+    Search => tr(language, "搜索", "Search")
+    Layout => tr(language, "布局", "Layout")
+  }
+}
+
+///|
+pub fn PaletteMode::placeholder(
+  self : PaletteMode,
+  language : @domain.Language,
+) -> String {
+  match self {
+    Files =>
+      tr(language, "输入文件名或路径…", "Type a file name or path…")
+    Commands => tr(language, "输入命令名称…", "Type a command name…")
+    Search =>
+      tr(
+        language, "搜索笔记、代码与标签…", "Search notes, code and tags…",
+      )
+    Layout =>
+      tr(
+        language, "选择布局，或输入「终端」「四格」…", "Choose a layout, or type terminal / grid…",
+      )
   }
 }
 
@@ -233,6 +311,24 @@ pub fn SettingsSection::label(self : SettingsSection) -> String {
     ShortcutSettings => "快捷键"
     WorkspaceSettings => "工作空间"
     AboutSettings => "关于"
+  }
+}
+
+///|
+pub fn SettingsSection::display_label(
+  self : SettingsSection,
+  language : @domain.Language,
+) -> String {
+  match self {
+    GeneralSettings => tr(language, "通用", "General")
+    AppearanceSettings => tr(language, "外观", "Appearance")
+    ReadingSettings => tr(language, "阅读", "Reading")
+    TerminalSettings => tr(language, "终端", "Terminal")
+    RemoteSettings => tr(language, "远程", "Remote")
+    AiSettings => "AI"
+    ShortcutSettings => tr(language, "快捷键", "Shortcuts")
+    WorkspaceSettings => tr(language, "工作空间", "Workspace")
+    AboutSettings => tr(language, "关于", "About")
   }
 }
 
@@ -559,6 +655,22 @@ pub fn TerminalPaneState::new() -> TerminalPaneState {
 }
 
 ///|
+/// One document reading in chunks across frames. Large files and read-only
+/// previews fill `chunks` a bounded window at a time so the editor can show a
+/// percentage instead of freezing while a whole file is pulled into memory.
+struct FileLoad {
+  path : String
+  /// Bytes this load intends to read. For a large-file preview this is the
+  /// preview cap, not the full file size.
+  goal : Int64
+  /// Full on-disk size, shown in the preview banner and warning toast.
+  full_size : Int64
+  mut loaded : Int64
+  preview : Bool
+  chunks : Array[Bytes]
+}
+
+///|
 /// The complete application state. All content lives in `store`; the index is
 /// a rebuildable projection and never owns the only copy of a document.
 pub(all) struct AppModel {
@@ -588,11 +700,22 @@ pub(all) struct AppModel {
   mut hovered_resize : ResizeTarget
   mut hover_key : String
   mut pending_location : @workbench.Location?
+  /// In-flight chunked reads keyed by path. Layout restore can legitimately
+  /// load several documents at once, so this is a map rather than one slot.
+  mut file_loads : Map[String, FileLoad]
   mut note_source_mode : Bool
   mut code_query : String
   mut code_scroll : Double
+  /// Height of the editable code viewport, sampled by the caret tracker so
+  /// arrow keys and typing keep the caret inside the visible band.
+  mut code_viewport_height : Double
   mut code_sel_start : Int32
   mut code_sel_end : Int32
+  /// Caret offset and its source path. The status bar shows line:column only
+  /// when the caret belongs to the active file, so switching tabs cannot leave
+  /// a stale position from the previous document on screen.
+  mut code_caret : Int32
+  mut code_caret_path : String
   /// Matching-line count and 1-based position for the current code find, so
   /// the viewer toolbar can show progress without rescanning the draft.
   mut code_find_count : Int32
@@ -609,6 +732,11 @@ pub(all) struct AppModel {
   mut note_scroll_id : Int32
   mut status : String
   mut status_error : Bool
+  /// Status feedback is a transient notification, not a permanent sentence in
+  /// the status bar. `status_expires_at` is a Unix-millisecond deadline; the
+  /// timer subscription samples it while the toast is visible.
+  mut status_toast_active : Bool
+  mut status_expires_at : UInt64
   mut ai : AiPanelState
   mut provider : @ai.ProviderConfig
   mut queue : @aqueue.Queue[Job]
@@ -619,14 +747,34 @@ pub(all) struct AppModel {
   mut trash_entries : Array[@filesystem.TrashEntry]
   mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
+  /// Whether layout changes are written back to the workspace settings. The
+  /// first window owns the persisted desktop layout; additional windows have
+  /// independent arrangements that must not overwrite it.
+  mut persist_layout : Bool
+  /// Platform focus probe. Native multi-window hosts install this so a timer
+  /// tick can follow the key window and point the global menu bar at that
+  /// window's runtime. Tests and single-window hosts leave it unset.
+  mut window_focus_probe : (() -> Int32)?
+  /// Receives the key window's session id when it changes. The platform entry
+  /// point rebinds native menu actions to that window's runtime.
+  mut window_focus_handler : ((Int32) -> Unit)?
   /// Application preferences loaded from the platform settings store.
   mut settings : @domain.AppSettings
+  /// Latest host appearance, sampled through the appearance service. The
+  /// system preference resolves against this value, so a saved "follow
+  /// system" choice survives an OS appearance switch without rewriting the
+  /// preference itself.
+  mut system_dark : Bool
   /// In-progress accent text. Kept separate from the applied accent so a
   /// half-typed hex value never repaints the whole workspace, and an invalid
   /// draft stays visible in the field instead of snapping back.
   mut accent_draft : String
   mut settings_open : Bool
   mut settings_section : SettingsSection
+  /// The host accelerator (Meta on macOS, Control elsewhere). Language
+  /// changes rebuild the native menu labels without restarting, so the menu
+  /// builder needs the same modifier mapping the runtime shortcuts use.
+  mut primary_modifier : PrimaryModifier
   /// Workspace policy loaded from `.mospace/workspace.json`.
   mut workspace_config : @domain.WorkspaceConfig
   /// Transient distraction-free view. Not persisted: leaving the desktop
@@ -674,19 +822,47 @@ pub(all) struct AppModel {
   /// Remote folder browser, rendered as the sidebar's third page. Every `ssh`
   /// job runs through the worker queue.
   mut remote_host : String
+  /// Host the loaded tree belongs to. A different host discards the tree so
+  /// stale directories never appear under a new connection.
+  mut remote_root_host : String
+  /// Directory currently focused in the tree, shown in the breadcrumb and
+  /// kept across refresh.
   mut remote_path : String
-  mut remote_entries : Array[@remote.Entry]
+  /// Children per directory path. The root is `"."` (the login directory);
+  /// subdirectories key their entries by the path returned in the listing.
+  mut remote_children : Map[String, Array[@remote.Entry]]
+  /// Directories expanded in the tree. Cached children stay in
+  /// `remote_children`, so re-expanding is instant after a refresh.
+  mut remote_expanded : Map[String, Bool]
+  /// Directories with an in-flight `ssh ls`. Refresh loads the root, every
+  /// expanded directory and the current path, so a slow subtree never blocks
+  /// the rest of the tree.
+  mut remote_loading_dirs : Map[String, Bool]
   mut remote_loading : Bool
   mut remote_error : String
   mut remote_file_path : String
   mut remote_file_text : String
-  /// Store paths (`ssh://host/path`) opened from the remote browser. They stay
-  /// read-only previews and are kept out of the persisted layout.
+  /// Store paths (`ssh://host/path`) opened from the remote browser. They are
+  /// kept out of the persisted layout.
   mut remote_docs : Array[String]
+  /// Real remote path and host for each `ssh://` store path. The synthetic
+  /// store key prefixes a leading slash, which would turn a home-relative
+  /// remote path into an absolute one; keeping the original path here lets a
+  /// save write back to exactly the file that was opened.
+  mut remote_doc_paths : Map[String, String]
+  mut remote_doc_hosts : Map[String, String]
+  /// Store path whose save found a newer remote revision. The warning is
+  /// armed here so the next save on the same tab overwrites deliberately
+  /// instead of silently clobbering the external change.
+  mut remote_conflict : String
 }
 
 ///|
-pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
+pub fn AppModel::new(
+  root : String,
+  queue : @aqueue.Queue[Job],
+  persist_layout~ : Bool = true,
+) -> AppModel {
   {
     root,
     store: @workbench.DocumentStore::new(),
@@ -714,11 +890,15 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     hovered_resize: ResizeTarget::ResizeNone,
     hover_key: "",
     pending_location: None,
+    file_loads: Map([]),
     note_source_mode: false,
     code_query: "",
     code_scroll: 0.0,
+    code_viewport_height: 400.0,
     code_sel_start: -1,
     code_sel_end: -1,
+    code_caret: 0,
+    code_caret_path: "",
     code_find_count: 0,
     code_find_index: 0,
     note_sel_start: -1,
@@ -733,6 +913,8 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     note_scroll_id: 0,
     status: "打开目录后即可开始阅读与记录。",
     status_error: false,
+    status_toast_active: false,
+    status_expires_at: 0UL,
     ai: AiPanelState::new(),
     provider: {
       endpoint: "",
@@ -749,10 +931,15 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     trash_entries: [],
     trash_confirm_empty: false,
     layout_loaded: false,
+    persist_layout,
+    window_focus_probe: None,
+    window_focus_handler: None,
     settings: @domain.AppSettings::default(),
+    system_dark: false,
     accent_draft: @domain.ThemePrefs::default().accent,
     settings_open: false,
     settings_section: GeneralSettings,
+    primary_modifier: PrimaryModifier::Control,
     workspace_config: @domain.WorkspaceConfig::default(),
     focus_mode: false,
     terminal_open: false,
@@ -770,13 +957,19 @@ pub fn AppModel::new(root : String, queue : @aqueue.Queue[Job]) -> AppModel {
     terminal_focus_pending: false,
     terminal_focus_pane: -1,
     remote_host: "",
+    remote_root_host: "",
     remote_path: "",
-    remote_entries: [],
+    remote_children: Map([]),
+    remote_expanded: Map([]),
+    remote_loading_dirs: Map([]),
     remote_loading: false,
     remote_error: "",
     remote_file_path: "",
     remote_file_text: "",
     remote_docs: [],
+    remote_doc_paths: Map([]),
+    remote_doc_hosts: Map([]),
+    remote_conflict: "",
   }
 }
 
@@ -857,6 +1050,26 @@ pub fn remote_store_path(host : String, path : String) -> String {
 ///|
 pub fn is_remote_path(path : String) -> Bool {
   path.has_prefix("ssh://")
+}
+
+///|
+/// The `host:path` label shown for a remote document. The browser starts at
+/// the login directory, so a leading `./` is noise in the header.
+pub fn remote_display_path(host : String, path : String) -> String {
+  let cleaned = if path == "." {
+    ""
+  } else if path.has_prefix("./") {
+    path[2:].to_owned()
+  } else {
+    path
+  }
+  if host == "" {
+    cleaned
+  } else if cleaned == "" {
+    host + ":."
+  } else {
+    host + ":" + cleaned
+  }
 }
 
 ///|
@@ -966,6 +1179,17 @@ pub fn AppModel::active_document(self : AppModel) -> @workbench.OpenDocument? {
 }
 
 ///|
+/// How long a normal action acknowledgement stays on screen. Errors get longer
+/// because they carry a next step the reader has to parse.
+fn status_toast_timeout(error : Bool) -> UInt64 {
+  if error {
+    6500UL
+  } else {
+    3800UL
+  }
+}
+
+///|
 pub fn AppModel::set_status(
   self : AppModel,
   message : String,
@@ -973,6 +1197,8 @@ pub fn AppModel::set_status(
 ) -> Unit {
   self.status = message
   self.status_error = error
+  self.status_toast_active = true
+  self.status_expires_at = @env.now() + status_toast_timeout(error)
 }
 
 ///|
@@ -1003,6 +1229,31 @@ fn append_tree_rows(
         None => ()
       }
     }
+  }
+}
+
+///|
+/// Workspace text ceiling, used before reading or indexing a file. A damaged
+/// or zero setting falls back to the default rather than disabling the guard.
+fn AppModel::text_ceiling(self : AppModel) -> Int64 {
+  if self.workspace_config.max_text_bytes > 0L {
+    self.workspace_config.max_text_bytes
+  } else {
+    @domain.WorkspaceConfig::default().max_text_bytes
+  }
+}
+
+///|
+/// Progress snapshot for tests and diagnostics: loaded, goal, full size,
+/// preview flag. The loader owns the mutable record so callers cannot mutate
+/// it while the timer is advancing.
+pub fn AppModel::file_load_state(
+  self : AppModel,
+  path : String,
+) -> (Int64, Int64, Int64, Bool)? {
+  match self.file_loads.get(path) {
+    Some(load) => Some((load.loaded, load.goal, load.full_size, load.preview))
+    None => None
   }
 }
 
@@ -1040,6 +1291,17 @@ pub fn AppModel::index_workspace(self : AppModel) -> Unit {
             }
           }
         } else {
+          let size = @filesystem.file_size_sync(self.root, entry.path) catch {
+            _ => continue
+          }
+          if size > self.text_ceiling() {
+            // Oversized files are still discoverable by name in quick open,
+            // but their content never enters the search index.
+            self.index.upsert(
+              @index.extract_plain(entry.path, "", @domain.Revision::zero()),
+            )
+            continue
+          }
           let loaded = @filesystem.load_text_file_sync(self.root, entry.path) catch {
             _ => continue
           }

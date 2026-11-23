@@ -128,25 +128,26 @@ fn palette_mode_shortcut(mode : PaletteMode) -> String {
 }
 
 ///|
-fn palette_kind_label(path : String) -> String {
+fn palette_kind_label(path : String, language : @domain.Language) -> String {
   match @domain.classify_path(path) {
-    @domain.Markdown => "笔记"
-    @domain.Code => "代码"
-    @domain.Image => "图片"
-    _ => "文件"
+    @domain.Markdown => tr(language, "笔记", "Note")
+    @domain.Code => tr(language, "代码", "Code")
+    @domain.Image => tr(language, "图片", "Image")
+    _ => tr(language, "文件", "File")
   }
 }
 
 ///|
-/// One glyph per command group keeps the command list scannable without icons.
-fn palette_group_glyph(group : String) -> String {
+/// One Lucide glyph per command group keeps the command list scannable and
+/// shares the same icon vocabulary as the file tree and tabs.
+fn palette_group_icon(group : String) -> String {
   match group {
-    "导航" => "→"
-    "文件" => "¶"
-    "视图" => "▤"
-    "编辑" => "✎"
-    "AI" => "✧"
-    _ => "·"
+    "导航" => "compass"
+    "文件" => "file-text"
+    "视图" => "panel-left"
+    "编辑" => "pencil"
+    "AI" => "zap"
+    _ => "more-horizontal"
   }
 }
 
@@ -187,6 +188,7 @@ fn palette_row(
   hovered : Bool,
   height : Double,
   content : @core.View[Msg],
+  label~ : String,
 ) -> @core.View[Msg] {
   let key = "palette:" + index.to_string()
   let bar = @views.container(
@@ -197,7 +199,7 @@ fn palette_row(
     corner_radius=1.0,
     padding=0.0,
   )
-  @views.container(
+  let base = @views.container(
     @views.row(
       [bar, @views.padding_xy(content, horizontal=9.0, vertical=5.0)],
       spacing=6.0,
@@ -215,8 +217,14 @@ fn palette_row(
     corner_radius=6.0,
     padding=0.0,
   )
-  .on_tap(PaletteActivateIndex(index))
-  .on_hover(inside => RowHover(key, inside))
+  action_control(
+    base,
+    PaletteActivateIndex(index),
+    label,
+    key~,
+    selected=Some(selected),
+    radius=6.0,
+  ).on_hover(inside => RowHover(key, inside))
 }
 
 ///|
@@ -252,6 +260,7 @@ fn palette_hit_row(
   selected : Bool,
   hovered : Bool,
   search_mode~ : Bool,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
   // Two notes that share a heading are indistinguishable by title alone, so
   // search rows trade the kind column for the file name plus line.
@@ -267,7 +276,7 @@ fn palette_hit_row(
     .foreground(ui_faint())
   } else {
     @views.text(
-      palette_kind_label(hit.path),
+      palette_kind_label(hit.path, language),
       role=Caption,
       width=40.0,
       height=18.0,
@@ -278,15 +287,22 @@ fn palette_hit_row(
   }
   let title_line = @views.row(
     [
-      @views.text(
-        path_glyph(hit.path),
-        role=Caption,
+      @views.container(
+        app_icon(
+          path_icon(hit.path),
+          12.0,
+          if selected {
+            ui_accent()
+          } else {
+            ui_faint()
+          },
+          hit.path,
+        ),
         width=18.0,
         height=18.0,
-        align=TextCenter,
-      )
-      .font(mono_font(11.0))
-      .foreground(if selected { ui_accent() } else { ui_faint() }),
+        background=ui_transparent(),
+        padding=0.0,
+      ),
       @views.text(
         fit_text(
           hit.title,
@@ -363,6 +379,16 @@ fn palette_hit_row(
     hovered,
     palette_row_height(if search_mode { Search } else { Files }),
     content,
+    label=hit.title +
+      tr(language, "，", ", ") +
+      hit.path +
+      (if hit.line > 0 {
+        tr(language, "，第 ", ", line ") +
+        hit.line.to_string() +
+        tr(language, " 行", "")
+      } else {
+        ""
+      }),
   )
 }
 
@@ -372,39 +398,37 @@ fn palette_command_row(
   index : Int32,
   selected : Bool,
   hovered : Bool,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
   let shortcut = match command.shortcut {
     Some(spec) => spec.display()
     None => ""
   }
+  let label = command_display_label(command, language)
+  let group = command_display_group(command, language)
   let content = @views.row(
     [
-      @views.text(
-        palette_group_glyph(command.group),
-        role=Caption,
+      @views.container(
+        app_icon(
+          palette_group_icon(command.group),
+          12.0,
+          if selected {
+            ui_accent()
+          } else {
+            ui_faint()
+          },
+          group,
+        ),
         width=18.0,
         height=18.0,
-        align=TextCenter,
-      )
-      .font(mono_font(11.0))
-      .foreground(if selected { ui_accent() } else { ui_faint() }),
-      @views.text(
-        command.label,
-        role=Body,
-        width=372.0,
-        height=20.0,
-        align=TextStart,
-      )
+        background=ui_transparent(),
+        padding=0.0,
+      ),
+      @views.text(label, role=Body, width=356.0, height=20.0, align=TextStart)
       .font(ui_font(13.0))
       .foreground(ui_text()),
       @views.spacer(min_length=8.0, weight=1.0),
-      @views.text(
-        command.group,
-        role=Caption,
-        width=52.0,
-        height=18.0,
-        align=TextEnd,
-      )
+      @views.text(group, role=Caption, width=64.0, height=18.0, align=TextEnd)
       .font(ui_font(10.5))
       .foreground(ui_muted()),
       @views.text(
@@ -420,7 +444,21 @@ fn palette_command_row(
     spacing=8.0,
     align=Center,
   )
-  palette_row(index, selected, hovered, 38.0, content)
+  palette_row(
+    index,
+    selected,
+    hovered,
+    38.0,
+    content,
+    label=label +
+      tr(language, "，", ", ") +
+      group +
+      (if shortcut == "" {
+        ""
+      } else {
+        tr(language, "，快捷键 ", ", shortcut ") + shortcut
+      }),
+  )
 }
 
 ///|
@@ -524,14 +562,17 @@ fn palette_layout_row(
   index : Int32,
   selected : Bool,
   hovered : Bool,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
+  let title = preset.display_label(language)
+  let detail = preset.display_description(language)
   let content = @views.row(
     [
       layout_preview(preset),
       @views.column(
         [
           @views.text(
-            preset.label(),
+            title,
             role=Body,
             width=420.0,
             height=18.0,
@@ -540,7 +581,7 @@ fn palette_layout_row(
           .font(ui_font(13.0))
           .foreground(ui_text()),
           @views.text(
-            preset.description(),
+            detail,
             role=Caption,
             width=460.0,
             height=16.0,
@@ -554,9 +595,9 @@ fn palette_layout_row(
       ),
       @views.spacer(min_length=8.0, weight=1.0),
       @views.text(
-        "应用",
+        tr(language, "应用", "Apply"),
         role=Caption,
-        width=32.0,
+        width=40.0,
         height=18.0,
         align=TextEnd,
       )
@@ -572,6 +613,7 @@ fn palette_layout_row(
     hovered,
     palette_row_height(PaletteMode::Layout),
     content,
+    label=title + tr(language, "，", ", ") + detail,
   )
 }
 
@@ -596,15 +638,11 @@ fn palette_tab(
   width : Double,
   active : Bool,
   hovered : Bool,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
-  @views.container(
-    @views.text(
-      mode.label(),
-      role=Caption,
-      width~,
-      height=20.0,
-      align=TextCenter,
-    )
+  let title = mode.display_label(language)
+  let base = @views.container(
+    @views.text(title, role=Caption, width~, height=20.0, align=TextCenter)
     .font(ui_font(11.5))
     .foreground(if active { ui_accent() } else { ui_muted() }),
     width~,
@@ -629,8 +667,15 @@ fn palette_tab(
     },
     padding=0.0,
   )
-  .on_tap(PaletteModeChanged(mode))
-  .on_hover(inside => RowHover(palette_tab_key(mode), inside))
+  action_control(
+    base,
+    PaletteModeChanged(mode),
+    title,
+    key=palette_tab_key(mode),
+    role=@core.SemanticsRole::Tab,
+    selected=Some(active),
+    radius=5.0,
+  ).on_hover(inside => RowHover(palette_tab_key(mode), inside))
 }
 
 ///|
@@ -644,24 +689,28 @@ fn palette_tabs(model : AppModel) -> @core.View[Msg] {
           70.0,
           active is Files,
           palette_tab_hovered(model, PaletteMode::Files),
+          language=model.settings.language,
         ),
         palette_tab(
           PaletteMode::Commands,
           70.0,
           active is Commands,
           palette_tab_hovered(model, PaletteMode::Commands),
+          language=model.settings.language,
         ),
         palette_tab(
           PaletteMode::Search,
           70.0,
           active is Search,
           palette_tab_hovered(model, PaletteMode::Search),
+          language=model.settings.language,
         ),
         palette_tab(
           PaletteMode::Layout,
           70.0,
           active is Layout,
           palette_tab_hovered(model, PaletteMode::Layout),
+          language=model.settings.language,
         ),
       ],
       spacing=2.0,
@@ -740,7 +789,10 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
       if hits.length() == 0 {
         rows.push(
           palette_empty_row(
-            "没有匹配的文件", "换个关键词，或用 path: 前缀限定目录。",
+            trm(model, "没有匹配的文件", "No matching files"),
+            trm(
+              model, "换个关键词，或用 path: 前缀限定目录。", "Try another keyword, or narrow the folder with the path: prefix.",
+            ),
             "⌕",
           ),
         )
@@ -755,6 +807,7 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
               index == model.palette_index,
               model.hover_key == "palette:" + index.to_string(),
               search_mode=false,
+              language=model.settings.language,
             ),
           )
         }
@@ -765,7 +818,10 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
       if commands.length() == 0 {
         rows.push(
           palette_empty_row(
-            "没有匹配的命令", "试试「标签」「分栏」「AI」等关键词。",
+            trm(model, "没有匹配的命令", "No matching commands"),
+            trm(
+              model, "试试「标签」「分栏」「AI」等关键词。", "Try keywords like “tabs”, “split” or “AI”.",
+            ),
             "⌘",
           ),
         )
@@ -779,6 +835,7 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
               index,
               index == model.palette_index,
               model.hover_key == "palette:" + index.to_string(),
+              language=model.settings.language,
             ),
           )
         }
@@ -789,14 +846,21 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
       if model.palette_query.trim() == "" {
         rows.push(
           palette_empty_row(
-            "搜索整个工作空间", "支持 path:、tag:、type: 过滤，例：tag:设计 type:md",
+            trm(model, "搜索整个工作空间", "Search the whole workspace"),
+            trm(
+              model, "支持 path:、tag:、type: 过滤，例：tag:设计 type:md",
+              "Supports path:, tag: and type: filters, e.g. tag:design type:md",
+            ),
             "⌕",
           ),
         )
       } else if hits.length() == 0 {
         rows.push(
           palette_empty_row(
-            "没有匹配结果", "试试更短的关键词，或切到文件模式。",
+            trm(model, "没有匹配结果", "No matching results"),
+            trm(
+              model, "试试更短的关键词，或切到文件模式。", "Try a shorter query, or switch to the Files tab.",
+            ),
             "⌕",
           ),
         )
@@ -811,6 +875,7 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
               index == model.palette_index,
               model.hover_key == "palette:" + index.to_string(),
               search_mode=true,
+              language=model.settings.language,
             ),
           )
         }
@@ -821,7 +886,11 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
       if presets.length() == 0 {
         rows.push(
           palette_empty_row(
-            "没有匹配的布局", "试试「分栏」「四格」「终端」等关键词。",
+            trm(model, "没有匹配的布局", "No matching layouts"),
+            trm(
+              model, "试试「分栏」「四格」「终端」等关键词。",
+              "Try keywords like “split”, “grid” or “terminal”.",
+            ),
             "▦",
           ),
         )
@@ -835,6 +904,7 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
               index,
               index == model.palette_index,
               model.hover_key == "palette:" + index.to_string(),
+              language=model.settings.language,
             ),
           )
         }
@@ -853,7 +923,7 @@ fn palette_hint(
   @views.row(
     [
       keycap(keys, key_width),
-      @views.text(label, role=Caption, width=26.0, height=18.0, align=TextStart)
+      @views.text(label, role=Caption, width=38.0, height=18.0, align=TextStart)
       .font(ui_font(10.5))
       .foreground(ui_faint()),
     ],
@@ -874,6 +944,31 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
     spacing=6.0,
     align=Center,
   )
+  let clear_button = if model.palette_query == "" {
+    @views.empty()
+  } else {
+    action_control(
+      @views.container(
+        @views.text(
+          "×",
+          role=Caption,
+          width=16.0,
+          height=18.0,
+          align=TextCenter,
+        )
+        .font(ui_font(12.0))
+        .foreground(ui_faint()),
+        width=18.0,
+        height=20.0,
+        background=ui_transparent(),
+        padding=1.0,
+      ),
+      PaletteQueryChanged(""),
+      trm(model, "清空搜索", "Clear search"),
+      key="palette:clear",
+      radius=5.0,
+    )
+  }
   let input = @views.container(
     @views.padding_xy(
       @views.row(
@@ -891,25 +986,14 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
             model.palette_query,
             on_input=query => PaletteQueryChanged(query),
             on_submit=Some(PaletteRunSelected),
-            placeholder=model.palette_mode.placeholder(),
+            placeholder=model.palette_mode.placeholder(model.settings.language),
             style=palette_text_style(),
             width=544.0,
             height=34.0,
+          ).accessibility_label(
+            trm(model, "命令面板搜索", "Command palette search"),
           ),
-          @views.text(
-            if model.palette_query == "" {
-              ""
-            } else {
-              "×"
-            },
-            role=Caption,
-            width=16.0,
-            height=18.0,
-            align=TextCenter,
-          )
-          .font(ui_font(12.0))
-          .foreground(ui_faint())
-          .on_tap(PaletteQueryChanged("")),
+          clear_button,
         ],
         spacing=6.0,
         align=Center,
@@ -945,7 +1029,11 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
     height=palette_list_height(model),
   )
   let position = if count > 0 {
-    "第 " + (model.palette_index + 1).min(count).to_string() + " 项"
+    let current = (model.palette_index + 1).min(count)
+    match model.settings.language {
+      @domain.Zh => "第 " + current.to_string() + " 项"
+      @domain.En => current.to_string() + " of " + count.to_string()
+    }
   } else {
     ""
   }
@@ -953,9 +1041,9 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
     [
       count_pill(count.to_string(), count > 0),
       @views.text(
-        "项结果",
+        trm(model, "项结果", "results"),
         role=Caption,
-        width=44.0,
+        width=52.0,
         height=18.0,
         align=TextStart,
       )
@@ -971,17 +1059,17 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
       )
       .font(ui_font(10.5))
       .foreground(ui_muted()),
-      palette_hint("↑↓", 24.0, "选择"),
+      palette_hint("↑↓", 24.0, trm(model, "选择", "Select")),
       palette_hint(
         "↵",
         20.0,
         if model.palette_mode is Layout {
-          "应用"
+          trm(model, "应用", "Apply")
         } else {
-          "打开"
+          trm(model, "打开", "Open")
         },
       ),
-      palette_hint("esc", 28.0, "关闭"),
+      palette_hint("esc", 28.0, trm(model, "关闭", "Close")),
     ],
     spacing=6.0,
     align=Center,
@@ -999,7 +1087,7 @@ pub fn palette_view(model : AppModel) -> @core.View[Msg] {
       @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
     ),
     padding=16.0,
-  )
+  ).accessibility_label(trm(model, "命令面板", "Command palette"))
 }
 
 ///|

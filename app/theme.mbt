@@ -91,59 +91,59 @@ fn on_fill(fill : @core.Color) -> @core.Color {
 }
 
 ///|
-fn palette_for(prefs : @domain.ThemePrefs) -> Palette {
+fn palette_for(
+  prefs : @domain.ThemePrefs,
+  system_dark~ : Bool = false,
+) -> Palette {
   let seed = accent_color(prefs)
-  match prefs.mode {
-    @domain.LightMode => {
-      let surface = rgb(255, 255, 255)
-      {
-        background: rgb(243, 241, 235),
-        surface,
-        surface_alt: rgb(248, 246, 241),
-        text: rgb(36, 34, 31),
-        muted: rgb(122, 116, 106),
-        faint: rgb(158, 151, 140),
-        accent: seed,
-        accent_soft: seed.mix(surface, 0.86),
-        accent_soft_hover: seed.mix(surface, 0.78),
-        on_accent: on_fill(seed),
-        hover: rgb(245, 242, 236),
-        selected: seed.mix(surface, 0.92),
-        border: rgb(224, 218, 208),
-        border_soft: rgb(236, 231, 224),
-        danger: rgb(176, 64, 55),
-        warning: rgb(164, 116, 28),
-        code_bg: rgb(251, 250, 246),
-        transparent: @core.Color::transparent(),
-        is_dark: false,
-      }
+  if prefs.mode.resolve(system_dark) is @domain.DarkMode {
+    // Dark seeds need a lift before they can carry text on an ink surface;
+    // the tinted containers are then mixed toward that surface.
+    let surface = rgb(35, 38, 41)
+    let accent = seed.lighten(0.32)
+    {
+      background: rgb(24, 26, 28),
+      surface,
+      surface_alt: rgb(42, 46, 50),
+      text: rgb(232, 230, 225),
+      muted: rgb(166, 160, 150),
+      faint: rgb(116, 111, 103),
+      accent,
+      accent_soft: accent.mix(surface, 0.78),
+      accent_soft_hover: accent.mix(surface, 0.68),
+      on_accent: on_fill(accent),
+      hover: rgb(31, 34, 37),
+      selected: accent.mix(surface, 0.88),
+      border: rgb(56, 61, 66),
+      border_soft: rgb(47, 52, 56),
+      danger: rgb(224, 122, 110),
+      warning: rgb(217, 168, 78),
+      code_bg: rgb(30, 33, 36),
+      transparent: @core.Color::transparent(),
+      is_dark: true,
     }
-    @domain.DarkMode => {
-      // Dark seeds need a lift before they can carry text on an ink surface;
-      // the tinted containers are then mixed toward that surface.
-      let surface = rgb(35, 38, 41)
-      let accent = seed.lighten(0.32)
-      {
-        background: rgb(24, 26, 28),
-        surface,
-        surface_alt: rgb(42, 46, 50),
-        text: rgb(232, 230, 225),
-        muted: rgb(166, 160, 150),
-        faint: rgb(116, 111, 103),
-        accent,
-        accent_soft: accent.mix(surface, 0.78),
-        accent_soft_hover: accent.mix(surface, 0.68),
-        on_accent: on_fill(accent),
-        hover: rgb(31, 34, 37),
-        selected: accent.mix(surface, 0.88),
-        border: rgb(56, 61, 66),
-        border_soft: rgb(47, 52, 56),
-        danger: rgb(224, 122, 110),
-        warning: rgb(217, 168, 78),
-        code_bg: rgb(30, 33, 36),
-        transparent: @core.Color::transparent(),
-        is_dark: true,
-      }
+  } else {
+    let surface = rgb(255, 255, 255)
+    {
+      background: rgb(243, 241, 235),
+      surface,
+      surface_alt: rgb(248, 246, 241),
+      text: rgb(36, 34, 31),
+      muted: rgb(122, 116, 106),
+      faint: rgb(158, 151, 140),
+      accent: seed,
+      accent_soft: seed.mix(surface, 0.86),
+      accent_soft_hover: seed.mix(surface, 0.78),
+      on_accent: on_fill(seed),
+      hover: rgb(245, 242, 236),
+      selected: seed.mix(surface, 0.92),
+      border: rgb(224, 218, 208),
+      border_soft: rgb(236, 231, 224),
+      danger: rgb(176, 64, 55),
+      warning: rgb(164, 116, 28),
+      code_bg: rgb(251, 250, 246),
+      transparent: @core.Color::transparent(),
+      is_dark: false,
     }
   }
 }
@@ -151,9 +151,13 @@ fn palette_for(prefs : @domain.ThemePrefs) -> Palette {
 ///|
 /// Swap the runtime palette. Every view reads the tokens through accessors, so
 /// the next painted frame picks up the new mode and accent; note sessions get
-/// re-paletted by the settings handler because they own a copy.
-pub fn apply_theme(prefs : @domain.ThemePrefs) -> Unit {
-  palette_state.val = palette_for(prefs.clamp())
+/// re-paletted by the settings handler because they own a copy. A system
+/// preference is resolved from the host appearance before the palette is built.
+pub fn apply_theme(
+  prefs : @domain.ThemePrefs,
+  system_dark~ : Bool = false,
+) -> Unit {
+  palette_state.val = palette_for(prefs.clamp(), system_dark~)
 }
 
 ///|
@@ -335,16 +339,6 @@ fn app_theme() -> @core.Theme {
     ),
     motion=overlay_motion(),
   )
-}
-
-///|
-/// The code editor reuses the app theme but swaps the body face for the
-/// monospace stack. MoUI's `text_area` takes no font argument — it resolves
-/// its input font from `typography.body` — so overriding that tier is what
-/// makes the editable code surface monospace.
-fn code_editor_theme(size : Double) -> @core.Theme {
-  let base = app_theme()
-  base.with_typography({ ..base.typography, body: mono_font(size), })
 }
 
 ///|

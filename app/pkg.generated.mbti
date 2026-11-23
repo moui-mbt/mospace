@@ -30,9 +30,13 @@ pub fn app_program_commands(AppModel, primary_modifier? : PrimaryModifier) -> Ar
 
 pub fn app_settings_key() -> String
 
-pub fn application_menus(primary_modifier? : PrimaryModifier) -> Array[@services.ApplicationMenu]
+pub fn application_menus(primary_modifier? : PrimaryModifier, language? : @domain.Language) -> Array[@services.ApplicationMenu]
 
-pub fn apply_theme(@domain.ThemePrefs) -> Unit
+pub fn apply_theme(@domain.ThemePrefs, system_dark? : Bool) -> Unit
+
+pub fn clear_close_window_handler() -> Unit
+
+pub fn clear_new_window_handler() -> Unit
 
 pub fn code_find_lines(String, String) -> Array[Int32]
 
@@ -44,9 +48,17 @@ pub fn code_line_texts(String) -> Array[String]
 
 pub fn code_range_text(String, Int32, Int32) -> String
 
+pub fn command_display_group(AppCommand, @domain.Language) -> String
+
+pub fn command_display_label(AppCommand, @domain.Language) -> String
+
+pub fn en_count(Int32, String, String) -> String
+
 pub fn filter_app_commands(Array[AppCommand], String) -> Array[AppCommand]
 
 pub fn find_app_command(Array[AppCommand], String) -> AppCommand?
+
+pub fn format_byte_size(Int64) -> String
 
 pub fn ignore_patterns_to_text(Array[String]) -> String
 
@@ -74,7 +86,7 @@ pub fn palette_view(AppModel) -> @core.View[Msg]
 
 pub fn palette_window(AppModel) -> PaletteWindow
 
-pub fn program(@aqueue.Queue[Job], String, @services.AppEnvironment, primary_modifier? : PrimaryModifier) -> @runtime.AppRuntime
+pub fn program(@aqueue.Queue[Job], String, @services.AppEnvironment, primary_modifier? : PrimaryModifier, persist_layout? : Bool, window_id? : Int32, on_close? : ((Int32) -> Unit)?, window_focus_probe? : (() -> Int32)?, window_focus_handler? : ((Int32) -> Unit)?) -> @runtime.AppRuntime
 
 pub fn recent_paths_from_text(String) -> Array[String]
 
@@ -88,7 +100,15 @@ pub fn recent_settings_key(String) -> String
 
 pub fn refresh_note_palettes(Map[String, @moui_richtext.MarkdownDocumentSession]) -> Unit
 
+pub fn relocalize_idle_texts(AppModel) -> Unit
+
+pub fn remote_display_path(String, String) -> String
+
 pub fn remote_store_path(String, String) -> String
+
+pub fn request_close_window() -> Bool
+
+pub fn request_new_window(String) -> Bool
 
 pub fn rich_text_palette() -> @moui_richtext.MarkdownRichTextPalette
 
@@ -96,13 +116,23 @@ pub fn root(AppModel, Double, Double) -> @core.View[Msg]
 
 pub async fn run_job(Job) -> Unit
 
+pub fn set_close_window_handler(() -> Bool) -> Unit
+
+pub fn set_new_window_handler((String) -> Unit) -> Unit
+
 pub fn settings_sections() -> Array[SettingsSection]
 
 pub fn settings_view(AppModel) -> @core.View[Msg]
 
 pub fn sort_directory_entries(Array[@filesystem.DirectoryEntry]) -> Array[@filesystem.DirectoryEntry]
 
+pub fn sort_remote_entries(Array[@remote.Entry]) -> Array[@remote.Entry]
+
 pub fn tag_panel(AppModel, Double, Double) -> @core.View[Msg]
+
+pub fn tr(@domain.Language, String, String) -> String
+
+pub fn trm(AppModel, String, String) -> String
 
 pub fn update(AppModel, Msg, @services.AppServices) -> (AppModel, @core.Effect[Msg])
 
@@ -176,11 +206,15 @@ pub(all) struct AppModel {
   mut hovered_resize : ResizeTarget
   mut hover_key : String
   mut pending_location : @workbench.Location?
+  mut file_loads : Map[String, FileLoad]
   mut note_source_mode : Bool
   mut code_query : String
   mut code_scroll : Double
+  mut code_viewport_height : Double
   mut code_sel_start : Int32
   mut code_sel_end : Int32
+  mut code_caret : Int32
+  mut code_caret_path : String
   mut code_find_count : Int32
   mut code_find_index : Int32
   mut note_sel_start : Int32
@@ -195,6 +229,8 @@ pub(all) struct AppModel {
   mut note_scroll_id : Int32
   mut status : String
   mut status_error : Bool
+  mut status_toast_active : Bool
+  mut status_expires_at : UInt64
   mut ai : AiPanelState
   mut provider : @ai.ProviderConfig
   mut queue : @aqueue.Queue[Job]
@@ -205,10 +241,15 @@ pub(all) struct AppModel {
   mut trash_entries : Array[@filesystem.TrashEntry]
   mut trash_confirm_empty : Bool
   mut layout_loaded : Bool
+  mut persist_layout : Bool
+  mut window_focus_probe : (() -> Int32)?
+  mut window_focus_handler : ((Int32) -> Unit)?
   mut settings : @domain.AppSettings
+  mut system_dark : Bool
   mut accent_draft : String
   mut settings_open : Bool
   mut settings_section : SettingsSection
+  mut primary_modifier : PrimaryModifier
   mut workspace_config : @domain.WorkspaceConfig
   mut focus_mode : Bool
   mut terminal_open : Bool
@@ -226,18 +267,25 @@ pub(all) struct AppModel {
   mut terminal_focus_pending : Bool
   mut terminal_focus_pane : Int32
   mut remote_host : String
+  mut remote_root_host : String
   mut remote_path : String
-  mut remote_entries : Array[@remote.Entry]
+  mut remote_children : Map[String, Array[@remote.Entry]]
+  mut remote_expanded : Map[String, Bool]
+  mut remote_loading_dirs : Map[String, Bool]
   mut remote_loading : Bool
   mut remote_error : String
   mut remote_file_path : String
   mut remote_file_text : String
   mut remote_docs : Array[String]
+  mut remote_doc_paths : Map[String, String]
+  mut remote_doc_hosts : Map[String, String]
+  mut remote_conflict : String
 }
 pub fn AppModel::active_document(Self) -> @workbench.OpenDocument?
 pub fn AppModel::active_path(Self) -> String
+pub fn AppModel::file_load_state(Self, String) -> (Int64, Int64, Int64, Bool)?
 pub fn AppModel::index_workspace(Self) -> Unit
-pub fn AppModel::new(String, @aqueue.Queue[Job]) -> Self
+pub fn AppModel::new(String, @aqueue.Queue[Job], persist_layout? : Bool) -> Self
 pub fn AppModel::rebuild_index(Self) -> Unit
 pub fn AppModel::refresh_tree_rows(Self) -> Unit
 pub fn AppModel::remember_recent(Self, String) -> Bool
@@ -275,11 +323,14 @@ pub(all) enum ContextTarget {
   ContextTerminal(Int32)
 }
 
+type FileLoad
+
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum FileViewMode {
   List
   Grid
 }
+pub fn FileViewMode::display_label(Self, @domain.Language) -> String
 pub fn FileViewMode::equal(Self, Self) -> Bool
 pub fn FileViewMode::label(Self) -> String
 pub fn FileViewMode::not_equal(Self, Self) -> Bool
@@ -292,6 +343,7 @@ pub(all) enum InspectorTab {
   Links
   Trash
 }
+pub fn InspectorTab::display_label(Self, @domain.Language) -> String
 pub fn InspectorTab::equal(Self, Self) -> Bool
 pub fn InspectorTab::label(Self) -> String
 pub fn InspectorTab::not_equal(Self, Self) -> Bool
@@ -313,6 +365,7 @@ pub(all) enum Job {
   Ai(config~ : @ai.ProviderConfig, messages~ : Array[@ai.ChatMessage], request_id~ : UInt64, emit~ : (Msg) -> Unit)
   RemoteList(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)
   RemoteRead(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)
+  RemoteWrite(target~ : @remote.Target, store_path~ : String, path~ : String, text~ : String, expected_revision~ : @domain.Revision, force~ : Bool, emit~ : (Msg) -> Unit)
   TerminalTick(emit~ : (Msg) -> Unit)
 }
 
@@ -324,6 +377,7 @@ pub(all) enum Msg {
   ToggleDir(String)
   SelectFile(String)
   FileLoaded(String, Result[@filesystem.LoadedFile, String])
+  FileLoadTick
   DraftChanged(String, String)
   SaveRequested(String)
   FileSaved(String, Result[@filesystem.SaveResult, String])
@@ -389,12 +443,18 @@ pub(all) enum Msg {
   ClipboardWritten(Result[Unit, String])
   NewNoteRequested
   NewNoteSaved(String, Result[@filesystem.SaveResult, String])
+  NewWindowRequested
+  CloseWindowRequested
+  WindowFocusTick
   RefreshRequested
   StatusMessage(String)
+  NoticeTick
+  ToastDismissed
   ActivateTab(String)
   ActivateTabInGroup(Int32, String)
   FocusGroup(Int32)
   CodeScrolled(Double)
+  CodeCaretChanged(Int32)
   ToggleSourceMode
   ToggleReadMode
   ToggleCodeMode
@@ -407,9 +467,13 @@ pub(all) enum Msg {
   AppSettingsLoaded(String?)
   AppSettingsSaved
   SetNoteOpenMode(@domain.NoteOpenMode)
+  SetLanguage(@domain.Language)
   SetThemeMode(@domain.ThemeMode)
   ThemeAccentChanged(String)
   ThemeAccentReset
+  SystemThemePoll
+  SystemThemeLoaded(@core.ColorScheme)
+  SystemThemeUnavailable
   ReadingWidthStep(Int32)
   TerminalShellChanged(String)
   TerminalFontStep(Int32)
@@ -441,12 +505,14 @@ pub(all) enum Msg {
   TerminalPasteFinished(Int32, Result[String, String])
   RemoteToggle
   RemoteHostChanged(String)
-  RemotePathChanged(String)
   RemoteConnectRequested
-  RemoteListed(Result[@remote.Listing, String])
-  RemoteOpenEntry(Int32)
-  RemoteUpRequested
+  RemoteListed(String, Result[@remote.Listing, String])
+  RemoteOpenEntry(String)
+  RemoteToggleDir(String)
+  RemoteCollapseAll
   RemoteFileLoaded(String, Result[String, String])
+  RemoteSaved(String, Result[Unit, String])
+  RemoteSaveConflict(String)
   RenameChanged(String)
   RenameApplyRequested
   RenameApplied(Result[String, String])
@@ -489,10 +555,11 @@ pub(all) enum PaletteMode {
   Search
   Layout
 }
+pub fn PaletteMode::display_label(Self, @domain.Language) -> String
 pub fn PaletteMode::equal(Self, Self) -> Bool
 pub fn PaletteMode::label(Self) -> String
 pub fn PaletteMode::not_equal(Self, Self) -> Bool
-pub fn PaletteMode::placeholder(Self) -> String
+pub fn PaletteMode::placeholder(Self, @domain.Language) -> String
 pub fn PaletteMode::to_json(Self) -> @json.Json
 pub fn PaletteMode::to_repr(Self) -> @debug.Repr
 
@@ -548,6 +615,7 @@ pub(all) enum SettingsSection {
   WorkspaceSettings
   AboutSettings
 }
+pub fn SettingsSection::display_label(Self, @domain.Language) -> String
 pub fn SettingsSection::label(Self) -> String
 
 pub(all) struct ShortcutSpec {
@@ -565,6 +633,7 @@ pub(all) enum SidebarTab {
   Tags
   Remote
 }
+pub fn SidebarTab::display_label(Self, @domain.Language) -> String
 pub fn SidebarTab::equal(Self, Self) -> Bool
 pub fn SidebarTab::label(Self) -> String
 pub fn SidebarTab::not_equal(Self, Self) -> Bool

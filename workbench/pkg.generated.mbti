@@ -66,6 +66,7 @@ pub fn DocumentStore::open(Self, String, String, @domain.Revision, DocumentView)
 pub fn DocumentStore::rename(Self, String, String) -> Bool
 pub fn DocumentStore::replace_saved(Self, String, String, @domain.Revision) -> Bool
 pub fn DocumentStore::set_draft(Self, String, String) -> Bool
+pub fn DocumentStore::set_read_only(Self, String, Bool) -> Bool
 pub fn DocumentStore::set_view(Self, String, DocumentView) -> Bool
 pub fn DocumentStore::to_json(Self) -> @json.Json
 pub fn DocumentStore::to_repr(Self) -> @debug.Repr
@@ -123,6 +124,8 @@ pub(all) enum LayoutPreset {
 }
 pub fn LayoutPreset::all() -> Array[Self]
 pub fn LayoutPreset::description(Self) -> String
+pub fn LayoutPreset::display_description(Self, @domain.Language) -> String
+pub fn LayoutPreset::display_label(Self, @domain.Language) -> String
 pub fn LayoutPreset::keywords(Self) -> String
 pub fn LayoutPreset::label(Self) -> String
 
@@ -208,6 +211,7 @@ pub(all) struct OpenDocument {
   revision : @domain.Revision
   view : DocumentView
   pinned : Bool
+  read_only : Bool
 }
 pub fn OpenDocument::equal(Self, Self) -> Bool
 pub fn OpenDocument::is_dirty(Self) -> Bool

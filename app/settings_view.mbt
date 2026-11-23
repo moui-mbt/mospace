@@ -1,7 +1,7 @@
 ///|
 /// The workspace's display name: its last path segment. The full path is
 /// already the row's caption, so the control only needs the folder's own name.
-fn workspace_display_name(root : String) -> String {
+fn workspace_display_name(root : String, language : @domain.Language) -> String {
   let mut name = ""
   for part in root.split("/") {
     let owned = part.trim().to_owned()
@@ -10,7 +10,7 @@ fn workspace_display_name(root : String) -> String {
     }
   }
   if name == "" {
-    "未打开工作空间"
+    tr(language, "未打开工作空间", "No workspace open")
   } else {
     name
   }
@@ -74,6 +74,7 @@ fn settings_stepper(
   decrement : Msg,
   increment : Msg,
   value_width~ : Double = 64.0,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
   @views.row(
     [
@@ -83,7 +84,7 @@ fn settings_stepper(
         variant=Outline,
         width=28.0,
         height=26.0,
-      ).accessibility_label("减小"),
+      ).accessibility_label(tr(language, "减小", "Decrease")),
       @views.text(
         value,
         role=Body,
@@ -99,7 +100,7 @@ fn settings_stepper(
         variant=Outline,
         width=28.0,
         height=26.0,
-      ).accessibility_label("增大"),
+      ).accessibility_label(tr(language, "增大", "Increase")),
     ],
     spacing=4.0,
     align=Center,
@@ -112,16 +113,20 @@ fn settings_rail_button(
   section : SettingsSection,
   active : Bool,
   width : Double,
+  language : @domain.Language,
 ) -> @core.View[Msg] {
+  let title = section.display_label(language)
   @views.button(
-    section.label(),
+    title,
     on_click=SettingsSectionSelected(section),
     variant=if active { Tonal } else { Ghost },
     style=if active { rail_active_style() } else { quiet_button_style() },
     width~,
     height=28.0,
     label_align=TextStart,
-  ).accessibility_label("设置分区：" + section.label())
+  ).accessibility_label(
+    tr(language, "设置分区：", "Settings section: ") + title,
+  )
 }
 
 ///|
@@ -129,7 +134,12 @@ fn settings_rail(model : AppModel, height : Double) -> @core.View[Msg] {
   let items : Array[@core.View[Msg]] = []
   for section in settings_sections() {
     items.push(
-      settings_rail_button(section, model.settings_section == section, 148.0),
+      settings_rail_button(
+        section,
+        model.settings_section == section,
+        148.0,
+        model.settings.language,
+      ),
     )
   }
   @views.column(items, spacing=2.0, justify=@style.Start, align=@style.Start).frame(
@@ -140,13 +150,35 @@ fn settings_rail(model : AppModel, height : Double) -> @core.View[Msg] {
 
 ///|
 fn settings_general(model : AppModel, width : Double) -> @core.View[Msg] {
+  let language_items = [
+    @views.choice_item("zh", "中文"),
+    @views.choice_item("en", "English"),
+  ]
+  let language_row = settings_row(
+    trm(model, "界面语言", "Interface language"),
+    trm(
+      model, "切换整个窗口与菜单栏的显示语言，立即生效。", "Choose the language for the window and menu bar. Applies immediately.",
+    ),
+    @views.segmented_control(
+      language_items,
+      selected=model.settings.language.label(),
+      on_select=label => SetLanguage(@domain.language_from_label(label)),
+      size=Compact,
+      width=176.0,
+    ),
+    width,
+    control_width=176.0,
+  )
   let mode_items = [
-    @views.choice_item("edit", "编辑"),
-    @views.choice_item("read", "阅读"),
+    @views.choice_item("edit", trm(model, "编辑", "Edit")),
+    @views.choice_item("read", trm(model, "阅读", "Read")),
   ]
   let mode_row = settings_row(
-    "Markdown 打开方式",
-    "新打开的 Markdown 笔记默认进入编辑或阅读视图；已固定的标签保留自己的视图。",
+    trm(model, "Markdown 打开方式", "Markdown open mode"),
+    trm(
+      model, "新打开的 Markdown 笔记默认进入编辑或阅读视图；已固定的标签保留自己的视图。",
+      "New Markdown notes open in edit or read view; pinned tabs keep their own mode.",
+    ),
     @views.segmented_control(
       mode_items,
       selected=model.settings.open_mode.label(),
@@ -159,10 +191,10 @@ fn settings_general(model : AppModel, width : Double) -> @core.View[Msg] {
     width,
   )
   let root_row = settings_row(
-    "当前工作空间",
+    trm(model, "当前工作空间", "Current workspace"),
     model.root,
     @views.text(
-      workspace_display_name(model.root),
+      workspace_display_name(model.root, model.settings.language),
       role=Caption,
       width=160.0,
       height=22.0,
@@ -174,7 +206,9 @@ fn settings_general(model : AppModel, width : Double) -> @core.View[Msg] {
   )
   @views.column(
     [
-      section_label("界面"),
+      section_label(trm(model, "界面", "Interface")),
+      language_row,
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       mode_row,
       @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       root_row,
@@ -187,40 +221,45 @@ fn settings_general(model : AppModel, width : Double) -> @core.View[Msg] {
 ///|
 /// Accent presets offered by appearance settings. Every entry is a canonical
 /// `#RRGGBB` seed; the label only feeds the accessibility name.
-fn accent_presets() -> Array[(String, String)] {
+fn accent_presets(language : @domain.Language) -> Array[(String, String)] {
   [
-    ("#2D6A5A", "青绿"),
-    ("#2F5EA8", "靛蓝"),
-    ("#6B4FA3", "紫罗兰"),
-    ("#B35A2F", "陶土"),
-    ("#A66A1E", "琥珀"),
-    ("#8A3B4A", "酒红"),
+    ("#2D6A5A", tr(language, "青绿", "Teal")),
+    ("#2F5EA8", tr(language, "靛蓝", "Indigo")),
+    ("#6B4FA3", tr(language, "紫罗兰", "Violet")),
+    ("#B35A2F", tr(language, "陶土", "Terracotta")),
+    ("#A66A1E", tr(language, "琥珀", "Amber")),
+    ("#8A3B4A", tr(language, "酒红", "Wine")),
   ]
 }
 
 ///|
 fn settings_appearance(model : AppModel, width : Double) -> @core.View[Msg] {
   let mode_items = [
-    @views.choice_item("light", "浅色"),
-    @views.choice_item("dark", "深色"),
+    @views.choice_item("light", trm(model, "浅色", "Light")),
+    @views.choice_item("dark", trm(model, "深色", "Dark")),
+    @views.choice_item("system", trm(model, "跟随系统", "System")),
   ]
   let mode_row = settings_row(
-    "明暗模式",
-    "浅色是暖纸底色，深色是墨色底；切换立即应用到窗口、对话框和笔记正文。",
+    trm(model, "明暗模式", "Appearance"),
+    trm(
+      model, "浅色是暖纸底色，深色是墨色底；跟随系统会随系统外观即时切换。",
+      "Light uses a warm paper canvas, dark uses ink; System follows the OS appearance live.",
+    ),
     @views.segmented_control(
       mode_items,
       selected=model.settings.theme.mode.label(),
       on_select=label => SetThemeMode(@domain.theme_mode_from_label(label)),
       size=Compact,
-      width=160.0,
+      width=240.0,
     ),
     width,
+    control_width=240.0,
   )
   let applied = @domain.normalize_accent_color(model.settings.theme.accent).unwrap_or(
     @domain.ThemePrefs::default().accent,
   )
   let swatches : Array[@core.View[Msg]] = []
-  for preset in accent_presets() {
+  for preset in accent_presets(model.settings.language) {
     let (hex, name) = preset
     let selected = applied == hex
     swatches.push(
@@ -234,21 +273,32 @@ fn settings_appearance(model : AppModel, width : Double) -> @core.View[Msg] {
         style=swatch_button_style(seed_color(hex), selected),
         width=26.0,
         height=26.0,
-      ).accessibility_label("强调色：" + name + " " + hex),
+      ).accessibility_label(
+        trm(model, "强调色：", "Accent color: ") + name + " " + hex,
+      ),
     )
   }
   let accent_row = settings_row(
-    "强调色",
-    "预设只替换强调色，明暗底色保持不变；当前 " +
-    applied +
-    "。",
+    trm(model, "强调色", "Accent color"),
+    trm(
+      model,
+      "预设只替换强调色，明暗底色保持不变；当前 " +
+      applied +
+      "。",
+      "Presets change only the accent; the light/dark canvas stays. Current " +
+      applied +
+      ".",
+    ),
     @views.row(swatches, spacing=4.0, align=Center, justify=@style.End),
     width,
     control_width=176.0,
   )
   let custom_row = settings_row(
-    "自定义颜色",
-    "支持 #RGB 与 #RRGGBB；输入合法时才应用，未完成的草稿不会改变当前主题。",
+    trm(model, "自定义颜色", "Custom color"),
+    trm(
+      model, "支持 #RGB 与 #RRGGBB；输入合法时才应用，未完成的草稿不会改变当前主题。",
+      "Accepts #RGB or #RRGGBB; only a valid value is applied, so an unfinished draft cannot change the theme.",
+    ),
     @views.row(
       [
         @views.container(
@@ -271,14 +321,18 @@ fn settings_appearance(model : AppModel, width : Double) -> @core.View[Msg] {
           placeholder="#2D6A5A",
           width=96.0,
           height=26.0,
+        ).accessibility_label(
+          trm(model, "强调色十六进制值", "Accent color hex value"),
         ),
         @views.button(
-          "恢复",
+          trm(model, "恢复", "Reset"),
           on_click=ThemeAccentReset,
           variant=Outline,
           width=46.0,
           height=26.0,
-        ).accessibility_label("恢复默认强调色"),
+        ).accessibility_label(
+          trm(model, "恢复默认强调色", "Reset to the default accent"),
+        ),
       ],
       spacing=6.0,
       align=Center,
@@ -289,7 +343,7 @@ fn settings_appearance(model : AppModel, width : Double) -> @core.View[Msg] {
   )
   @views.column(
     [
-      section_label("主题"),
+      section_label(trm(model, "主题", "Theme")),
       mode_row,
       @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       accent_row,
@@ -304,28 +358,37 @@ fn settings_appearance(model : AppModel, width : Double) -> @core.View[Msg] {
 fn settings_reading(model : AppModel, width : Double) -> @core.View[Msg] {
   let measure = model.settings.reading_width.to_int().to_string() + " pt"
   let width_row = settings_row(
-    "阅读行宽",
-    "阅读视图与只读预览的最大正文宽度；窗口更窄时正文跟随窗口。",
+    trm(model, "阅读行宽", "Reading measure"),
+    trm(
+      model, "阅读视图与只读预览的最大正文宽度；窗口更窄时正文跟随窗口。",
+      "Maximum text width in reading view and read-only previews; narrower windows shrink the text column.",
+    ),
     settings_stepper(
       measure,
       ReadingWidthStep(-1),
       ReadingWidthStep(1),
       value_width=72.0,
+      language=model.settings.language,
     ),
     width,
   )
   let focus_row = settings_row(
-    "专注模式",
+    trm(model, "专注模式", "Focus mode"),
     if model.focus_mode {
-      "当前已开启：只保留编辑区。按 Esc 或再次点击左侧图标退出。"
+      trm(
+        model, "当前已开启：只保留编辑区。按 Esc 或再次点击左侧图标退出。",
+        "Currently on: only the editor remains. Press Esc or click the rail icon again to exit.",
+      )
     } else {
-      "隐藏侧栏与检查器，只保留编辑区。"
+      trm(
+        model, "隐藏侧栏与检查器，只保留编辑区。", "Hide the sidebar and inspector, leaving just the editor.",
+      )
     },
     @views.button(
       if model.focus_mode {
-        "退出专注模式"
+        trm(model, "退出专注模式", "Exit Focus Mode")
       } else {
-        "进入专注模式"
+        trm(model, "进入专注模式", "Enter Focus Mode")
       },
       on_click=ToggleFocusMode,
       variant=Outline,
@@ -336,7 +399,7 @@ fn settings_reading(model : AppModel, width : Double) -> @core.View[Msg] {
   )
   @views.column(
     [
-      section_label("排版"),
+      section_label(trm(model, "排版", "Typography")),
       width_row,
       @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       focus_row,
@@ -349,37 +412,50 @@ fn settings_reading(model : AppModel, width : Double) -> @core.View[Msg] {
 ///|
 fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
   let shell_row = settings_row(
-    "Shell 程序",
-    "留空使用 $SHELL，再回退到 /bin/sh。启动新会话时生效。",
+    trm(model, "Shell 程序", "Shell program"),
+    trm(
+      model, "留空使用 $SHELL，再回退到 /bin/sh。启动新会话时生效。",
+      "Empty uses $SHELL, then falls back to /bin/sh. Applied to new sessions.",
+    ),
     @views.text_field(
       model.settings.terminal.shell,
       on_input=value => TerminalShellChanged(value),
       placeholder="/bin/bash",
       width=200.0,
       height=26.0,
-    ),
+    ).accessibility_label(trm(model, "Shell 程序", "Shell program")),
     width,
     control_width=200.0,
   )
   let font_row = settings_row(
-    "字号",
-    "终端转写区等宽字号。",
+    trm(model, "字号", "Font size"),
+    trm(
+      model, "终端转写区等宽字号。", "Monospaced font size in the terminal transcript.",
+    ),
     settings_stepper(
       model.settings.terminal.font_size.to_int().to_string() + " pt",
       TerminalFontStep(-1),
       TerminalFontStep(1),
       value_width=64.0,
+      language=model.settings.language,
     ),
     width,
   )
   let scrollback_row = settings_row(
-    "回滚行数",
-    "保留的终端输出行数，超出后丢弃最旧的行。",
+    trm(model, "回滚行数", "Scrollback lines"),
+    trm(
+      model, "保留的终端输出行数，超出后丢弃最旧的行。", "Terminal output lines kept in the transcript; the oldest are dropped first.",
+    ),
     settings_stepper(
-      model.settings.terminal.scrollback.to_string() + " 行",
+      if model.settings.language is @domain.En {
+        model.settings.terminal.scrollback.to_string() + " lines"
+      } else {
+        model.settings.terminal.scrollback.to_string() + " 行"
+      },
       TerminalScrollbackStep(-1),
       TerminalScrollbackStep(1),
       value_width=80.0,
+      language=model.settings.language,
     ),
     width,
   )
@@ -397,21 +473,30 @@ fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
     None => ""
   }
   let open_row = settings_row(
-    "终端面板",
+    trm(model, "终端面板", "Terminal panel"),
     if terminal_live {
-      "会话运行中（" + terminal_label + "）。"
+      trm(
+        model,
+        "会话运行中（" + terminal_label + "）。",
+        "A session is running (" + terminal_label + ").",
+      )
     } else if model.terminal_open {
-      "面板已打开，尚未启动会话。"
+      trm(
+        model, "面板已打开，尚未启动会话。", "The panel is open, but no session has started.",
+      )
     } else {
-      "在底部打开一个真实 PTY 会话，可在当前工作空间目录下执行命令。"
+      trm(
+        model, "在底部打开一个真实 PTY 会话，可在当前工作空间目录下执行命令。",
+        "Open a real PTY session at the bottom to run commands in the workspace folder.",
+      )
     },
     @views.row(
       [
         @views.button(
           if model.terminal_open {
-            "聚焦面板"
+            trm(model, "聚焦面板", "Focus Panel")
           } else {
-            "打开终端"
+            trm(model, "打开终端", "Open Terminal")
           },
           on_click=TerminalToggle,
           variant=Primary,
@@ -419,7 +504,7 @@ fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
           height=26.0,
         ),
         @views.button(
-          "结束会话",
+          trm(model, "结束会话", "End Session"),
           on_click=TerminalStopRequested(terminal_primary_pane(model)),
           variant=Outline,
           width=84.0,
@@ -435,7 +520,7 @@ fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
   )
   @views.column(
     [
-      section_label("会话"),
+      section_label(trm(model, "会话", "Session")),
       shell_row,
       @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       font_row,
@@ -451,37 +536,45 @@ fn settings_terminal(model : AppModel, width : Double) -> @core.View[Msg] {
 ///|
 fn settings_remote(model : AppModel, width : Double) -> @core.View[Msg] {
   let port_row = settings_row(
-    "默认端口",
-    "SSH 连接端口。",
+    trm(model, "默认端口", "Default port"),
+    trm(model, "SSH 连接端口。", "SSH connection port."),
     settings_stepper(
       model.settings.remote.port.to_string(),
       RemotePortStep(-1),
       RemotePortStep(1),
       value_width=56.0,
+      language=model.settings.language,
     ),
     width,
   )
   let identity_row = settings_row(
-    "私钥路径",
-    "留空则由系统 ssh 配置与 ssh-agent 决定。",
+    trm(model, "私钥路径", "Identity file"),
+    trm(
+      model, "留空则由系统 ssh 配置与 ssh-agent 决定。", "Empty lets the system ssh config and ssh-agent decide.",
+    ),
     @views.text_field(
       model.settings.remote.identity,
       on_input=value => RemoteIdentityChanged(value),
       placeholder="~/.ssh/id_ed25519",
       width=200.0,
       height=26.0,
+    ).accessibility_label(
+      trm(model, "SSH 私钥路径", "SSH identity file path"),
     ),
     width,
     control_width=200.0,
   )
   let timeout_row = settings_row(
-    "连接超时",
-    "单次远程命令的最长等待时间。",
+    trm(model, "连接超时", "Connection timeout"),
+    trm(
+      model, "单次远程命令的最长等待时间。", "Longest wait for a single remote command.",
+    ),
     settings_stepper(
       model.settings.remote.timeout_seconds.to_string() + " s",
       RemoteTimeoutStep(-1),
       RemoteTimeoutStep(1),
       value_width=64.0,
+      language=model.settings.language,
     ),
     width,
   )
@@ -491,17 +584,26 @@ fn settings_remote(model : AppModel, width : Double) -> @core.View[Msg] {
   let host_suffix = if model.remote_host == "" {
     ""
   } else {
-    " 当前主机：" + model.remote_host + " " + model.remote_path
+    trm(
+      model,
+      " 当前主机：" + model.remote_host + " " + model.remote_path,
+      " Current host: " + model.remote_host + " " + model.remote_path,
+    )
   }
   let open_row = settings_row(
-    "远程浏览器",
-    "左侧栏的「远程」页可通过本机 ssh 浏览远端目录，并以只读标签预览文件。" +
-    host_suffix,
+    trm(model, "远程浏览器", "Remote browser"),
+    trm(
+      model,
+      "左侧栏的「远程」页可通过本机 ssh 浏览远端目录，并以只读标签预览文件。" +
+      host_suffix,
+      "The sidebar's Remote tab browses remote folders over the local ssh client and opens files as read-only tabs." +
+      host_suffix,
+    ),
     @views.button(
       if remote_visible {
-        "聚焦远程浏览器"
+        trm(model, "聚焦远程浏览器", "Focus Remote Browser")
       } else {
-        "打开远程浏览器"
+        trm(model, "打开远程浏览器", "Open Remote Browser")
       },
       on_click=RemoteToggle,
       variant=Primary,
@@ -509,10 +611,11 @@ fn settings_remote(model : AppModel, width : Double) -> @core.View[Msg] {
       height=26.0,
     ),
     width,
+    control_width=112.0,
   )
   @views.column(
     [
-      section_label("连接"),
+      section_label(trm(model, "连接", "Connection")),
       port_row,
       @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       identity_row,
@@ -528,47 +631,60 @@ fn settings_remote(model : AppModel, width : Double) -> @core.View[Msg] {
 ///|
 fn settings_ai(model : AppModel, width : Double) -> @core.View[Msg] {
   let endpoint_row = settings_row(
-    "服务端点",
-    "OpenAI 兼容的 base URL，例如 https://api.deepseek.com。",
+    trm(model, "服务端点", "Service endpoint"),
+    trm(
+      model, "OpenAI 兼容的 base URL，例如 https://api.deepseek.com。", "OpenAI-compatible base URL, for example https://api.deepseek.com.",
+    ),
     @views.text_field(
       model.settings.ai.endpoint,
       on_input=value => ProviderEndpointChanged(value),
       placeholder="https://api.deepseek.com",
       width=220.0,
       height=26.0,
-    ),
+    ).accessibility_label(trm(model, "AI 服务端点", "AI service endpoint")),
     width,
     control_width=220.0,
   )
   let model_row = settings_row(
-    "模型名称",
-    "请求体里使用的 model 字段。",
+    trm(model, "模型名称", "Model name"),
+    trm(
+      model, "请求体里使用的 model 字段。", "The model field sent in the request body.",
+    ),
     @views.text_field(
       model.settings.ai.model,
       on_input=value => ProviderModelChanged(value),
       placeholder="deepseek-chat",
       width=220.0,
       height=26.0,
-    ),
+    ).accessibility_label(trm(model, "AI 模型名称", "AI model name")),
     width,
     control_width=220.0,
   )
   let key_row = settings_row(
-    "API 密钥",
-    "只保存在本次会话内存里，不写入平台设置，也不会进入工作空间。",
+    trm(model, "API 密钥", "API key"),
+    trm(
+      model, "只保存在本次会话内存里，不写入平台设置，也不会进入工作空间。",
+      "Kept in this session's memory only; never written to platform settings or the workspace.",
+    ),
     @views.text_field(
       model.provider.api_key,
       on_input=value => ProviderKeyChanged(value),
-      placeholder="sk-…（仅本次会话）",
+      placeholder=trm(
+        model, "sk-…（仅本次会话）", "sk-… (this session only)",
+      ),
       width=220.0,
       height=26.0,
+    ).accessibility_label(
+      trm(
+        model, "AI API 密钥，仅本次会话", "AI API key, this session only",
+      ),
     ),
     width,
     control_width=220.0,
   )
   @views.column(
     [
-      section_label("提供方"),
+      section_label(trm(model, "提供方", "Provider")),
       endpoint_row,
       @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       model_row,
@@ -591,7 +707,7 @@ fn settings_shortcuts(model : AppModel, width : Double) -> @core.View[Msg] {
       @views.row(
         [
           @views.text(
-            command.label,
+            command_display_label(command, model.settings.language),
             role=Body,
             width=180.0,
             height=20.0,
@@ -601,7 +717,7 @@ fn settings_shortcuts(model : AppModel, width : Double) -> @core.View[Msg] {
           .foreground(ui_text()),
           @views.spacer(min_length=8.0, weight=1.0),
           @views.text(
-            command.group,
+            command_display_group(command, model.settings.language),
             role=Caption,
             width=80.0,
             height=20.0,
@@ -638,7 +754,7 @@ fn settings_workspace(model : AppModel, width : Double) -> @core.View[Msg] {
   let ignore_row = @views.column(
     [
       @views.text(
-        "忽略规则",
+        trm(model, "忽略规则", "Ignore rules"),
         role=Body,
         width~,
         height=20.0,
@@ -647,7 +763,10 @@ fn settings_workspace(model : AppModel, width : Double) -> @core.View[Msg] {
       .font(ui_font(13.0))
       .foreground(ui_text()),
       @views.text(
-        "每行一个 glob，写入 .mospace/workspace.json，重新扫描工作空间时生效。",
+        trm(
+          model, "每行一个 glob，写入 .mospace/workspace.json，重新扫描工作空间时生效。",
+          "One glob per line, saved to .mospace/workspace.json and applied on the next workspace rescan.",
+        ),
         role=Caption,
         width~,
         height=18.0,
@@ -668,22 +787,27 @@ fn settings_workspace(model : AppModel, width : Double) -> @core.View[Msg] {
     justify=@style.Start,
   )
   let follow_row = settings_row(
-    "跟随符号链接",
-    "关闭时目录扫描跳过符号链接，避免循环与越界。",
+    trm(model, "跟随符号链接", "Follow symbolic links"),
+    trm(
+      model, "关闭时目录扫描跳过符号链接，避免循环与越界。",
+      "When off, directory scans skip symbolic links to avoid cycles and escapes.",
+    ),
     @views.checkbox(
-      "跟随符号链接",
+      trm(model, "跟随符号链接", "Follow symbolic links"),
       checked=model.workspace_config.follow_symlinks,
       on_change=flag => WorkspaceFollowSymlinksChanged(flag),
       height=24.0,
     ),
     width,
+    control_width=180.0,
   )
   let path_row = settings_row(
-    "工作空间配置",
-    ".mospace/workspace.json · 版本 " +
+    trm(model, "工作空间配置", "Workspace config"),
+    ".mospace/workspace.json · " +
+    trm(model, "版本 ", "version ") +
     model.workspace_config.version.to_string(),
     @views.button(
-      "保存规则",
+      trm(model, "保存规则", "Save Rules"),
       on_click=WorkspaceConfigSaveRequested,
       variant=Primary,
       width=88.0,
@@ -693,7 +817,7 @@ fn settings_workspace(model : AppModel, width : Double) -> @core.View[Msg] {
   )
   @views.column(
     [
-      section_label("作用域"),
+      section_label(trm(model, "作用域", "Scope")),
       ignore_row,
       @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
       follow_row,
@@ -708,20 +832,24 @@ fn settings_workspace(model : AppModel, width : Double) -> @core.View[Msg] {
 ///|
 fn settings_about(model : AppModel, width : Double) -> @core.View[Msg] {
   let root_row = settings_row(
-    "工作空间目录",
+    trm(model, "工作空间目录", "Workspace folder"),
     model.root,
     @views.button(
-      "打开文件夹",
+      trm(model, "打开文件夹", "Open Folder"),
       on_click=OpenFolderRequested,
       variant=Outline,
-      width=96.0,
+      width=104.0,
       height=26.0,
     ),
     width,
+    control_width=104.0,
   )
   let settings_row_value = settings_row(
-    "设置存储",
-    app_settings_key() + "（平台设置，不含密钥与笔记内容）",
+    trm(model, "设置存储", "Settings storage"),
+    app_settings_key() +
+    trm(
+      model, "（平台设置，不含密钥与笔记内容）", " (platform settings; no keys or note content)",
+    ),
     @views.text(
       model.settings.version.to_string(),
       role=Caption,
@@ -737,7 +865,9 @@ fn settings_about(model : AppModel, width : Double) -> @core.View[Msg] {
     [
       section_label("MoSpace"),
       @views.text(
-        "本地知识工作台 · MoonBit + MoUI",
+        trm(
+          model, "本地知识工作台 · MoonBit + MoUI", "Local knowledge workspace · MoonBit + MoUI",
+        ),
         role=Body,
         width~,
         height=22.0,
@@ -746,7 +876,10 @@ fn settings_about(model : AppModel, width : Double) -> @core.View[Msg] {
       .font(ui_font(13.0))
       .foreground(ui_text()),
       @views.text(
-        "笔记、代码阅读、双向链接、AI 助手、终端与远程浏览共用一套工作空间。",
+        trm(
+          model, "笔记、代码阅读、双向链接、AI 助手、终端与远程浏览共用一套工作空间。",
+          "Notes, code reading, backlinks, the AI assistant, terminals and remote browsing share one workspace.",
+        ),
         role=Caption,
         width~,
         height=34.0,
@@ -810,7 +943,7 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
   let header = @views.row(
     [
       @views.text(
-        "设置",
+        trm(model, "设置", "Settings"),
         role=Body,
         width=120.0,
         height=28.0,
@@ -820,7 +953,7 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
       .foreground(ui_text()),
       @views.spacer(min_length=8.0, weight=1.0),
       @views.button(
-        "完成",
+        trm(model, "完成", "Done"),
         on_click=SettingsClose,
         variant=Primary,
         width=72.0,
@@ -839,7 +972,7 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
         @views.column(
           [
             @views.text(
-              model.settings_section.label(),
+              model.settings_section.display_label(model.settings.language),
               role=Body,
               width=content_width,
               height=26.0,
@@ -861,29 +994,21 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
     align=@style.Start,
     justify=@style.Start,
   ).frame(width=body_width, height=sheet_height - 150.0)
-  let footer = @views.row(
-    [
-      @views.text(
-        "设置保存到平台设置存储，立即生效。",
-        role=Caption,
-        width=body_width - 96.0,
-        height=18.0,
-        align=TextStart,
-      )
-      .font(ui_font(11.0))
-      .foreground(ui_faint()),
-      @views.spacer(min_length=8.0, weight=1.0),
-      @views.button(
-        "关闭",
-        on_click=SettingsClose,
-        variant=Outline,
-        width=72.0,
-        height=26.0,
+  // One close action is enough: the header's primary button. The footer keeps
+  // the persistence note as a quiet status line instead of repeating the
+  // dismissal as a second, equally prominent control.
+  let footer = @views.text(
+      trm(
+        model, "设置保存到平台设置存储，立即生效。", "Settings are saved to platform settings and applied immediately.",
       ),
-    ],
-    spacing=8.0,
-    align=Center,
-  ).frame(width=body_width, height=26.0)
+      role=Caption,
+      width=body_width,
+      height=18.0,
+      align=TextStart,
+    )
+    .font(ui_font(11.0))
+    .foreground(ui_faint())
+    .frame(width=body_width, height=26.0)
   @views.container(
     @views.column(
       [
@@ -904,5 +1029,5 @@ pub fn settings_view(model : AppModel) -> @core.View[Msg] {
       @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
     ),
     padding=sheet_padding,
-  )
+  ).accessibility_label(trm(model, "设置", "Settings"))
 }

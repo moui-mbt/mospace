@@ -1,41 +1,103 @@
 ///|
-fn remote_entry_icon(entry : @remote.Entry) -> String {
+fn remote_entry_icon(entry : @remote.Entry, expanded : Bool) -> String {
   if entry.is_dir {
-    "▸"
+    if expanded {
+      "folder-open"
+    } else {
+      "folder"
+    }
   } else {
-    match @domain.classify_path(entry.path) {
-      @domain.Markdown => "¶"
-      @domain.Code => "‹›"
-      @domain.Image => "▧"
-      _ => "·"
+    path_icon(entry.path)
+  }
+}
+
+///|
+/// One visible line in the remote tree. `depth` is the nesting level used for
+/// indentation; only expanded folders contribute child rows.
+priv struct RemoteTreeRow {
+  entry : @remote.Entry
+  depth : Int32
+}
+
+///|
+fn append_remote_rows(
+  model : AppModel,
+  entries : Array[@remote.Entry],
+  depth : Int32,
+  rows : Array[RemoteTreeRow],
+) -> Unit {
+  for entry in entries {
+    rows.push({ entry, depth, })
+    if entry.is_dir && model.remote_expanded.get(entry.path).unwrap_or(false) {
+      match model.remote_children.get(entry.path) {
+        Some(children) => append_remote_rows(model, children, depth + 1, rows)
+        None => ()
+      }
     }
   }
 }
 
 ///|
+/// Flatten the loaded tree into the rows the panel draws. Expansion is the
+/// only thing that decides visibility, so a collapsed branch keeps its cached
+/// children without hiding its siblings.
+fn remote_visible_rows(model : AppModel) -> Array[RemoteTreeRow] {
+  let rows : Array[RemoteTreeRow] = []
+  append_remote_rows(
+    model,
+    model.remote_children.get(REMOTE_ROOT_PATH).unwrap_or([]),
+    0,
+    rows,
+  )
+  rows
+}
+
+///|
+fn remote_visible_count(model : AppModel) -> Int32 {
+  remote_visible_rows(model).length()
+}
+
+///|
 fn remote_entry_row(
   model : AppModel,
-  index : Int32,
-  entry : @remote.Entry,
+  row : RemoteTreeRow,
   width : Double,
 ) -> @core.View[Msg] {
-  let active = model.remote_file_path == entry.path
+  let entry = row.entry
+  let expanded = entry.is_dir &&
+    model.remote_expanded.get(entry.path).unwrap_or(false)
+  let loading = entry.is_dir &&
+    model.remote_loading_dirs.get(entry.path).unwrap_or(false)
+  let active = !entry.is_dir && model.remote_file_path == entry.path
   let key = "remote:" + entry.path
+  let indent = row.depth.to_double() * 14.0
   let content = @views.row(
     [
-      @views.text(
-        remote_entry_icon(entry),
-        role=Caption,
-        width=18.0,
+      @views.spacer(min_length=indent, weight=0.0),
+      @views.container(
+        app_icon(
+          remote_entry_icon(entry, expanded),
+          13.0,
+          if active {
+            ui_accent()
+          } else {
+            ui_muted()
+          },
+          entry.name,
+        ),
+        width=16.0,
         height=20.0,
-        align=TextCenter,
-      )
-      .font(mono_font(11.0))
-      .foreground(if active { ui_accent() } else { ui_muted() }),
+        background=ui_transparent(),
+        padding=0.0,
+      ),
       @views.text(
-        entry.name,
+        if loading {
+          entry.name + " …"
+        } else {
+          entry.name
+        },
         role=Body,
-        width=(width - 50.0).max(60.0),
+        width=(width - 42.0 - indent).max(60.0),
         height=20.0,
         align=TextStart,
       )
@@ -45,7 +107,7 @@ fn remote_entry_row(
     spacing=4.0,
     align=Center,
   ).frame(width=(width - 16.0).max(100.0), height=20.0)
-  @views.container(
+  let base = @views.container(
     @views.padding_xy(content, horizontal=8.0, vertical=3.0),
     width~,
     height=26.0,
@@ -59,35 +121,74 @@ fn remote_entry_row(
     corner_radius=5.0,
     padding=0.0,
   )
-  .on_tap(RemoteOpenEntry(index))
-  .on_hover(inside => RowHover(key, inside))
-  .accessibility_label(entry.path)
+  let kind = if entry.is_dir {
+    trm(model, "远程文件夹 ", "Remote folder ")
+  } else {
+    trm(model, "远程文件 ", "Remote file ")
+  }
+  let expanded_text = if entry.is_dir {
+    if expanded {
+      trm(model, "，已展开", ", expanded")
+    } else {
+      trm(model, "，已折叠", ", collapsed")
+    }
+  } else {
+    ""
+  }
+  let label = kind +
+    entry.path +
+    expanded_text +
+    (if active {
+      trm(model, "，当前打开", ", currently open")
+    } else {
+      ""
+    })
+  action_control(
+    base,
+    if entry.is_dir {
+      RemoteToggleDir(entry.path)
+    } else {
+      RemoteOpenEntry(entry.path)
+    },
+    label,
+    key~,
+    role=@core.SemanticsRole::TreeItem,
+    selected=Some(active),
+    expanded=if entry.is_dir { Some(expanded) } else { None },
+    radius=5.0,
+  ).on_hover(inside => RowHover(key, inside))
 }
 
 ///|
-/// The sidebar's remote page: connect to a host, walk its directories, and
-/// open a file as a read-only tab. Every `ssh` call runs through the worker
-/// queue, so a slow or unreachable host never blocks the window.
+/// The sidebar's remote page: connect to a host, expand its folders, and open
+/// a file as an editable tab. Saving writes the draft back over `ssh`. Every
+/// call runs through the worker queue, so a slow or unreachable host never
+/// blocks the window.
 fn remote_panel(
   model : AppModel,
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
+  let root_loaded = match model.remote_children.get(REMOTE_ROOT_PATH) {
+    Some(_) => true
+    None => false
+  }
+  let show_path = model.remote_root_host != ""
   let host_row = @views.row(
     [
       @views.text_field(
         model.remote_host,
         on_input=value => RemoteHostChanged(value),
         on_submit=Some(RemoteConnectRequested),
-        placeholder="user@host 或 ssh 别名",
+        placeholder=trm(model, "user@host 或 ssh 别名", "user@host or alias"),
         width=(width - 72.0).max(80.0),
         height=28.0,
-      ),
+      ).accessibility_label(trm(model, "远程主机", "Remote host")),
       @views.button(
-        if model.remote_entries.length() == 0 && model.remote_error == "" {
-          "连接"
+        if !root_loaded && model.remote_error == "" {
+          trm(model, "连接", "Connect")
         } else {
-          "刷新"
+          trm(model, "刷新", "Refresh")
         },
         on_click=RemoteConnectRequested,
         variant=Primary,
@@ -98,23 +199,21 @@ fn remote_panel(
     spacing=8.0,
     align=Center,
   ).frame(width~, height=28.0)
+  let current = remote_display_path("", model.remote_path)
+  let current_label = if current == "" { "." } else { current }
   let path_row = @views.row(
     [
       @views.button(
-        "←",
-        on_click=RemoteUpRequested,
+        trm(model, "折叠", "Collapse"),
+        on_click=RemoteCollapseAll,
         variant=Ghost,
-        width=24.0,
+        width=58.0,
         height=26.0,
       ),
       @views.text(
-        if model.remote_path == "" {
-          "."
-        } else {
-          model.remote_path
-        },
+        current_label,
         role=Caption,
-        width=(width - 60.0).max(80.0),
+        width=(width - 98.0).max(60.0),
         height=26.0,
         align=TextStart,
       )
@@ -126,27 +225,42 @@ fn remote_panel(
         variant=Ghost,
         width=24.0,
         height=26.0,
+      ).accessibility_label(
+        trm(model, "刷新远程目录", "Refresh remote folder"),
       ),
     ],
     spacing=6.0,
     align=Center,
   ).frame(width~, height=26.0)
-  let list_height = (height - 84.0).max(80.0)
+  let chrome = if show_path { 84.0 } else { 58.0 }
+  let list_height = (height - chrome).max(80.0)
+  let tree_rows = remote_visible_rows(model)
   let rows : Array[@core.View[Msg]] = []
-  for index in 0..<model.remote_entries.length() {
-    rows.push(
-      remote_entry_row(model, index, model.remote_entries[index], width),
-    )
+  for row in tree_rows {
+    rows.push(remote_entry_row(model, row, width))
   }
   let list = if rows.length() == 0 {
     @views.padding(
       @views.text(
         if model.remote_loading {
-          "正在连接…"
+          trm(model, "正在加载远端目录…", "Loading remote folder…")
+        } else if model.remote_error != "" {
+          trm(
+            model, "远端目录不可用，请检查主机和 ssh 配置。", "Remote folder unavailable; check the host and ssh config.",
+          )
         } else if model.remote_host == "" {
-          "填写 user@host 后点「连接」，远端目录会在这里列出。"
+          trm(
+            model, "填写 user@host 后点「连接」，远端目录会在这里列出。",
+            "Enter user@host and click Connect to list the remote folder here.",
+          )
+        } else if !root_loaded {
+          trm(
+            model, "点击「连接」加载远端目录。", "Click Connect to load the remote folder.",
+          )
         } else {
-          "此目录暂无可见文件。"
+          trm(
+            model, "此目录暂无可见文件。", "No visible files in this folder.",
+          )
         },
         role=Caption,
         width=(width - 20.0).max(80.0),
@@ -165,15 +279,20 @@ fn remote_panel(
       height=list_height,
       shows_indicator=!model.settings_open,
     )
+    .semantics_role(@core.SemanticsRole::Tree)
+    .accessibility_label(trm(model, "远程文件树", "Remote file tree"))
   }
   let status = if model.remote_error != "" {
     model.remote_error
   } else if model.remote_loading {
-    "正在连接…"
-  } else if model.remote_entries.length() == 0 {
-    "尚未连接"
+    trm(model, "正在加载…", "Loading…")
+  } else if !root_loaded {
+    trm(model, "尚未连接", "Not connected")
   } else {
-    model.remote_entries.length().to_string() + " 个条目 · 只读预览"
+    tree_rows.length().to_string() +
+    trm(
+      model, " 项 · 点击文件夹展开", " items · click folders to expand",
+    )
   }
   let footer = @views.text(
       status,
@@ -184,19 +303,18 @@ fn remote_panel(
     )
     .font(ui_font(11.0))
     .foreground(if model.remote_error != "" { ui_danger() } else { ui_faint() })
-  // The breadcrumb only means something once a host has been reached. Before
-  // that it rendered as an orphan "← ." row between the input and the hint.
-  let show_path = model.remote_entries.length() > 0 ||
-    model.remote_loading ||
-    model.remote_path != ""
+    .semantics_role(@core.SemanticsRole::Status)
+    .accessibility_label(
+      trm(model, "远程状态，", "Remote status, ") + status,
+    )
   let children : Array[@core.View[Msg]] = [host_row]
   if show_path {
     children.push(path_row)
   }
   children.push(list)
   children.push(footer)
-  @views.column(children, spacing=6.0, justify=@style.Start).frame(
-    width~,
-    height~,
-  )
+  @views.column(children, spacing=6.0, justify=@style.Start)
+  .frame(width~, height~)
+  .semantics_role(@core.SemanticsRole::Navigation)
+  .accessibility_label(trm(model, "远程资源管理器", "Remote explorer"))
 }

@@ -63,3 +63,26 @@ test "program commands keep only palette navigation while it is open" {
   assert_true(open > 0)
   assert_true(open < closed)
 }
+
+///|
+test "english command labels and groups stay available to display and menu code" {
+  let commands = app_commands(command_test_model())
+  let quick_open = find_app_command(commands, "quick-open").unwrap()
+  assert_eq(command_display_label(quick_open, @domain.Zh), "快速打开文件")
+  assert_eq(command_display_label(quick_open, @domain.En), "Quick Open")
+  assert_eq(command_display_group(quick_open, @domain.Zh), "导航")
+  assert_eq(command_display_group(quick_open, @domain.En), "Navigation")
+  let filtered = filter_app_commands(commands, "Quick Open")
+  assert_true(filtered.any(command => command.id == "quick-open"))
+}
+
+///|
+test "english program commands use the same localized labels as native menus" {
+  let model = command_test_model()
+  model.settings = { ..model.settings, language: @domain.En, }
+  let commands = app_program_commands(model, primary_modifier=Meta)
+  let labels = commands.map(entry => entry.command().label)
+  assert_true(labels.contains("Quick Open"))
+  assert_true(labels.contains("Toggle Reading Mode"))
+  assert_false(labels.contains("快速打开文件"))
+}

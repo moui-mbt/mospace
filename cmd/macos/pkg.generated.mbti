@@ -6,6 +6,9 @@ package "wzzc-dev/MoSpace/cmd/macos"
 // Errors
 
 // Types and methods
+type WindowHost
+
+type WindowSession
 
 // Type aliases
 

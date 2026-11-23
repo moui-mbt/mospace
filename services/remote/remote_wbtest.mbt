@@ -17,9 +17,18 @@ test "the up action stops at the remote filesystem root" {
 }
 
 ///|
+test "a remote write stages beside the target and keeps the path literal" {
+  let command = write_command("/srv/o'neil/app.sh")
+  assert_true(command.has_prefix("sh -c '"))
+  assert_true(command.contains("'\\''neil"))
+  assert_true(command.contains("tmp=$1.mosp-$$"))
+  assert_true(command.contains("cat > \"$tmp\" && mv \"$tmp\" \"$1\""))
+}
+
+///|
 test "a listing marks directories and drops the dot entries" {
   let entries = parse_listing(
-    "/srv", ".\r\n..\r\narchive/\r\nnotes/\r\nREADME.md\r\n",
+    "/srv", "./\r\n../\r\narchive/\r\nnotes/\r\nREADME.md\r\n",
   )
   assert_eq(entries.length(), 3)
   assert_eq(entries[0].name, "archive")

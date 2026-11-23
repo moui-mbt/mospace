@@ -48,15 +48,11 @@ fn inspector_tab_button(
   tab : InspectorTab,
   width : Double,
   active : Bool,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
-  @views.container(
-    @views.text(
-      tab.label(),
-      role=Caption,
-      width~,
-      height=20.0,
-      align=TextCenter,
-    )
+  let title = tab.display_label(language)
+  let base = @views.container(
+    @views.text(title, role=Caption, width~, height=20.0, align=TextCenter)
     .font(ui_font(11.5))
     .foreground(if active { ui_accent() } else { ui_muted() }),
     width~,
@@ -74,7 +70,16 @@ fn inspector_tab_button(
     },
     corner_radius=5.0,
     padding=0.0,
-  ).on_tap(SetInspectorTab(tab))
+  )
+  action_control(
+    base,
+    SetInspectorTab(tab),
+    title,
+    key="inspector-tab:" + tab.label(),
+    role=@core.SemanticsRole::Tab,
+    selected=Some(active),
+    radius=5.0,
+  )
 }
 
 ///|
@@ -87,16 +92,19 @@ fn inspector_tabs(model : AppModel, width : Double) -> @core.View[Msg] {
           InspectorTab::Outline,
           tab_width,
           model.inspector_tab is Outline,
+          language=model.settings.language,
         ),
         inspector_tab_button(
           InspectorTab::Links,
           tab_width,
           model.inspector_tab is Links,
+          language=model.settings.language,
         ),
         inspector_tab_button(
           InspectorTab::Trash,
           tab_width,
           model.inspector_tab is Trash,
+          language=model.settings.language,
         ),
       ],
       spacing=2.0,
@@ -118,6 +126,411 @@ fn inspector_hint(text : String, width : Double) -> @core.View[Msg] {
 }
 
 ///|
+/// Kind of a symbol the lightweight code outline can recognise. The outline is
+/// intentionally a source-order scan, not a full parser: it gives large code
+/// files a navigable map without waiting for semantic analysis.
+priv enum CodeOutlineKind {
+  OutlineFn
+  OutlineType
+  OutlineValue
+  OutlineTest
+}
+
+///|
+priv struct CodeOutlineItem {
+  label : String
+  kind : CodeOutlineKind
+  line : Int32
+}
+
+///|
+fn code_outline_marker(kind : CodeOutlineKind) -> String {
+  match kind {
+    OutlineFn => "ƒ"
+    OutlineType => "T"
+    OutlineValue => "•"
+    OutlineTest => "✓"
+  }
+}
+
+///|
+fn code_outline_keyword(token : String) -> CodeOutlineKind? {
+  match token {
+    "fn" | "function" | "def" | "func" => Some(CodeOutlineKind::OutlineFn)
+    "struct"
+    | "class"
+    | "enum"
+    | "trait"
+    | "type"
+    | "typealias"
+    | "interface"
+    | "impl"
+    | "extend"
+    | "mod" => Some(CodeOutlineKind::OutlineType)
+    "let" | "const" | "val" | "var" => Some(CodeOutlineKind::OutlineValue)
+    "test" => Some(CodeOutlineKind::OutlineTest)
+    _ => None
+  }
+}
+
+///|
+/// Split on spaces and tabs while keeping punctuation attached. Declaration
+/// labels are cleaned afterwards, which is enough for `fn foo() {` and
+/// `pub(all) struct Name {` without pulling in a parser.
+fn code_outline_tokens(text : String) -> Array[String] {
+  let tokens : Array[String] = []
+  let current = StringBuilder()
+  for ch in text {
+    if ch == ' ' || ch == '\t' || ch == '\r' {
+      if current.to_string() != "" {
+        tokens.push(current.to_string())
+        current.reset()
+      }
+    } else {
+      current.write_char(ch)
+    }
+  }
+  if current.to_string() != "" {
+    tokens.push(current.to_string())
+  }
+  tokens
+}
+
+///|
+fn code_outline_join_tokens(
+  tokens : Array[String],
+  start : Int32,
+  stop : String,
+) -> String {
+  let parts : Array[String] = []
+  for i in start..<tokens.length() {
+    let token = tokens[i]
+    if token == stop || token == "{" {
+      break
+    }
+    parts.push(token)
+  }
+  parts.join(" ")
+}
+
+///|
+fn code_outline_clean_label(text : String) -> String {
+  let out = StringBuilder()
+  for ch in text {
+    if ch == '(' ||
+      ch == '<' ||
+      ch == '{' ||
+      ch == '[' ||
+      ch == '=' ||
+      ch == ',' ||
+      ch == ')' ||
+      ch == ';' {
+      break
+    }
+    if ch != '"' && ch != '\'' {
+      out.write_char(ch)
+    }
+  }
+  out.to_string().trim().to_owned()
+}
+
+///|
+/// The trait name from one extension target such as
+/// `@moonbitlang/core/debug.Debug::{to_repr}` or `Eq::{not_equal, equal}`.
+/// The outline appends it so several extensions of the same type remain
+/// distinguishable.
+fn code_outline_trait_name(token : String) -> String {
+  let cleaned = code_outline_clean_label(token)
+  let text = if cleaned.has_suffix("::") {
+    cleaned[:cleaned.length() - 2].to_owned()
+  } else {
+    cleaned
+  }
+  let chars = text.to_array()
+  let mut start = 0
+  for i, ch in chars {
+    if ch == '/' || ch == '.' {
+      start = i + 1
+    }
+  }
+  text[start:].to_owned()
+}
+
+///|
+fn code_outline_extension_label(
+  tokens : Array[String],
+  keyword_index : Int32,
+) -> String {
+  let base = code_outline_clean_label(
+    code_outline_join_tokens(tokens, keyword_index + 1, "with"),
+  )
+  let mut with_index = -1
+  let first = keyword_index + 1
+  for i in first..<tokens.length() {
+    if tokens[i] == "with" {
+      with_index = i
+      break
+    }
+  }
+  if with_index >= 0 && with_index + 1 < tokens.length() {
+    let trait_name = code_outline_trait_name(tokens[with_index + 1])
+    if trait_name != "" {
+      return base + " · " + trait_name
+    }
+  }
+  base
+}
+
+///|
+/// Source-order declarations for the inspector's code outline. Only top-level
+/// lines are considered, so a local `let` inside a function never floods the
+/// map. Comments and attributes are skipped.
+fn code_outline(source : String) -> Array[CodeOutlineItem] {
+  let items : Array[CodeOutlineItem] = []
+  for line_index, raw in code_line_texts(source) {
+    if raw == "" || raw.has_prefix(" ") || raw.has_prefix("\t") {
+      continue
+    }
+    let text = raw.trim_end().to_owned()
+    if text == "" ||
+      text.has_prefix("//") ||
+      text.has_prefix("/*") ||
+      text.has_prefix("*") {
+      continue
+    }
+    let tokens = code_outline_tokens(text)
+    let mut keyword_index = -1
+    let mut kind = CodeOutlineKind::OutlineValue
+    for i, token in tokens {
+      if keyword_index < 0 {
+        match code_outline_keyword(token) {
+          Some(found) => {
+            keyword_index = i
+            kind = found
+          }
+          None => ()
+        }
+      }
+    }
+    if keyword_index < 0 {
+      continue
+    }
+    let keyword = tokens[keyword_index]
+    let label = match kind {
+      OutlineFn =>
+        if keyword_index + 1 < tokens.length() {
+          code_outline_clean_label(tokens[keyword_index + 1])
+        } else {
+          keyword
+        }
+      OutlineType =>
+        if keyword == "extend" {
+          code_outline_extension_label(tokens, keyword_index)
+        } else if keyword == "impl" {
+          code_outline_clean_label(
+            code_outline_join_tokens(tokens, keyword_index + 1, "with"),
+          )
+        } else if keyword_index + 1 < tokens.length() {
+          code_outline_clean_label(tokens[keyword_index + 1])
+        } else {
+          keyword
+        }
+      OutlineValue =>
+        if keyword_index + 1 < tokens.length() {
+          code_outline_clean_label(tokens[keyword_index + 1])
+        } else {
+          keyword
+        }
+      OutlineTest =>
+        code_outline_clean_label(
+          code_outline_join_tokens(tokens, keyword_index + 1, "{"),
+        )
+    }
+    if label == "" {
+      continue
+    }
+    items.push({ label, kind, line: line_index + 1, })
+    if items.length() >= 500 {
+      break
+    }
+  }
+  items
+}
+
+///|
+/// UTF-16 offset of the first character on a 1-based source line. The note
+/// session and code viewer both count offsets in characters, not bytes.
+fn code_offset_at_line(source : String, line : Int32) -> Int32 {
+  if line <= 1 {
+    return 0
+  }
+  let chars = source.to_array()
+  let mut current = 1
+  let mut offset = 0
+  while offset < chars.length() {
+    if current >= line {
+      break
+    }
+    if chars[offset] == '\n' {
+      current = current + 1
+    }
+    offset = offset + 1
+  }
+  offset
+}
+
+///|
+fn code_outline_panel(
+  model : AppModel,
+  path : String,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let doc = match model.store.get(path) {
+    Some(doc) => doc
+    None =>
+      return @views.column(
+        [
+          section_label(trm(model, "大纲", "Outline")),
+          inspector_hint(
+            trm(model, "正在读取代码…", "Reading code…"),
+            width,
+          ),
+        ],
+        spacing=8.0,
+      )
+  }
+  let items = code_outline(doc.draft)
+  if items.length() == 0 {
+    return @views.column(
+      [
+        section_label(trm(model, "大纲", "Outline")),
+        inspector_hint(
+          trm(
+            model, "此文件没有可识别的声明。", "No recognizable declarations in this file.",
+          ),
+          width,
+        ),
+      ],
+      spacing=8.0,
+    )
+  }
+  let low = if model.code_sel_start >= 1 { model.code_sel_start } else { -1 }
+  let high = if model.code_sel_end >= low { model.code_sel_end } else { low }
+  let language = code_language(path)
+  let rows : Array[@core.View[Msg]] = [
+    @views.row(
+      [
+        @views.text(
+          trm(model, "代码大纲 · ", "Code outline · ") +
+          items.length().to_string() +
+          trm(model, " 个符号", " symbols"),
+          role=Caption,
+          width=(width - 84.0).max(80.0),
+          height=18.0,
+          align=TextStart,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_muted()),
+        @views.spacer(min_length=4.0, weight=1.0),
+        @views.text(
+          if language == "plain" {
+            trm(model, "文本", "Text")
+          } else {
+            language
+          },
+          role=Caption,
+          width=72.0,
+          height=18.0,
+          align=TextEnd,
+        )
+        .font(mono_font(9.5))
+        .foreground(ui_faint()),
+      ],
+      spacing=4.0,
+      align=Center,
+    ),
+  ]
+  for item in items {
+    let selected = item.line >= low && item.line <= high
+    let key = "code-outline:" + item.line.to_string()
+    let label_width = (width - 57.0).max(80.0)
+    let content = @views.row(
+      [
+        @views.text(
+          code_outline_marker(item.kind),
+          role=Caption,
+          width=16.0,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(mono_font(10.5))
+        .foreground(if selected { ui_accent() } else { ui_faint() }),
+        @views.text(
+          fit_text(item.label, fit_budget(label_width - 8.0, 11.5), clean=false),
+          role=Body,
+          width=label_width,
+          height=20.0,
+          align=TextStart,
+        )
+        .font(ui_font(11.5))
+        .foreground(if selected { ui_accent() } else { ui_text() }),
+        @views.spacer(min_length=4.0, weight=1.0),
+        @views.text(
+          item.line.to_string(),
+          role=Caption,
+          width=20.0,
+          height=18.0,
+          align=TextEnd,
+        )
+        .font(mono_font(9.5))
+        .foreground(ui_faint()),
+      ],
+      spacing=3.0,
+      align=Center,
+    ).frame(width=(width - 8.0).max(80.0), height=20.0)
+    let base = @views.container(
+      @views.padding_xy(content, horizontal=4.0, vertical=2.0),
+      width~,
+      height=24.0,
+      background=if selected {
+        ui_accent_soft()
+      } else if model.hover_key == key {
+        ui_hover()
+      } else {
+        ui_surface()
+      },
+      corner_radius=4.0,
+      padding=0.0,
+    )
+    rows.push(
+      action_control(
+        base,
+        JumpToOffset(
+          if item.line <= 1 {
+            1
+          } else {
+            code_offset_at_line(doc.draft, item.line)
+          },
+        ),
+        item.label +
+        trm(model, "，第 ", ", line ") +
+        item.line.to_string() +
+        trm(model, " 行", ""),
+        key~,
+        selected=Some(selected),
+        radius=4.0,
+      ).on_hover(inside => RowHover(key, inside)),
+    )
+  }
+  @views.scroll_view(
+    @views.column(rows, spacing=2.0, justify=@style.Start),
+    width~,
+    height=(height - 28.0).max(120.0),
+  )
+}
+
+///|
 fn outline_panel(
   model : AppModel,
   width : Double,
@@ -127,9 +540,30 @@ fn outline_panel(
   if path == "" {
     return @views.column(
       [
-        section_label("大纲"),
+        section_label(trm(model, "大纲", "Outline")),
         inspector_hint(
-          "打开一篇 Markdown 笔记后显示标题结构。", width,
+          trm(
+            model, "打开一篇笔记或代码文件后显示大纲。", "Open a note or code file to see its outline.",
+          ),
+          width,
+        ),
+      ],
+      spacing=8.0,
+    )
+  }
+  let kind = @domain.classify_path(path)
+  if kind is @domain.Code {
+    return code_outline_panel(model, path, width, height)
+  }
+  if !(kind is @domain.Markdown) {
+    return @views.column(
+      [
+        section_label(trm(model, "大纲", "Outline")),
+        inspector_hint(
+          trm(
+            model, "此文件类型没有大纲。", "This file type has no outline.",
+          ),
+          width,
         ),
       ],
       spacing=8.0,
@@ -140,8 +574,13 @@ fn outline_panel(
     None =>
       return @views.column(
         [
-          section_label("大纲"),
-          inspector_hint("正在建立文档结构…", width),
+          section_label(trm(model, "大纲", "Outline")),
+          inspector_hint(
+            trm(
+              model, "正在建立文档结构…", "Building the document outline…",
+            ),
+            width,
+          ),
         ],
         spacing=8.0,
       )
@@ -150,9 +589,13 @@ fn outline_panel(
   if outline.length() == 0 {
     return @views.column(
       [
-        section_label("大纲"),
+        section_label(trm(model, "大纲", "Outline")),
         inspector_hint(
-          "这篇笔记还没有标题。使用 # 标题建立结构。", width,
+          trm(
+            model, "这篇笔记还没有标题。使用 # 标题建立结构。",
+            "This note has no headings yet. Add one with # to build structure.",
+          ),
+          width,
         ),
       ],
       spacing=8.0,
@@ -163,7 +606,9 @@ fn outline_panel(
     @views.row(
       [
         @views.text(
-          "大纲 · " + outline.length().to_string() + " 个标题",
+          trm(model, "大纲 · ", "Outline · ") +
+          outline.length().to_string() +
+          trm(model, " 个标题", " headings"),
           role=Caption,
           width=(width - 128.0).max(80.0),
           height=18.0,
@@ -174,9 +619,9 @@ fn outline_panel(
         @views.spacer(min_length=4.0, weight=1.0),
         @views.text(
           session.word_count.to_string() +
-          " 字 · 约 " +
+          trm(model, " 字 · 约 ", " words · ~") +
           session.reading_minutes.to_string() +
-          " 分钟",
+          trm(model, " 分钟", " min"),
           role=Caption,
           width=120.0,
           height=18.0,
@@ -212,23 +657,29 @@ fn outline_panel(
       spacing=4.0,
       align=Center,
     ).frame(width=(width - indent * 2.0).max(80.0), height=20.0)
+    let base = @views.container(
+      @views.padding_xy(content, horizontal=indent, vertical=2.0),
+      width~,
+      height=24.0,
+      background=if selected {
+        ui_accent_soft()
+      } else if model.hover_key == key {
+        ui_hover()
+      } else {
+        ui_surface()
+      },
+      corner_radius=4.0,
+      padding=0.0,
+    )
     rows.push(
-      @views.container(
-        @views.padding_xy(content, horizontal=indent, vertical=2.0),
-        width~,
-        height=24.0,
-        background=if selected {
-          ui_accent_soft()
-        } else if model.hover_key == key {
-          ui_hover()
-        } else {
-          ui_surface()
-        },
-        corner_radius=4.0,
-        padding=0.0,
-      )
-      .on_tap(JumpToOffset(item.source_start))
-      .on_hover(inside => RowHover(key, inside)),
+      action_control(
+        base,
+        JumpToOffset(item.source_start),
+        item.title,
+        key~,
+        selected=Some(selected),
+        radius=4.0,
+      ).on_hover(inside => RowHover(key, inside)),
     )
   }
   @views.scroll_view(
@@ -239,8 +690,13 @@ fn outline_panel(
 }
 
 ///|
-fn tag_row(tag : TagSummary, width : Double, hovered : Bool) -> @core.View[Msg] {
-  @views.container(
+fn tag_row(
+  tag : TagSummary,
+  width : Double,
+  hovered : Bool,
+  language~ : @domain.Language = @domain.Zh,
+) -> @core.View[Msg] {
+  let base = @views.container(
     @views.row(
       [
         @views.text(
@@ -272,15 +728,27 @@ fn tag_row(tag : TagSummary, width : Double, hovered : Bool) -> @core.View[Msg] 
     corner_radius=4.0,
     padding=2.0,
   )
-  .on_tap(SearchTag(tag.tag))
-  .on_hover(inside => RowHover("tag:" + tag.tag, inside))
+  action_control(
+    base,
+    SearchTag(tag.tag),
+    tr(language, "标签 #", "Tag #") +
+    tag.tag +
+    tr(language, "，", ", ") +
+    tag.count.to_string() +
+    tr(language, " 个引用", " references"),
+    key="tag:" + tag.tag,
+    radius=4.0,
+  ).on_hover(inside => RowHover("tag:" + tag.tag, inside))
 }
 
 ///|
-fn broken_status_label(status : @domain.LinkStatus) -> String {
+fn broken_status_label(
+  status : @domain.LinkStatus,
+  language~ : @domain.Language = @domain.Zh,
+) -> String {
   match status {
-    @domain.Missing => "缺失"
-    @domain.Ambiguous => "歧义"
+    @domain.Missing => tr(language, "缺失", "missing")
+    @domain.Ambiguous => tr(language, "歧义", "ambiguous")
     _ => status.label()
   }
 }
@@ -297,7 +765,7 @@ fn link_row(
   msg : Msg,
 ) -> @core.View[Msg] {
   let text_width = (width - 6.0).max(60.0)
-  @views.container(
+  let base = @views.container(
     @views.text(
       fit_text(label, fit_budget(text_width, 10.5), clean=false),
       role=Caption,
@@ -313,8 +781,14 @@ fn link_row(
     corner_radius=4.0,
     padding=3.0,
   )
-  .on_tap(msg)
-  .on_hover(inside => RowHover(key, inside))
+  action_control(
+    base,
+    msg,
+    label,
+    key~,
+    role=@core.SemanticsRole::Link,
+    radius=4.0,
+  ).on_hover(inside => RowHover(key, inside))
 }
 
 ///|
@@ -326,6 +800,7 @@ fn backlink_card(
   span_from : Int32,
   width : Double,
   hovered : Bool,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
   let inner = (width - 16.0).max(120.0)
   let tag_width = 96.0
@@ -375,7 +850,7 @@ fn backlink_card(
     spacing=2.0,
     justify=@style.Start,
   )
-  @views.container(
+  let base = @views.container(
     @views.padding_xy(content, horizontal=8.0, vertical=5.0),
     width~,
     background=if hovered { ui_hover() } else { ui_surface_alt() },
@@ -389,8 +864,14 @@ fn backlink_card(
     corner_radius=6.0,
     padding=0.0,
   )
-  .on_tap(OpenLocation(backlink.source, span_from))
-  .on_hover(inside => RowHover("backlink:" + backlink.source, inside))
+  action_control(
+    base,
+    OpenLocation(backlink.source, span_from),
+    backlink.title + tr(language, "，来自 ", ", from ") + backlink.source,
+    key="backlink:" + backlink.source,
+    role=@core.SemanticsRole::Link,
+    radius=6.0,
+  ).on_hover(inside => RowHover("backlink:" + backlink.source, inside))
 }
 
 ///|
@@ -403,18 +884,29 @@ fn links_panel(
   if path == "" {
     return @views.column(
       [
-        section_label("链接与标签"),
+        section_label(trm(model, "链接与标签", "Links and Tags")),
         inspector_hint(
-          "打开文件后显示反向链接、出链、标签与断链。", width,
+          trm(
+            model, "打开文件后显示反向链接、出链、标签与断链。",
+            "Open a file to see backlinks, outgoing links, tags and broken links.",
+          ),
+          width,
         ),
       ],
       spacing=8.0,
     )
   }
-  let rows : Array[@core.View[Msg]] = [section_label("反向链接")]
+  let rows : Array[@core.View[Msg]] = [
+    section_label(trm(model, "反向链接", "Backlinks")),
+  ]
   let backlinks = model.index.backlinks(path)
   if backlinks.length() == 0 {
-    rows.push(inspector_hint("暂无明确引用。", width))
+    rows.push(
+      inspector_hint(
+        trm(model, "暂无明确引用。", "No explicit references."),
+        width,
+      ),
+    )
   }
   for backlink in backlinks {
     let context = backlink.context(model.index)
@@ -427,13 +919,18 @@ fn links_panel(
         occurrence.span_from,
         width,
         model.hover_key == key,
+        language=model.settings.language,
       ),
     )
   }
   let outgoing = model.index.outgoing(path)
   if outgoing.length() > 0 {
     rows.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
-    rows.push(section_label("出链 · " + outgoing.length().to_string()))
+    rows.push(
+      section_label(
+        trm(model, "出链 · ", "Outgoing · ") + outgoing.length().to_string(),
+      ),
+    )
     for i, occurrence in outgoing {
       let key = "outlink:" + i.to_string()
       let text = if occurrence.label == "" {
@@ -458,7 +955,10 @@ fn links_panel(
       if record.tags.length() > 0 {
         rows.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
         rows.push(
-          section_label("标签 · " + record.tags.length().to_string()),
+          section_label(
+            trm(model, "标签 · ", "Tags · ") +
+            record.tags.length().to_string(),
+          ),
         )
         for tag in record.tags {
           let key = "linktag:" + tag
@@ -479,12 +979,19 @@ fn links_panel(
   let broken = model.index.broken_links(path)
   if broken.length() > 0 {
     rows.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
-    rows.push(section_label("需要修复 · " + broken.length().to_string()))
+    rows.push(
+      section_label(
+        trm(model, "需要修复 · ", "Needs fixing · ") +
+        broken.length().to_string(),
+      ),
+    )
     for item in broken {
       let key = "broken:" + item.occurrence.target
       rows.push(
         link_row(
-          broken_status_label(item.status) + "：" + item.occurrence.target,
+          broken_status_label(item.status, language=model.settings.language) +
+          trm(model, "：", ": ") +
+          item.occurrence.target,
           width,
           ui_danger(),
           model.hover_key == key,
@@ -495,7 +1002,7 @@ fn links_panel(
     }
   }
   rows.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
-  rows.push(section_label("文档操作"))
+  rows.push(section_label(trm(model, "文档操作", "Document actions")))
   rows.push(
     @views.text(
       path,
@@ -511,26 +1018,28 @@ fn links_panel(
     @views.text_field(
       model.rename_target,
       on_input=value => RenameChanged(value),
-      placeholder="notes/新名称.md",
+      placeholder=trm(model, "notes/新名称.md", "notes/new-name.md"),
       width~,
       height=28.0,
+    ).accessibility_label(
+      trm(model, "重命名目标路径", "Rename target path"),
     ),
   )
   rows.push(
     @views.row(
       [
         @views.button(
-          "更新引用并重命名",
+          trm(model, "更新引用并重命名", "Update & Rename"),
           on_click=RenameApplyRequested,
           variant=Primary,
-          width=112.0,
+          width=128.0,
           height=28.0,
         ),
         @views.button(
-          "移到回收站",
+          trm(model, "移到回收站", "Move to Trash"),
           on_click=TrashRequested,
           variant=Outline,
-          width=92.0,
+          width=104.0,
           height=28.0,
         ),
       ],
@@ -549,8 +1058,9 @@ fn trash_entry_row(
   entry : @filesystem.TrashEntry,
   width : Double,
   hovered : Bool,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
-  let name_width = (width - 74.0).max(80.0)
+  let name_width = (width - 82.0).max(80.0)
   @views.container(
     @views.row(
       [
@@ -558,15 +1068,13 @@ fn trash_entry_row(
           [
             @views.row(
               [
-                @views.text(
-                  path_glyph(entry.path),
-                  role=Caption,
+                @views.container(
+                  app_icon(path_icon(entry.path), 11.0, ui_faint(), entry.path),
                   width=18.0,
                   height=20.0,
-                  align=TextStart,
-                )
-                .font(mono_font(10.0))
-                .foreground(ui_faint()),
+                  background=ui_transparent(),
+                  padding=0.0,
+                ),
                 @views.text(
                   entry.path,
                   role=Body,
@@ -581,7 +1089,7 @@ fn trash_entry_row(
               align=Center,
             ),
             @views.text(
-              "批次 " + entry.stamp,
+              tr(language, "批次 ", "Batch ") + entry.stamp,
               role=Caption,
               width=name_width,
               height=16.0,
@@ -594,10 +1102,10 @@ fn trash_entry_row(
         ),
         @views.spacer(min_length=4.0, weight=1.0),
         @views.button(
-          "恢复",
+          tr(language, "恢复", "Restore"),
           on_click=TrashRestoreRequested(entry.stamp, entry.path),
           variant=Outline,
-          width=52.0,
+          width=60.0,
           height=26.0,
         ),
       ],
@@ -631,14 +1139,16 @@ fn trash_panel(
     @views.row(
       [
         section_label(
-          "回收站 · " + entries.length().to_string() + " 个文件",
+          trm(model, "回收站 · ", "Trash · ") +
+          entries.length().to_string() +
+          trm(model, " 个文件", " files"),
         ),
         @views.spacer(min_length=4.0, weight=1.0),
         @views.button(
           if model.trash_confirm_empty {
-            "确认清空"
+            trm(model, "确认清空", "Confirm")
           } else {
-            "清空"
+            trm(model, "清空", "Empty")
           },
           on_click=TrashEmptyRequested,
           variant=Outline,
@@ -653,14 +1163,20 @@ fn trash_panel(
   if entries.length() == 0 {
     rows.push(
       inspector_hint(
-        "回收站为空。删除的文件会保留在 .mospace/trash，随时可以恢复。",
+        trm(
+          model, "回收站为空。删除的文件会保留在 .mospace/trash，随时可以恢复。",
+          "Trash is empty. Deleted files stay in .mospace/trash and can be restored.",
+        ),
         width,
       ),
     )
   } else {
     rows.push(
       inspector_hint(
-        "恢复会放回原路径；同名文件存在时自动加 -1、-2 后缀。",
+        trm(
+          model, "恢复会放回原路径；同名文件存在时自动加 -1、-2 后缀。",
+          "Restore returns a file to its original path; name clashes get -1, -2 suffixes.",
+        ),
         width,
       ),
     )
@@ -670,6 +1186,7 @@ fn trash_panel(
           entry,
           width,
           model.hover_key == "trash:" + entry.stamp + ":" + entry.path,
+          language=model.settings.language,
         ),
       )
     }
@@ -692,7 +1209,7 @@ pub fn tag_panel(
   let rows : Array[@core.View[Msg]] = [
     @views.row(
       [
-        section_label("工作空间标签"),
+        section_label(trm(model, "工作空间标签", "Workspace tags")),
         @views.spacer(min_length=4.0, weight=1.0),
         @views.text(
           tags.length().to_string(),
@@ -711,12 +1228,23 @@ pub fn tag_panel(
   if tags.length() == 0 {
     rows.push(
       inspector_hint(
-        "还没有标签。在笔记 frontmatter 或正文写 #标签。", width,
+        trm(
+          model, "还没有标签。在笔记 frontmatter 或正文写 #标签。",
+          "No tags yet. Add #tag in a note's frontmatter or body.",
+        ),
+        width,
       ),
     )
   }
   for tag in tags {
-    rows.push(tag_row(tag, width, model.hover_key == "tag:" + tag.tag))
+    rows.push(
+      tag_row(
+        tag,
+        width,
+        model.hover_key == "tag:" + tag.tag,
+        language=model.settings.language,
+      ),
+    )
   }
   @views.scroll_view(
     @views.column(rows, spacing=3.0, justify=@style.Start),

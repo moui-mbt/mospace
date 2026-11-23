@@ -134,3 +134,26 @@ test "delete then create is a modification" {
     @filesystem.Removed,
   )
 }
+
+///|
+test "preview decoding trims a partial trailing glyph" {
+  // 你好世 in UTF-8, cut in the middle of 世.
+  let bytes : Bytes = [
+    b'\xE4', b'\xBD', b'\xA0', b'\xE5', b'\xA5', b'\xBD', b'\xE4',
+  ]
+  let loaded = @filesystem.loaded_text_file("notes/big.md", bytes, 81L, true) catch {
+    err => fail("preview decode failed: \{err}")
+  }
+  assert_eq(loaded.text, "你好")
+  assert_eq(loaded.size, 81L)
+  assert_true(loaded.truncated)
+  assert_eq(loaded.encoding, @filesystem.Utf8)
+  // A full read keeps strict decoding: an incomplete tail is still rejected.
+  try {
+    ignore(@filesystem.loaded_text_file("notes/bad.md", bytes, 7L, false))
+    fail("expected strict decoding to reject the partial tail")
+  } catch {
+    @filesystem.FsError::InvalidUtf8(_) => ()
+    _ => fail("unexpected error kind")
+  }
+}

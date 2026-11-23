@@ -10,6 +10,9 @@ pub(all) struct LoadedFile {
   revision : @domain.Revision
   size : Int64
   had_lone_cr : Bool
+  /// True when only a bounded prefix was read. Such a file opens read-only,
+  /// because saving the preview would overwrite the rest of the document.
+  truncated : Bool
 }
 
 ///|
@@ -129,6 +132,7 @@ pub async fn load_text_file(
     revision,
     size: bytes.length().to_int64(),
     had_lone_cr: decoded.had_lone_cr,
+    truncated: false,
   }
 }
 

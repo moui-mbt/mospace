@@ -34,6 +34,8 @@ pub async fn file_exists(String, String) -> Bool
 
 pub fn file_exists_sync(String, String) -> Bool
 
+pub fn file_size_sync(String, String) -> Int64 raise FsError
+
 pub fn has_utf8_bom(BytesView) -> Bool
 
 pub fn import_external_files_sync(String, String, Array[String]) -> ImportOutcome
@@ -48,6 +50,8 @@ pub async fn load_text_file(String, String) -> LoadedFile raise FsError
 
 pub fn load_text_file_sync(String, String) -> LoadedFile raise FsError
 
+pub fn loaded_text_file(String, Bytes, Int64, Bool) -> LoadedFile raise FsError
+
 pub fn merge_watch_kind(WatchKind, WatchKind) -> WatchKind
 
 pub async fn move_to_trash(String, String, String) -> String raise FsError
@@ -59,6 +63,8 @@ pub fn normalize_line_endings(String) -> (String, LineEnding, Bool)
 pub async fn read_binary(String, String) -> Bytes raise FsError
 
 pub fn read_binary_sync(String, String) -> Bytes raise FsError
+
+pub fn read_file_chunk_sync(String, String, Int64, Int32) -> Bytes raise FsError
 
 pub fn relative_to_root(String, String) -> String?
 
@@ -151,6 +157,7 @@ pub(all) struct LoadedFile {
   revision : @domain.Revision
   size : Int64
   had_lone_cr : Bool
+  truncated : Bool
 }
 pub fn LoadedFile::equal(Self, Self) -> Bool
 pub fn LoadedFile::not_equal(Self, Self) -> Bool

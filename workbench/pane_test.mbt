@@ -322,3 +322,23 @@ test "dragging a tab to a pane edge splits it into a fresh group" {
     split.panes.leaf_kind(split.active_pane) is Some(@workbench.Document(1)),
   )
 }
+
+///|
+test "layout presets have english display labels and descriptions" {
+  assert_eq(
+    @workbench.LayoutPreset::Single.display_label(@domain.En),
+    "Single Pane",
+  )
+  assert_eq(
+    @workbench.LayoutPreset::Columns.display_label(@domain.En),
+    "Two Columns",
+  )
+  assert_eq(
+    @workbench.LayoutPreset::Grid.display_label(@domain.En),
+    "Four Grid",
+  )
+  assert_eq(
+    @workbench.LayoutPreset::TerminalRight.display_description(@domain.En),
+    "Keep the document layout and add a full-height terminal on the right",
+  )
+}

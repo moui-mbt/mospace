@@ -185,13 +185,16 @@ test "palette tab hover keys are scoped per mode" {
 }
 
 ///|
-test "palette command groups map to their own glyphs" {
-  assert_eq(palette_group_glyph("导航"), "→")
-  assert_eq(palette_group_glyph("文件"), "¶")
-  assert_eq(palette_group_glyph("视图"), "▤")
-  assert_eq(palette_group_glyph("编辑"), "✎")
-  assert_eq(palette_group_glyph("AI"), "✧")
-  assert_eq(palette_group_glyph("其它"), "·")
+test "palette command groups map to their own icons" {
+  assert_eq(palette_group_icon("导航"), "compass")
+  assert_eq(palette_group_icon("文件"), "file-text")
+  assert_eq(palette_group_icon("视图"), "panel-left")
+  assert_eq(palette_group_icon("编辑"), "pencil")
+  assert_eq(palette_group_icon("AI"), "zap")
+  assert_eq(palette_group_icon("其它"), "more-horizontal")
+  for group in ["导航", "文件", "视图", "编辑", "AI", "其它"] {
+    assert_true(@views.lucide_has(palette_group_icon(group)))
+  }
   assert_eq(palette_mode_shortcut(PaletteMode::Files), "⌘P")
   assert_eq(palette_mode_shortcut(PaletteMode::Commands), "⌘⇧P")
   assert_eq(palette_mode_shortcut(PaletteMode::Search), "⌘⇧F")

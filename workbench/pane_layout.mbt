@@ -37,6 +37,48 @@ pub fn LayoutPreset::description(self : LayoutPreset) -> String {
 }
 
 ///|
+/// Localized preset name for the palette and the applied-layout status line.
+pub fn LayoutPreset::display_label(
+  self : LayoutPreset,
+  language : @domain.Language,
+) -> String {
+  match language {
+    @domain.Zh => self.label()
+    @domain.En =>
+      match self {
+        Single => "Single Pane"
+        Columns => "Two Columns"
+        Rows => "Two Rows"
+        Grid => "Four Grid"
+        TerminalRight => "Terminal Right"
+        TerminalBottom => "Terminal Bottom"
+      }
+  }
+}
+
+///|
+/// Localized one-line explanation shown under the preset name.
+pub fn LayoutPreset::display_description(
+  self : LayoutPreset,
+  language : @domain.Language,
+) -> String {
+  match language {
+    @domain.Zh => self.description()
+    @domain.En =>
+      match self {
+        Single => "Merge every tab into one pane"
+        Columns => "Two equal-width panes for side-by-side reading"
+        Rows => "Two equal-height panes for stacked reading"
+        Grid => "A 2×2 grid of four independent panes"
+        TerminalRight =>
+          "Keep the document layout and add a full-height terminal on the right"
+        TerminalBottom =>
+          "Keep the document layout and add a full-width terminal at the bottom"
+      }
+  }
+}
+
+///|
 pub fn LayoutPreset::keywords(self : LayoutPreset) -> String {
   match self {
     Single => "单栏 合并 single focus"

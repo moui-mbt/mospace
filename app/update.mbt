@@ -7,6 +7,9 @@ pub(all) enum Msg {
   ToggleDir(String)
   SelectFile(String)
   FileLoaded(String, Result[@filesystem.LoadedFile, String])
+  /// One frame of chunked document loading; carries no payload because the
+  /// active loads already live in the model keyed by path.
+  FileLoadTick
   DraftChanged(String, String)
   SaveRequested(String)
   FileSaved(String, Result[@filesystem.SaveResult, String])
@@ -74,12 +77,25 @@ pub(all) enum Msg {
   ClipboardWritten(Result[Unit, String])
   NewNoteRequested
   NewNoteSaved(String, Result[@filesystem.SaveResult, String])
+  /// Open another application window on the current workspace.
+  NewWindowRequested
+  /// Close the focused application window (⌘⇧W).
+  CloseWindowRequested
+  /// Sample the native key window while a multi-window host is active.
+  WindowFocusTick
   RefreshRequested
   StatusMessage(String)
+  /// One timer sample while a transient status toast is visible.
+  NoticeTick
+  /// The reader dismissed the toast before its deadline.
+  ToastDismissed
   ActivateTab(String)
   ActivateTabInGroup(Int32, String)
   FocusGroup(Int32)
   CodeScrolled(Double)
+  /// Caret moved in the editable code surface. Used only to keep the
+  /// controlled scroll window following the caret.
+  CodeCaretChanged(Int32)
   ToggleSourceMode
   ToggleReadMode
   ToggleCodeMode
@@ -92,9 +108,16 @@ pub(all) enum Msg {
   AppSettingsLoaded(String?)
   AppSettingsSaved
   SetNoteOpenMode(@domain.NoteOpenMode)
+  SetLanguage(@domain.Language)
   SetThemeMode(@domain.ThemeMode)
   ThemeAccentChanged(String)
   ThemeAccentReset
+  /// Sample the host light/dark appearance. The timer only runs while the
+  /// preference is `SystemMode`; a probe that cannot reach the host is a
+  /// quiet no-op so it never displaces real status feedback.
+  SystemThemePoll
+  SystemThemeLoaded(@core.ColorScheme)
+  SystemThemeUnavailable
   ReadingWidthStep(Int32)
   TerminalShellChanged(String)
   TerminalFontStep(Int32)
@@ -135,12 +158,14 @@ pub(all) enum Msg {
   TerminalPasteFinished(Int32, Result[String, String])
   RemoteToggle
   RemoteHostChanged(String)
-  RemotePathChanged(String)
   RemoteConnectRequested
-  RemoteListed(Result[@remote.Listing, String])
-  RemoteOpenEntry(Int32)
-  RemoteUpRequested
+  RemoteListed(String, Result[@remote.Listing, String])
+  RemoteOpenEntry(String)
+  RemoteToggleDir(String)
+  RemoteCollapseAll
   RemoteFileLoaded(String, Result[String, String])
+  RemoteSaved(String, Result[Unit, String])
+  RemoteSaveConflict(String)
   RenameChanged(String)
   RenameApplyRequested
   RenameApplied(Result[String, String])
@@ -191,7 +216,12 @@ fn job_cancel() -> () -> Unit {
 fn enqueue(model : AppModel, job : Job) -> Unit {
   let queued = model.queue.try_put(job) catch { _ => false }
   if !queued {
-    model.set_status("后台任务队列不可用，请稍后重试。", true)
+    model.set_status(
+      trm(
+        model, "后台任务队列不可用，请稍后重试。", "Background task queue is unavailable; try again later.",
+      ),
+      true,
+    )
   }
 }
 
@@ -248,9 +278,13 @@ fn code_find_step(
     }
   }
   model.code_find_index = position
-  model.code_scroll = (selected - 4).max(0).to_double() * 20.0
+  model.code_scroll = (selected - 4).max(0).to_double() * CODE_LINE_HEIGHT
   model.set_status(
-    "代码匹配 " + position.to_string() + "/" + count.to_string() + " 行",
+    trm(model, "代码匹配 ", "Code match ") +
+    position.to_string() +
+    "/" +
+    count.to_string() +
+    trm(model, " 行", " lines"),
     false,
   )
 }
@@ -297,14 +331,160 @@ fn list_dir_effect(model : AppModel, path : String) -> @moui.Effect[Msg] {
 }
 
 ///|
-fn load_file_effect(model : AppModel, path : String) -> @moui.Effect[Msg] {
-  @moui.Effect::task(key="file:" + path, start=emit => {
-    let result = Ok(@filesystem.load_text_file_sync(model.root, path)) catch {
-      err => Err(err.to_string())
+/// Normal loads advance one MiB per frame. Previews use a smaller window so a
+/// 512 KiB preview still paints several progress frames instead of flashing.
+const FILE_LOAD_CHUNK_BYTES : Int32 = 1_048_576
+
+///|
+const FILE_PREVIEW_CHUNK_BYTES : Int32 = 65_536
+
+///|
+const FILE_PREVIEW_LIMIT_BYTES : Int64 = 524_288L
+
+///|
+fn chunk_size(load : FileLoad) -> Int32 {
+  if load.preview {
+    FILE_PREVIEW_CHUNK_BYTES
+  } else {
+    FILE_LOAD_CHUNK_BYTES
+  }
+}
+
+///|
+/// Read one window of an in-flight load, then finish it when the planned byte
+/// count is reached. A short first read is reported as an error; a short later
+/// read means the file shrank underneath the reader, so the bytes already read
+/// are opened rather than looping forever.
+fn advance_file_load(model : AppModel, path : String) -> Unit {
+  match model.file_loads.get(path) {
+    None => ()
+    Some(load) =>
+      if load.loaded < load.goal {
+        let remaining = load.goal - load.loaded
+        let want = remaining.min(chunk_size(load).to_int64()).to_int()
+        let chunk = Some(
+          @filesystem.read_file_chunk_sync(model.root, path, load.loaded, want),
+        ) catch {
+          err => {
+            model.file_loads.remove(path)
+            model.set_status(
+              trm(model, "无法读取 ", "Cannot read ") +
+              path +
+              trm(model, "：", ": ") +
+              err.to_string(),
+              true,
+            )
+            None
+          }
+        }
+        match chunk {
+          None => ()
+          Some(bytes) =>
+            if bytes.length() == 0 && load.loaded == 0L && load.goal > 0L {
+              model.file_loads.remove(path)
+              model.set_status(
+                trm(
+                  model,
+                  "无法读取 " + path + "：文件为空或读取失败。",
+                  "Cannot read " +
+                  path +
+                  ": the file is empty or the read failed.",
+                ),
+                true,
+              )
+            } else {
+              load.chunks.push(bytes)
+              load.loaded = load.loaded + bytes.length().to_int64()
+              if load.loaded >= load.goal || bytes.length() < want {
+                finish_file_load(model, path)
+              }
+            }
+        }
+      } else {
+        finish_file_load(model, path)
+      }
+  }
+}
+
+///|
+fn finish_file_load(model : AppModel, path : String) -> Unit {
+  let load = match model.file_loads.remove_and_get(path) {
+    Some(load) => load
+    None => return
+  }
+  let mut bytes : Bytes = Bytes::make(0, b'\x00')
+  for chunk in load.chunks {
+    bytes = bytes + chunk
+  }
+  let loaded = @filesystem.loaded_text_file(
+    path,
+    bytes,
+    load.full_size,
+    load.preview,
+  ) catch {
+    err => {
+      model.set_status(
+        trm(model, "无法打开 ", "Cannot open ") +
+        path +
+        trm(model, "：", ": ") +
+        err.to_string(),
+        true,
+      )
+      return
     }
-    emit(FileLoaded(path, result))
-    None
-  })
+  }
+  apply_loaded_file(model, path, loaded, preview_bytes=load.loaded)
+}
+
+///|
+fn advance_all_file_loads(model : AppModel) -> Unit {
+  let paths : Array[String] = []
+  for path, _ in model.file_loads {
+    paths.push(path)
+  }
+  for path in paths {
+    advance_file_load(model, path)
+  }
+}
+
+///|
+/// Start a guarded read. Small ordinary files complete in this call so a click
+/// still opens them instantly; large files and previews stay in `file_loads`
+/// and are advanced by the timer subscription one frame at a time.
+fn start_file_load(model : AppModel, path : String) -> Bool {
+  if model.store.is_open(path) {
+    return true
+  }
+  let size = @filesystem.file_size_sync(model.root, path) catch {
+    err => {
+      model.set_status(
+        trm(model, "无法打开 ", "Cannot open ") +
+        path +
+        trm(model, "：", ": ") +
+        err.to_string(),
+        true,
+      )
+      return false
+    }
+  }
+  let preview = size > model.text_ceiling()
+  let goal = if preview { size.min(FILE_PREVIEW_LIMIT_BYTES) } else { size }
+  let load : FileLoad = {
+    path,
+    goal,
+    full_size: size,
+    loaded: 0L,
+    preview,
+    chunks: [],
+  }
+  model.file_loads.set(path, load)
+  if goal == 0L || (!preview && goal <= FILE_LOAD_CHUNK_BYTES.to_int64()) {
+    advance_file_load(model, path)
+  }
+  // A missing doc after a successful start means the guarded decode failed
+  // synchronously; the status message is already set and the caller keeps the
+  // tab, so the user can see the error instead of a permanently loading pane.
+  true
 }
 
 ///|
@@ -362,11 +542,29 @@ fn app_settings_read_effect(
 }
 
 ///|
+/// Query the host's light/dark appearance through the platform service. The
+/// result is a message rather than a direct mutation because the appearance
+/// service may complete on a worker; update decides whether the palette needs
+/// to change, so repeated samples are cheap.
+fn system_theme_effect(services : @services.AppServices) -> @moui.Effect[Msg] {
+  services
+  .appearance()
+  .system_color_scheme()
+  .effect(map=result => {
+    match result {
+      Success(scheme) => SystemThemeLoaded(scheme)
+      Failure(_) => SystemThemeUnavailable
+      Cancelled => SystemThemeUnavailable
+    }
+  })
+}
+
+///|
 /// Push the stored appearance into the runtime palette and repaint open notes.
 /// Views read palette accessors each frame, so this is all a mode/accent switch
 /// needs before the next render.
 fn apply_settings_theme(model : AppModel) -> Unit {
-  apply_theme(model.settings.theme)
+  apply_theme(model.settings.theme, system_dark=model.system_dark)
   refresh_note_palettes(model.note_sessions)
 }
 
@@ -382,6 +580,24 @@ fn save_app_settings_effect(
     @domain.app_settings_to_json_string(model.settings),
   )
   .effect(map=_ => AppSettingsSaved)
+}
+
+///|
+/// Re-install the native menu bar with localized titles. macOS keeps the
+/// installed action handler; the menu item order and action ids are stable
+/// across languages, so clicks still dispatch to the same runtime commands.
+/// The service is a no-op on hosts without a native menu bar.
+fn application_menu_effect(
+  model : AppModel,
+  services : @services.AppServices,
+) -> @moui.Effect[Msg] {
+  let language = model.settings.language
+  services
+  .menus()
+  .install_application(
+    application_menus(primary_modifier=model.primary_modifier, language~),
+  )
+  .effect(map=_ => Noop)
 }
 
 ///|
@@ -673,7 +889,10 @@ fn begin_terminal_session(model : AppModel, pane_id : Int32) -> Unit {
   state.pane_width = 0.0
   state.pane_height = 0.0
   request_terminal_focus_active(model)
-  model.set_status("正在启动终端…", false)
+  model.set_status(
+    trm(model, "正在启动终端…", "Starting terminal…"),
+    false,
+  )
 }
 
 ///|
@@ -692,7 +911,10 @@ fn start_terminal_session(
   state.transcript.set_max_lines(model.settings.terminal.scrollback)
   if id == 0 {
     state.transcript.push_line(
-      "✕ 终端服务未启动：PTY 泵由桌面入口托管，请从应用窗口重试。",
+      trm(
+        model, "✕ 终端服务未启动：PTY 泵由桌面入口托管，请从应用窗口重试。",
+        "✕ Terminal service is not running: the PTY pump is hosted by the desktop entry point; retry from the app window.",
+      ),
     )
     state.session = 0
     state.running = false
@@ -713,13 +935,18 @@ fn start_terminal_session(
 }
 
 ///|
-fn remote_target_of(model : AppModel) -> @remote.Target {
+fn remote_target_for(model : AppModel, host : String) -> @remote.Target {
   @remote.Target::new(
-    host=model.remote_host,
+    host~,
     port=model.settings.remote.port,
     identity=model.settings.remote.identity,
     timeout_seconds=model.settings.remote.timeout_seconds,
   )
+}
+
+///|
+fn remote_target_of(model : AppModel) -> @remote.Target {
+  remote_target_for(model, model.remote_host)
 }
 
 ///|
@@ -736,6 +963,98 @@ fn remote_read_effect(model : AppModel, path : String) -> @moui.Effect[Msg] {
   let target = remote_target_of(model)
   @moui.Effect::task(key="remote-read:" + target.host + ":" + path, start=emit => {
     enqueue(model, RemoteRead(target~, path~, emit~))
+    Some(job_cancel())
+  })
+}
+
+///|
+/// The tree root is the login directory. Subdirectory entries stay relative
+/// to it (`./notes`), which is exactly what `ssh ls` returns.
+const REMOTE_ROOT_PATH : String = "."
+
+///|
+/// Collapse one branch and, when the breadcrumb pointed inside it, move the
+/// breadcrumb to the branch's parent. Cached children stay in the map so
+/// reopening the branch is instant.
+fn remote_fold_dir(model : AppModel, path : String) -> Unit {
+  model.remote_expanded[path] = false
+  let parent = @remote.parent_path(path)
+  let parent = if parent == "" { REMOTE_ROOT_PATH } else { parent }
+  if model.remote_path == path || model.remote_path.has_prefix(path + "/") {
+    model.remote_path = parent
+  }
+}
+
+///|
+/// One refresh loads the root, every expanded directory and the focused
+/// directory, so cached trees stay fresh without losing expansion state.
+fn remote_refresh_paths(model : AppModel) -> Array[String] {
+  let paths : Array[String] = [REMOTE_ROOT_PATH]
+  for path, expanded in model.remote_expanded {
+    if expanded && !paths.contains(path) {
+      paths.push(path)
+    }
+  }
+  if model.remote_path != "" && !paths.contains(model.remote_path) {
+    paths.push(model.remote_path)
+  }
+  paths
+}
+
+///|
+fn remote_refresh_effect(
+  model : AppModel,
+  paths : Array[String],
+) -> @moui.Effect[Msg] {
+  let effects : Array[@moui.Effect[Msg]] = []
+  for path in paths {
+    model.remote_loading_dirs[path] = true
+    effects.push(remote_list_effect(model, path))
+  }
+  model.remote_loading = model.remote_loading_dirs.length() > 0
+  @moui.Effect::batch(effects)
+}
+
+///|
+/// Discard the tree when the connection target changes. Open tabs keep their
+/// own path/host maps, so a save still targets the host it was opened from.
+fn reset_remote_tree(model : AppModel) -> Unit {
+  model.remote_children = Map([])
+  model.remote_expanded = Map([])
+  model.remote_loading_dirs = Map([])
+  model.remote_path = REMOTE_ROOT_PATH
+  model.remote_file_path = ""
+  model.remote_file_text = ""
+  model.remote_loading = false
+  model.remote_error = ""
+}
+
+///|
+fn remote_write_effect(
+  model : AppModel,
+  store_path : String,
+  host : String,
+  path : String,
+  text : String,
+  expected_revision : @domain.Revision,
+  force : Bool,
+) -> @moui.Effect[Msg] {
+  let target = remote_target_for(model, host)
+  let suffix = if force { ":force" } else { "" }
+  let key = "remote-write:" + host + ":" + path + suffix
+  @moui.Effect::task(key~, start=emit => {
+    enqueue(
+      model,
+      RemoteWrite(
+        target~,
+        store_path~,
+        path~,
+        text~,
+        expected_revision~,
+        force~,
+        emit~,
+      ),
+    )
     Some(job_cancel())
   })
 }
@@ -811,7 +1130,13 @@ fn jump_to_offset(model : AppModel, path : String, offset : Int32) -> Unit {
         let line = @domain.line_at_offset(doc.draft, offset)
         model.code_sel_start = line
         model.code_sel_end = line
-        model.code_scroll = (line - 4).max(0).to_double() * 20.0
+        model.code_scroll = (line - 4).max(0).to_double() * CODE_LINE_HEIGHT
+        model.set_status(
+          trm(model, "已跳转到第 ", "Jumped to line ") +
+          line.to_string() +
+          trm(model, " 行", ""),
+          false,
+        )
       }
       None => ()
     }
@@ -846,9 +1171,9 @@ fn open_location(
     model.pending_location = None
     if offset > 0 {
       jump_to_offset(model, path, offset)
-      model.set_status("已定位 " + path, false)
+      model.set_status(trm(model, "已定位 ", "Located ") + path, false)
     } else {
-      model.set_status("已打开 " + path, false)
+      model.set_status(trm(model, "已打开 ", "Opened ") + path, false)
     }
     if recent_changed {
       @moui.Effect::batch([layout, save_recent_effect(model, services)])
@@ -861,11 +1186,12 @@ fn open_location(
     } else {
       None
     }
-    let effects = [load_file_effect(model, path), layout]
+    ignore(start_file_load(model, path))
     if recent_changed {
-      effects.push(save_recent_effect(model, services))
+      @moui.Effect::batch([layout, save_recent_effect(model, services)])
+    } else {
+      layout
     }
-    @moui.Effect::batch(effects)
   }
 }
 
@@ -946,10 +1272,18 @@ fn navigate_link(
           Some(from) => offset = from
           None =>
             model.set_status(
-              "已打开 " +
-              resolved.path +
-              "，但没有找到标题 #" +
-              resolved.fragment,
+              trm(
+                model,
+                "已打开 " +
+                resolved.path +
+                "，但没有找到标题 #" +
+                resolved.fragment,
+                "Opened " +
+                resolved.path +
+                ", but heading #" +
+                resolved.fragment +
+                " was not found",
+              ),
               true,
             )
         }
@@ -958,24 +1292,37 @@ fn navigate_link(
     }
     @domain.Ambiguous => {
       model.set_status(
-        "链接有多个匹配：" + resolved.candidates.join("、"),
+        trm(
+          model, "链接有多个匹配：", "The link has multiple matches: ",
+        ) +
+        resolved.candidates.join(trm(model, "、", ", ")),
         true,
       )
       @moui.Effect::none()
     }
     @domain.Missing => {
-      model.set_status("链接目标不存在：" + resolved.path, true)
+      model.set_status(
+        trm(model, "链接目标不存在：", "Link target does not exist: ") +
+        resolved.path,
+        true,
+      )
       @moui.Effect::none()
     }
     @domain.External => {
       model.set_status(
-        "外部链接无法在应用内打开：" + target,
+        trm(
+          model, "外部链接无法在应用内打开：", "External links cannot open inside the app: ",
+        ) +
+        target,
         false,
       )
       @moui.Effect::none()
     }
     @domain.Invalid => {
-      model.set_status("链接格式无效。", true)
+      model.set_status(
+        trm(model, "链接格式无效。", "Invalid link format."),
+        true,
+      )
       @moui.Effect::none()
     }
   }
@@ -1144,6 +1491,12 @@ fn apply_import_outcome(
   for path in outcome.imported {
     if @domain.is_markdown_path(path) ||
       @domain.is_textual(@domain.classify_path(path)) {
+      let size = @filesystem.file_size_sync(model.root, path) catch {
+        _ => continue
+      }
+      if size > model.text_ceiling() {
+        continue
+      }
       let loaded = @filesystem.load_text_file_sync(model.root, path) catch {
         _ => continue
       }
@@ -1187,11 +1540,15 @@ fn reset_workspace(model : AppModel, root : String) -> Unit {
   model.resize_target = ResizeTarget::ResizeNone
   model.hovered_resize = ResizeTarget::ResizeNone
   model.pending_location = None
+  model.file_loads = Map([])
   model.history = @workbench.NavigationHistory::new()
   model.ai = AiPanelState::new()
   model.trash_entries = []
   model.trash_confirm_empty = false
-  model.set_status("正在读取目录：" + root, false)
+  model.set_status(
+    trm(model, "正在读取目录：", "Reading folder: ") + root,
+    false,
+  )
 }
 
 ///|
@@ -1220,7 +1577,9 @@ fn request_ai_completion(
 ) -> Unit {
   if !model.provider.is_configured() {
     model.ai.busy = false
-    model.ai.status = "尚未配置模型 endpoint、模型名或 API key。"
+    model.ai.status = trm(
+      model, "尚未配置模型 endpoint、模型名或 API key。", "Model endpoint, model name, or API key is not configured.",
+    )
     return
   }
   let path = model.active_path()
@@ -1278,13 +1637,18 @@ fn request_ai_completion(
             ),
           ]
         }
-        _ => prompt_status = "请先打开并选中一个代码文件。"
+        _ =>
+          prompt_status = trm(
+            model, "请先打开并选中一个代码文件。", "Open and select a code file first.",
+          )
       }
     OrganizeNote => {
       let has_selection = model.note_sel_start >= 0 &&
         model.note_sel_end > model.note_sel_start
       if !has_selection {
-        prompt_status = "请先在笔记中选择要整理的文本。"
+        prompt_status = trm(
+          model, "请先在笔记中选择要整理的文本。", "Select the text to organize in a note first.",
+        )
       } else {
         match model.store.get(path) {
           Some(doc) if doc.kind is @domain.Markdown => {
@@ -1301,7 +1665,10 @@ fn request_ai_completion(
               ),
             ]
           }
-          _ => prompt_status = "请先打开一篇 Markdown 笔记。"
+          _ =>
+            prompt_status = trm(
+              model, "请先打开一篇 Markdown 笔记。", "Open a Markdown note first.",
+            )
         }
       }
     }
@@ -1342,7 +1709,7 @@ fn request_ai_completion(
   model.ai.busy = true
   model.ai.answer = ""
   model.ai.task = task
-  model.ai.status = "正在请求模型…"
+  model.ai.status = trm(model, "正在请求模型…", "Requesting model…")
   model.ai.session.start(request_id)
   // The request runs on the background worker so a slow provider never blocks
   // the UI thread. `AiFinished` re-checks `request_id` before accepting a
@@ -1354,7 +1721,10 @@ fn request_ai_completion(
 fn apply_ai_answer(model : AppModel) -> Unit {
   let path = model.active_path()
   if path == "" {
-    model.set_status("请先打开一篇笔记。", true)
+    model.set_status(
+      trm(model, "请先打开一篇笔记。", "Open a note first."),
+      true,
+    )
     return
   }
   match model.store.get(path) {
@@ -1372,19 +1742,42 @@ fn apply_ai_answer(model : AppModel) -> Unit {
       match @ai.apply_proposal(doc.draft, base, proposal) {
         @ai.Applied(text~, caret~) => {
           set_note_text(model, path, text, true)
-          model.set_status("已插入 AI 回答，可撤销。", false)
+          model.set_status(
+            trm(
+              model, "已插入 AI 回答，可撤销。", "AI answer inserted; undo is available.",
+            ),
+            false,
+          )
           ignore(caret)
         }
         @ai.StaleRevision =>
           model.set_status(
-            "文档已变化，请重新生成后再插入。", true,
+            trm(
+              model, "文档已变化，请重新生成后再插入。", "The document changed; regenerate before inserting.",
+            ),
+            true,
           )
-        @ai.InvalidRange => model.set_status("插入位置无效。", true)
+        @ai.InvalidRange =>
+          model.set_status(
+            trm(model, "插入位置无效。", "Invalid insertion position."),
+            true,
+          )
         @ai.NotApplicable =>
-          model.set_status("该操作只适用于笔记。", true)
+          model.set_status(
+            trm(
+              model, "该操作只适用于笔记。", "This action only applies to notes.",
+            ),
+            true,
+          )
       }
     }
-    _ => model.set_status("请先打开一篇 Markdown 笔记。", true)
+    _ =>
+      model.set_status(
+        trm(
+          model, "请先打开一篇 Markdown 笔记。", "Open a Markdown note first.",
+        ),
+        true,
+      )
   }
 }
 
@@ -1417,6 +1810,12 @@ fn layout_effect(
   model : AppModel,
   services : @services.AppServices,
 ) -> @moui.Effect[Msg] {
+  if !model.persist_layout {
+    // Extra windows are independent arrangements on the same workspace. Only
+    // the first window owns the saved layout, so a split or tab move in a
+    // secondary window cannot rewrite the desktop the user left behind.
+    return @moui.Effect::none()
+  }
   services
   .settings()
   .write(
@@ -1440,7 +1839,12 @@ fn rename_effect(model : AppModel, emit : (Msg) -> Unit) -> Unit {
   let source = model.rename_source
   let target = model.rename_target
   if source == "" || target == "" || source == target {
-    model.set_status("请输入有效的源路径和目标路径。", true)
+    model.set_status(
+      trm(
+        model, "请输入有效的源路径和目标路径。", "Enter valid source and target paths.",
+      ),
+      true,
+    )
     return
   }
   let plan = @refactor.plan_rename(model.index, source, target)
@@ -1480,6 +1884,12 @@ fn refresh_after_restore(model : AppModel, path : String) -> Unit {
   expand_folder_with_ancestors(model, folder)
   if @domain.is_markdown_path(path) ||
     @domain.is_textual(@domain.classify_path(path)) {
+    let size = @filesystem.file_size_sync(model.root, path) catch {
+      _ => return
+    }
+    if size > model.text_ceiling() {
+      return
+    }
     let loaded = @filesystem.load_text_file_sync(model.root, path) catch {
       _ => return
     }
@@ -1584,6 +1994,118 @@ fn remember_closed_tab(
 }
 
 ///|
+/// Adopt a disk snapshot into the store and active layout. Shared by the
+/// classic FileLoaded message and the chunked loader, so both paths reset
+/// selections, index text and restore pending navigation identically. Bounded
+/// previews are stored read-only and forced into the code viewer, because the
+/// note editor would let the user type over a document that only holds the
+/// first slice of the file.
+fn apply_loaded_file(
+  model : AppModel,
+  path : String,
+  loaded : @filesystem.LoadedFile,
+  preview_bytes~ : Int64 = 0L,
+) -> Unit {
+  let read_only = loaded.truncated
+  let was_open = model.store.is_open(path)
+  let mut kept_dirty = false
+  let mut reset_document = true
+  if was_open {
+    match model.store.get(path) {
+      Some(doc) =>
+        if doc.is_dirty() {
+          kept_dirty = true
+          reset_document = false
+          index_text(model, path, doc.draft, doc.revision)
+        } else {
+          let unchanged = doc.saved == loaded.text &&
+            doc.revision == loaded.revision
+          ignore(model.store.replace_saved(path, loaded.text, loaded.revision))
+          reset_document = !unchanged
+          if read_only {
+            model.index.upsert(@index.extract_plain(path, "", loaded.revision))
+          } else {
+            index_text(model, path, loaded.text, loaded.revision)
+          }
+        }
+      None => ()
+    }
+  } else {
+    ignore(
+      model.store.open(
+        path,
+        loaded.text,
+        loaded.revision,
+        if read_only {
+          @workbench.CodeView
+        } else {
+          note_view(path, model.settings.open_mode)
+        },
+      ),
+    )
+    if read_only {
+      model.index.upsert(@index.extract_plain(path, "", loaded.revision))
+    } else {
+      index_text(model, path, loaded.text, loaded.revision)
+    }
+  }
+  if !kept_dirty {
+    ignore(model.store.set_read_only(path, read_only))
+    if read_only {
+      for group in model.layout.groups {
+        ignore(group.set_view(path, @workbench.CodeView))
+      }
+    }
+  }
+  if reset_document {
+    if !read_only && @domain.is_markdown_path(path) {
+      model.note_sessions[path] = note_session(loaded.text)
+      model.histories[path] = @workbench.DocHistory::new()
+      model.note_find = ""
+      model.note_find_offsets = []
+      model.note_find_index = 0
+    }
+    model.code_sel_start = -1
+    model.code_sel_end = -1
+    model.code_caret = 0
+    model.code_caret_path = path
+    model.note_sel_start = -1
+    model.note_sel_end = -1
+  }
+  match model.pending_location {
+    Some(location) =>
+      if location.path == path {
+        model.pending_location = None
+        jump_to_offset(model, path, location.offset)
+      }
+    None => ()
+  }
+  let status = if kept_dirty {
+    trm(
+      model,
+      "已打开 " + path + "（保留未保存修改）",
+      "Opened " + path + " (unsaved changes kept)",
+    )
+  } else if read_only {
+    let shown = if preview_bytes > 0L {
+      format_byte_size(preview_bytes)
+    } else {
+      trm(model, "开头部分", "the beginning")
+    }
+    trm(model, "大文件只读预览 ", "Read-only large-file preview ") +
+    path +
+    trm(model, "（", " (") +
+    format_byte_size(loaded.size) +
+    trm(model, "，仅显示前 ", ", showing only the first ") +
+    shown +
+    trm(model, "）", ")")
+  } else {
+    trm(model, "已打开 ", "Opened ") + path
+  }
+  model.set_status(status, read_only && !kept_dirty)
+}
+
+///|
 pub fn update(
   model : AppModel,
   msg : Msg,
@@ -1595,15 +2117,25 @@ pub fn update(
         .files()
         .pick_directory(
           options=@services.FileDialogOptions::new(
-            title="选择 MoSpace 工作空间目录",
+            title=trm(
+              model, "选择 MoSpace 工作空间目录", "Choose a MoSpace workspace folder",
+            ),
           ),
         )
         .effect(map=result => {
           match result {
             Success(path) => FolderPicked(path)
             Failure(error) =>
-              StatusMessage("无法选择目录：" + error.message)
-            Cancelled => StatusMessage("已取消选择目录。")
+              StatusMessage(
+                trm(model, "无法选择目录：", "Cannot choose folder: ") +
+                error.message,
+              )
+            Cancelled =>
+              StatusMessage(
+                trm(
+                  model, "已取消选择目录。", "Folder selection cancelled.",
+                ),
+              )
           }
         })
       (model, effect)
@@ -1642,16 +2174,22 @@ pub fn update(
           }
           model.set_status(
             if path == "" {
-              "工作空间已刷新"
+              trm(model, "工作空间已刷新", "Workspace refreshed")
             } else {
-              "已刷新 " + path
+              trm(model, "已刷新 ", "Refreshed ") + path
             },
             false,
           )
         }
         Err(message) => {
           model.tree_error = message
-          model.set_status("无法读取目录 " + path + "：" + message, true)
+          model.set_status(
+            trm(model, "无法读取目录 ", "Cannot read folder ") +
+            path +
+            trm(model, "：", ": ") +
+            message,
+            true,
+          )
         }
       }
       (model, @moui.Effect::none())
@@ -1668,94 +2206,98 @@ pub fn update(
       }
     SelectFile(path) => (model, open_location(model, path, 0, true, services))
     FileLoaded(path, result) => {
+      // A worker completion supersedes any chunked read for the same path.
+      model.file_loads.remove(path)
       match result {
-        Ok(loaded) => {
-          let was_open = model.store.is_open(path)
-          let mut kept_dirty = false
-          let mut reset_document = true
-          if was_open {
-            match model.store.get(path) {
-              Some(doc) =>
-                if doc.is_dirty() {
-                  kept_dirty = true
-                  reset_document = false
-                  index_text(model, path, doc.draft, doc.revision)
-                } else {
-                  let unchanged = doc.saved == loaded.text &&
-                    doc.revision == loaded.revision
-                  ignore(
-                    model.store.replace_saved(
-                      path,
-                      loaded.text,
-                      loaded.revision,
-                    ),
-                  )
-                  reset_document = !unchanged
-                  index_text(model, path, loaded.text, loaded.revision)
-                }
-              None => ()
-            }
-          } else {
-            ignore(
-              model.store.open(
-                path,
-                loaded.text,
-                loaded.revision,
-                note_view(path, model.settings.open_mode),
-              ),
-            )
-            index_text(model, path, loaded.text, loaded.revision)
-          }
-          if reset_document {
-            if @domain.is_markdown_path(path) {
-              model.note_sessions[path] = note_session(loaded.text)
-              model.histories[path] = @workbench.DocHistory::new()
-              model.note_find = ""
-              model.note_find_offsets = []
-              model.note_find_index = 0
-            }
-            model.code_sel_start = -1
-            model.code_sel_end = -1
-            model.note_sel_start = -1
-            model.note_sel_end = -1
-          }
-          match model.pending_location {
-            Some(location) =>
-              if location.path == path {
-                model.pending_location = None
-                jump_to_offset(model, path, location.offset)
-              }
-            None => ()
-          }
-          model.set_status(
-            if kept_dirty {
-              "已打开 " + path + "（保留未保存修改）"
-            } else {
-              "已打开 " + path
-            },
-            false,
-          )
-        }
+        Ok(loaded) => apply_loaded_file(model, path, loaded)
         Err(message) =>
-          model.set_status("无法打开 " + path + "：" + message, true)
+          model.set_status(
+            trm(model, "无法打开 ", "Cannot open ") +
+            path +
+            trm(model, "：", ": ") +
+            message,
+            true,
+          )
       }
+      (model, @moui.Effect::none())
+    }
+    FileLoadTick => {
+      advance_all_file_loads(model)
       (model, @moui.Effect::none())
     }
     DraftChanged(path, text) => {
-      if model.store.set_draft(path, text) {
-        index_text(model, path, text, @domain.content_revision(text))
+      match model.store.get(path) {
+        Some(doc) if doc.read_only =>
+          model.set_status(
+            trm(
+              model, "大文件预览为只读，修改请使用外部编辑器。",
+              "Large-file previews are read-only; edit them in an external editor.",
+            ),
+            true,
+          )
+        _ =>
+          if model.store.set_draft(path, text) {
+            index_text(model, path, text, @domain.content_revision(text))
+          }
       }
       (model, @moui.Effect::none())
     }
-    SaveRequested(path) =>
-      if is_remote_path(path) {
+    SaveRequested(path) => {
+      let read_only = match model.store.get(path) {
+        Some(doc) => doc.read_only
+        None => false
+      }
+      if read_only {
         model.set_status(
-          "远端文件为只读预览，未写入磁盘。", false,
+          trm(
+            model, "大文件预览为只读，修改请使用外部编辑器。",
+            "Large-file previews are read-only; edit them in an external editor.",
+          ),
+          true,
         )
         (model, @moui.Effect::none())
+      } else if is_remote_path(path) {
+        match
+          (
+            model.store.get(path),
+            model.remote_doc_paths.get(path),
+            model.remote_doc_hosts.get(path),
+          ) {
+          (Some(doc), Some(remote_path), Some(host)) => {
+            // The first conflict arms a warning; the next ⌘S on this tab is
+            // the user's deliberate overwrite.
+            let force = model.remote_conflict == path
+            if force {
+              model.remote_conflict = ""
+            }
+            (
+              model,
+              remote_write_effect(
+                model,
+                path,
+                host,
+                remote_path,
+                doc.draft,
+                doc.revision,
+                force,
+              ),
+            )
+          }
+          _ => {
+            model.set_status(
+              trm(
+                model, "找不到远端文件信息，请从远程面板重新打开后再保存。",
+                "Remote file information is missing; reopen it from the remote panel before saving.",
+              ),
+              true,
+            )
+            (model, @moui.Effect::none())
+          }
+        }
       } else {
         (model, save_file_effect(model, path))
       }
+    }
     FileSaved(path, result) => {
       match result {
         Ok(saved) => {
@@ -1766,14 +2308,79 @@ pub fn update(
           }
           model.set_status(
             if saved.wrote {
-              "已保存 " + path
+              trm(model, "已保存 ", "Saved ") + path
             } else {
-              "内容未变化 " + path
+              trm(model, "内容未变化 ", "Unchanged ") + path
             },
             false,
           )
         }
-        Err(message) => model.set_status("保存失败：" + message, true)
+        Err(message) =>
+          model.set_status(
+            trm(model, "保存失败：", "Save failed: ") + message,
+            true,
+          )
+      }
+      (model, @moui.Effect::none())
+    }
+    RemoteSaveConflict(store_path) => {
+      model.remote_conflict = store_path
+      let host = match model.remote_doc_hosts.get(store_path) {
+        Some(value) => value
+        None => model.remote_host
+      }
+      let remote_path = match model.remote_doc_paths.get(store_path) {
+        Some(value) => value
+        None => store_path
+      }
+      model.set_status(
+        trm(
+          model,
+          "远端文件 " +
+          remote_display_path(host, remote_path) +
+          " 已在外部修改，未覆盖；再次 ⌘S 将强制保存。",
+          "Remote file " +
+          remote_display_path(host, remote_path) +
+          " changed externally and was not overwritten; press ⌘S again to force save.",
+        ),
+        true,
+      )
+      (model, @moui.Effect::none())
+    }
+    RemoteSaved(store_path, result) => {
+      match result {
+        Ok(_) => {
+          if model.remote_conflict == store_path {
+            model.remote_conflict = ""
+          }
+          match model.store.get(store_path) {
+            Some(doc) => {
+              let revision = @domain.content_revision(doc.draft)
+              ignore(model.store.mark_saved(store_path, revision))
+              index_text(model, store_path, doc.draft, revision)
+            }
+            None => ()
+          }
+          let host = match model.remote_doc_hosts.get(store_path) {
+            Some(value) => value
+            None => model.remote_host
+          }
+          let remote_path = match model.remote_doc_paths.get(store_path) {
+            Some(value) => value
+            None => store_path
+          }
+          model.set_status(
+            trm(model, "已保存到远端 ", "Saved to remote ") +
+            remote_display_path(host, remote_path),
+            false,
+          )
+        }
+        Err(message) =>
+          model.set_status(
+            trm(model, "远端保存失败：", "Remote save failed: ") +
+            message,
+            true,
+          )
       }
       (model, @moui.Effect::none())
     }
@@ -1806,12 +2413,26 @@ pub fn update(
               }
             }
             model.remote_docs = remaining
+            model.remote_doc_paths.remove(path)
+            model.remote_doc_hosts.remove(path)
+            if model.remote_conflict == path {
+              model.remote_conflict = ""
+            }
           }
-          model.set_status("已关闭 " + path, false)
+          model.set_status(trm(model, "已关闭 ", "Closed ") + path, false)
         }
         @workbench.RefusedDirty =>
-          model.set_status("文档有未保存修改，请先保存。", true)
-        @workbench.NotFound => model.set_status("文档不存在。", true)
+          model.set_status(
+            trm(
+              model, "文档有未保存修改，请先保存。", "The document has unsaved changes; save it first.",
+            ),
+            true,
+          )
+        @workbench.NotFound =>
+          model.set_status(
+            trm(model, "文档不存在。", "Document not found."),
+            true,
+          )
       }
       (model, @moui.Effect::none())
     }
@@ -1829,7 +2450,10 @@ pub fn update(
         }
       }
       if group_index < 0 {
-        model.set_status("标签不存在。", true)
+        model.set_status(
+          trm(model, "标签不存在。", "Tab not found."),
+          true,
+        )
         (model, @moui.Effect::none())
       } else {
         let group = model.layout.groups[group_index]
@@ -1844,7 +2468,10 @@ pub fn update(
         }
         if blocked {
           model.set_status(
-            "其他标签有未保存修改，已保留。", true,
+            trm(
+              model, "其他标签有未保存修改，已保留。", "Other tabs have unsaved changes and were kept.",
+            ),
+            true,
           )
           (model, @moui.Effect::none())
         } else {
@@ -1877,7 +2504,10 @@ pub fn update(
             }
           }
           model.layout.groups[group_index] = { tabs: kept, active: 0, }
-          model.set_status("已关闭其他标签。", false)
+          model.set_status(
+            trm(model, "已关闭其他标签。", "Closed other tabs."),
+            false,
+          )
           (model, layout_effect(model, services))
         }
       }
@@ -1902,7 +2532,10 @@ pub fn update(
               None => ()
             }
             model.set_status(
-              "拖动标签：在同一标签栏内排序，拖到其他分区边缘拆分，放到中间移动。",
+              trm(
+                model, "拖动标签：在同一标签栏内排序，拖到其他分区边缘拆分，放到中间移动。",
+                "Drag a tab: reorder within its strip, drop on another pane's edge to split, or drop in the center to move it.",
+              ),
               false,
             )
           }
@@ -1920,10 +2553,16 @@ pub fn update(
             Some(drag) =>
               if !drag.outside && drag.target_pane < 0 {
                 if model.layout.move_tab(group_index, path, drag.index) {
-                  model.set_status("已调整标签顺序。", false)
+                  model.set_status(
+                    trm(model, "已调整标签顺序。", "Tab order updated."),
+                    false,
+                  )
                   changed = true
                 } else {
-                  model.set_status("标签不存在。", true)
+                  model.set_status(
+                    trm(model, "标签不存在。", "Tab not found."),
+                    true,
+                  )
                 }
               } else if drag.target_pane >= 0 {
                 match drag.zone {
@@ -1937,11 +2576,20 @@ pub fn update(
                       Some(next) => {
                         model.layout = next
                         model.set_status(
-                          "已把标签移到目标分区。", false,
+                          trm(
+                            model, "已把标签移到目标分区。", "Tab moved to the target pane.",
+                          ),
+                          false,
                         )
                         changed = true
                       }
-                      None => model.set_status("无法移动标签。", true)
+                      None =>
+                        model.set_status(
+                          trm(
+                            model, "无法移动标签。", "Cannot move the tab.",
+                          ),
+                          true,
+                        )
                     }
                   _ => {
                     let direction = match drag.zone {
@@ -1964,18 +2612,29 @@ pub fn update(
                       Some(next) => {
                         model.layout = next
                         model.set_status(
-                          "已把标签拆分为新分区。", false,
+                          trm(
+                            model, "已把标签拆分为新分区。", "Tab split into a new pane.",
+                          ),
+                          false,
                         )
                         changed = true
                       }
                       None =>
-                        model.set_status("无法拆分标签分区。", true)
+                        model.set_status(
+                          trm(
+                            model, "无法拆分标签分区。", "Cannot split the tab into a pane.",
+                          ),
+                          true,
+                        )
                     }
                   }
                 }
               } else {
                 model.set_status(
-                  "未放到有效分区，标签保持不变。", false,
+                  trm(
+                    model, "未放到有效分区，标签保持不变。", "No valid pane target; the tab was left unchanged.",
+                  ),
+                  false,
                 )
               }
             None => ()
@@ -1991,7 +2650,10 @@ pub fn update(
         }
         @core.DragGesturePhase::Cancelled => {
           model.tab_drag = None
-          model.set_status("已取消拖动标签。", false)
+          model.set_status(
+            trm(model, "已取消拖动标签。", "Tab drag cancelled."),
+            false,
+          )
           (model, @moui.Effect::none())
         }
         _ => (model, @moui.Effect::none())
@@ -1999,7 +2661,12 @@ pub fn update(
     UndoCloseTabRequested =>
       match model.closed_tabs.pop() {
         None => {
-          model.set_status("没有可恢复的标签。", false)
+          model.set_status(
+            trm(
+              model, "没有可恢复的标签。", "No closed tab to restore.",
+            ),
+            false,
+          )
           (model, @moui.Effect::none())
         }
         Some(entry) => {
@@ -2019,7 +2686,10 @@ pub fn update(
             group.tabs[index] = { ..tab, pinned: entry.pinned, }
             group.active = index
           }
-          model.set_status("已重新打开 " + entry.path, false)
+          model.set_status(
+            trm(model, "已重新打开 ", "Reopened ") + entry.path,
+            false,
+          )
           (model, @moui.Effect::batch([effect, layout_effect(model, services)]))
         }
       }
@@ -2031,14 +2701,26 @@ pub fn update(
       model.layout = model.layout.split()
       if model.layout.panes.leaf_count() > before {
         model.set_status(
-          "已拆分为 " +
-          model.layout.panes.leaf_count().to_string() +
-          " 个分区。",
+          trm(
+            model,
+            "已拆分为 " +
+            model.layout.panes.leaf_count().to_string() +
+            " 个分区。",
+            "Split into " +
+            model.layout.panes.leaf_count().to_string() +
+            " panes.",
+          ),
           false,
         )
       } else {
         model.set_status(
-          "最多支持 " + @workbench.MAX_PANES.to_string() + " 个分区。",
+          trm(
+            model,
+            "最多支持 " + @workbench.MAX_PANES.to_string() + " 个分区。",
+            "At most " +
+            @workbench.MAX_PANES.to_string() +
+            " panes are supported.",
+          ),
           false,
         )
       }
@@ -2049,21 +2731,31 @@ pub fn update(
       let before = model.layout.panes.leaf_count()
       model.layout = model.layout.split_direction(direction)
       let label = match direction {
-        @workbench.SplitDirection::Left => "左"
-        @workbench.SplitDirection::Right => "右"
-        @workbench.SplitDirection::Up => "上"
-        @workbench.SplitDirection::Down => "下"
+        @workbench.SplitDirection::Left => trm(model, "左", "to the left of")
+        @workbench.SplitDirection::Right => trm(model, "右", "to the right of")
+        @workbench.SplitDirection::Up => trm(model, "上", "above")
+        @workbench.SplitDirection::Down => trm(model, "下", "below")
       }
       if model.layout.panes.leaf_count() > before {
         model.set_status(
-          "已在当前分区" + label + "侧新建分区。",
+          trm(
+            model,
+            "已在当前分区" + label + "侧新建分区。",
+            "Created a new pane " + label + " the current pane.",
+          ),
           false,
         )
       } else {
         model.set_status(
-          "无法继续拆分（最多 " +
-          @workbench.MAX_PANES.to_string() +
-          " 个分区）。",
+          trm(
+            model,
+            "无法继续拆分（最多 " +
+            @workbench.MAX_PANES.to_string() +
+            " 个分区）。",
+            "Cannot split further (at most " +
+            @workbench.MAX_PANES.to_string() +
+            " panes).",
+          ),
           false,
         )
       }
@@ -2074,7 +2766,10 @@ pub fn update(
       model.layout = model.layout.close_split()
       model.maximized_pane = -1
       reap_terminal_sessions(model)
-      model.set_status("已关闭当前分栏。", false)
+      model.set_status(
+        trm(model, "已关闭当前分栏。", "Closed the current split."),
+        false,
+      )
       (model, layout_effect(model, services))
     }
     ClosePaneRequested => {
@@ -2082,7 +2777,10 @@ pub fn update(
       model.maximized_pane = -1
       model.terminal_open = model.layout.has_terminal()
       reap_terminal_sessions(model)
-      model.set_status("已关闭当前分区。", false)
+      model.set_status(
+        trm(model, "已关闭当前分区。", "Closed the current pane."),
+        false,
+      )
       (model, layout_effect(model, services))
     }
     ClosePaneById(pane_id) => {
@@ -2090,7 +2788,7 @@ pub fn update(
       model.maximized_pane = -1
       model.terminal_open = model.layout.has_terminal()
       reap_terminal_sessions(model)
-      model.set_status("已关闭分区。", false)
+      model.set_status(trm(model, "已关闭分区。", "Pane closed."), false)
       (model, layout_effect(model, services))
     }
     FocusPane(pane_id) => {
@@ -2102,10 +2800,18 @@ pub fn update(
     ToggleMaximizePane => {
       if model.maximized_pane >= 0 {
         model.maximized_pane = -1
-        model.set_status("已恢复分区布局。", false)
+        model.set_status(
+          trm(model, "已恢复分区布局。", "Restored the pane layout."),
+          false,
+        )
       } else if model.layout.panes.valid_leaf(model.layout.active_pane) {
         model.maximized_pane = model.layout.active_pane
-        model.set_status("已最大化当前分区。", false)
+        model.set_status(
+          trm(
+            model, "已最大化当前分区。", "Maximized the current pane.",
+          ),
+          false,
+        )
       }
       (model, @moui.Effect::none())
     }
@@ -2114,10 +2820,18 @@ pub fn update(
       request_terminal_focus(model, pane_id)
       if model.maximized_pane == pane_id {
         model.maximized_pane = -1
-        model.set_status("已恢复分区布局。", false)
+        model.set_status(
+          trm(model, "已恢复分区布局。", "Restored the pane layout."),
+          false,
+        )
       } else if model.layout.panes.valid_leaf(pane_id) {
         model.maximized_pane = pane_id
-        model.set_status("已最大化当前分区。", false)
+        model.set_status(
+          trm(
+            model, "已最大化当前分区。", "Maximized the current pane.",
+          ),
+          false,
+        )
       }
       (model, @moui.Effect::none())
     }
@@ -2133,7 +2847,14 @@ pub fn update(
       if model.terminal_open {
         ignore(ensure_terminal_sessions(model))
       }
-      model.set_status(preset.label() + "布局已应用。", false)
+      model.set_status(
+        trm(
+          model,
+          preset.display_label(model.settings.language) + "布局已应用。",
+          preset.display_label(model.settings.language) + " layout applied.",
+        ),
+        false,
+      )
       let layout = layout_effect(model, services)
       let effect = if model.terminal_open && !before_terminal {
         @moui.Effect::batch([layout, terminal_poll_effect(model)])
@@ -2149,10 +2870,14 @@ pub fn update(
       if model.layout.active_pane != before {
         request_terminal_focus_if_active(model)
         let label = match model.layout.active_pane_kind() {
-          Some(@workbench.Terminal) => "终端分区"
-          _ => "文档分区"
+          Some(@workbench.Terminal) =>
+            trm(model, "终端分区", "terminal pane")
+          _ => trm(model, "文档分区", "document pane")
         }
-        model.set_status("已聚焦" + label + "。", false)
+        model.set_status(
+          trm(model, "已聚焦" + label + "。", "Focused the " + label + "."),
+          false,
+        )
         (model, layout_effect(model, services))
       } else {
         (model, @moui.Effect::none())
@@ -2161,7 +2886,10 @@ pub fn update(
     EqualizePane(node_id) =>
       if model.layout.panes.split_node(node_id) {
         model.layout = model.layout.equalize_split(node_id)
-        model.set_status("已平均分配该分隔。", false)
+        model.set_status(
+          trm(model, "已平均分配该分隔。", "Splitter equalized."),
+          false,
+        )
         (model, layout_effect(model, services))
       } else {
         (model, @moui.Effect::none())
@@ -2183,11 +2911,18 @@ pub fn update(
               model.terminal_open = model.layout.has_terminal()
               if model.layout.panes.leaf_count() < 2 {
                 model.set_status(
-                  "只有一个分区，先拆分或打开终端再拖动。", false,
+                  trm(
+                    model, "只有一个分区，先拆分或打开终端再拖动。",
+                    "There is only one pane; split it or open a terminal before dragging.",
+                  ),
+                  false,
                 )
               } else {
                 model.set_status(
-                  "拖到目标分区边缘拆分，放到中间交换位置。",
+                  trm(
+                    model, "拖到目标分区边缘拆分，放到中间交换位置。",
+                    "Drop on a pane edge to split, or in the center to swap positions.",
+                  ),
                   false,
                 )
               }
@@ -2210,20 +2945,31 @@ pub fn update(
                 model.layout = model.layout.focus_pane(drag.source)
                 model.terminal_open = model.layout.has_terminal()
                 let zone_label = match zone {
-                  @workbench.PaneDropZone::Left => "左侧"
-                  @workbench.PaneDropZone::Right => "右侧"
-                  @workbench.PaneDropZone::Up => "上方"
-                  @workbench.PaneDropZone::Down => "下方"
-                  @workbench.PaneDropZone::Center => "中间"
+                  @workbench.PaneDropZone::Left =>
+                    trm(model, "左侧", "the left")
+                  @workbench.PaneDropZone::Right =>
+                    trm(model, "右侧", "the right")
+                  @workbench.PaneDropZone::Up => trm(model, "上方", "the top")
+                  @workbench.PaneDropZone::Down =>
+                    trm(model, "下方", "the bottom")
+                  @workbench.PaneDropZone::Center =>
+                    trm(model, "中间", "the center")
                 }
                 model.set_status(
-                  "已把分区移到" + zone_label + "。",
+                  trm(
+                    model,
+                    "已把分区移到" + zone_label + "。",
+                    "Pane moved to " + zone_label + ".",
+                  ),
                   false,
                 )
                 (model, layout_effect(model, services))
               } else {
                 model.set_status(
-                  "未放到其他分区，布局保持不变。", false,
+                  trm(
+                    model, "未放到其他分区，布局保持不变。", "No other pane target; the layout is unchanged.",
+                  ),
+                  false,
                 )
                 (model, @moui.Effect::none())
               }
@@ -2233,7 +2979,10 @@ pub fn update(
         }
         @core.DragGesturePhase::Cancelled => {
           model.pane_drag = None
-          model.set_status("已取消移动分区。", false)
+          model.set_status(
+            trm(model, "已取消移动分区。", "Pane move cancelled."),
+            false,
+          )
           (model, @moui.Effect::none())
         }
         @core.DragGesturePhase::Idle | @core.DragGesturePhase::Pending =>
@@ -2246,7 +2995,12 @@ pub fn update(
         // is also a request to leave the transient layout and show the column.
         model.focus_mode = false
         model.layout.show_left = true
-        model.set_status("已退出专注模式，文件栏已显示。", false)
+        model.set_status(
+          trm(
+            model, "已退出专注模式，文件栏已显示。", "Focus mode ended; the file sidebar is visible.",
+          ),
+          false,
+        )
       } else {
         model.layout.show_left = !model.layout.show_left
       }
@@ -2256,14 +3010,21 @@ pub fn update(
       if model.focus_mode {
         model.focus_mode = false
         model.layout.show_right = true
-        model.set_status("已退出专注模式，检查器已显示。", false)
+        model.set_status(
+          trm(
+            model, "已退出专注模式，检查器已显示。", "Focus mode ended; the inspector is visible.",
+          ),
+          false,
+        )
       } else {
         model.layout.show_right = !model.layout.show_right
         model.set_status(
           if model.layout.show_right {
-            "已显示检查器。"
+            trm(model, "已显示检查器。", "Inspector shown.")
           } else {
-            "检查器已隐藏，⌘⌥I 恢复。"
+            trm(
+              model, "检查器已隐藏，⌘⌥I 恢复。", "Inspector hidden; press ⌘⌥I to restore.",
+            )
           },
           false,
         )
@@ -2277,9 +3038,12 @@ pub fn update(
       model.focus_mode = !model.focus_mode
       model.set_status(
         if model.focus_mode {
-          "专注模式：文件栏与检查器已隐藏，⌘⇧D 退出。"
+          trm(
+            model, "专注模式：文件栏与检查器已隐藏，⌘⇧D 退出。",
+            "Focus mode: the file sidebar and inspector are hidden; press ⌘⇧D to exit.",
+          )
         } else {
-          "已退出专注模式。"
+          trm(model, "已退出专注模式。", "Focus mode ended.")
         },
         false,
       )
@@ -2294,9 +3058,9 @@ pub fn update(
       if model.search_results.length() == 0 {
         model.set_status(
           if model.search_query == "" {
-            "请输入搜索关键词。"
+            trm(model, "请输入搜索关键词。", "Enter a search term.")
           } else {
-            "没有匹配结果。"
+            trm(model, "没有匹配结果。", "No matching results.")
           },
           true,
         )
@@ -2310,7 +3074,11 @@ pub fn update(
       model.search_results = @index.search(model.index, model.search_query, 100)
       model.sidebar_tab = SidebarTab::Files
       model.set_status(
-        "#" + tag + " · " + model.search_results.length().to_string() + " 篇",
+        "#" +
+        tag +
+        " · " +
+        model.search_results.length().to_string() +
+        trm(model, " 篇", " notes"),
         false,
       )
       (model, @moui.Effect::none())
@@ -2405,7 +3173,10 @@ pub fn update(
     JumpToOffset(offset) => {
       let path = model.active_path()
       if path == "" {
-        model.set_status("请先打开一篇笔记。", true)
+        model.set_status(
+          trm(model, "请先打开一篇笔记。", "Open a note first."),
+          true,
+        )
       } else {
         model.history.visit({ path, offset, })
         jump_to_offset(model, path, offset)
@@ -2473,7 +3244,12 @@ pub fn update(
             ),
           )
         None => {
-          model.set_status("没有可返回的位置。", false)
+          model.set_status(
+            trm(
+              model, "没有可返回的位置。", "No location to go back to.",
+            ),
+            false,
+          )
           (model, @moui.Effect::none())
         }
       }
@@ -2491,7 +3267,12 @@ pub fn update(
             ),
           )
         None => {
-          model.set_status("没有可前进的位置。", false)
+          model.set_status(
+            trm(
+              model, "没有可前进的位置。", "No location to go forward to.",
+            ),
+            false,
+          )
           (model, @moui.Effect::none())
         }
       }
@@ -2505,10 +3286,18 @@ pub fn update(
       if model.focus_mode {
         model.focus_mode = false
         model.layout.show_right = true
-        model.set_status("已退出专注模式，检查器已显示。", false)
+        model.set_status(
+          trm(
+            model, "已退出专注模式，检查器已显示。", "Focus mode ended; the inspector is visible.",
+          ),
+          false,
+        )
       } else if !model.layout.show_right {
         model.layout.show_right = true
-        model.set_status("已显示检查器。", false)
+        model.set_status(
+          trm(model, "已显示检查器。", "Inspector shown."),
+          false,
+        )
       }
       model.trash_confirm_empty = false
       let layout = layout_effect(model, services)
@@ -2650,16 +3439,26 @@ pub fn update(
         .files()
         .open_file(
           options=@services.FileDialogOptions::new(
-            title="导入文件到 " +
-              (if folder == "" { "工作空间" } else { folder }),
+            title=trm(model, "导入文件到 ", "Import file into ") +
+              (if folder == "" {
+                trm(model, "工作空间", "the workspace")
+              } else {
+                folder
+              }),
           ),
         )
         .effect(map=result => {
           match result {
             Success(path) => ImportPicked(path, folder)
             Failure(error) =>
-              StatusMessage("无法选择文件：" + error.message)
-            Cancelled => StatusMessage("已取消导入。")
+              StatusMessage(
+                trm(model, "无法选择文件：", "Cannot choose file: ") +
+                error.message,
+              )
+            Cancelled =>
+              StatusMessage(
+                trm(model, "已取消导入。", "Import cancelled."),
+              )
           }
         })
       (model, effect)
@@ -2678,7 +3477,10 @@ pub fn update(
       }
     ImportFilesRequested(sources, folder) => {
       if sources.length() == 0 {
-        model.set_status("没有可导入的文件。", true)
+        model.set_status(
+          trm(model, "没有可导入的文件。", "No files to import."),
+          true,
+        )
       } else {
         let outcome = @filesystem.import_external_files_sync(
           model.root,
@@ -2697,7 +3499,12 @@ pub fn update(
       match copy_wikilink_text(model.active_path()) {
         Some(link) => (model, @moui.Effect::send(ClipboardWriteRequested(link)))
         None => {
-          model.set_status("请先打开一篇 Markdown 笔记。", true)
+          model.set_status(
+            trm(
+              model, "请先打开一篇 Markdown 笔记。", "Open a Markdown note first.",
+            ),
+            true,
+          )
           (model, @moui.Effect::none())
         }
       }
@@ -2708,7 +3515,7 @@ pub fn update(
     AiAsk => {
       let question = model.ai.question
       if question.trim() == "" {
-        model.ai.status = "请输入问题。"
+        model.ai.status = trm(model, "请输入问题。", "Enter a question.")
         (model, @moui.Effect::none())
       } else {
         let effect = @moui.Effect::task(key="ai:ask", start=emit => {
@@ -2733,15 +3540,26 @@ pub fn update(
             }
             let report = @ai.validate_citations(text, allowed)
             model.ai.status = if report.unknown.length() > 0 {
-              "回答包含未知来源标记：" + report.unknown.join(", ")
+              trm(
+                model, "回答包含未知来源标记：", "The answer contains unknown source markers: ",
+              ) +
+              report.unknown.join(", ")
             } else if model.ai.task is ExplainCode {
-              "代码解释完成，可插入或替换笔记。"
+              trm(
+                model, "代码解释完成，可插入或替换笔记。", "Code explanation ready to insert or replace in a note.",
+              )
             } else if model.ai.task is OrganizeNote {
-              "整理完成，可替换选区。"
+              trm(
+                model, "整理完成，可替换选区。", "Text organized; ready to replace the selection.",
+              )
             } else if model.ai.task is SuggestLinks {
-              "关联建议完成。"
+              trm(
+                model, "关联建议完成。", "Related-note suggestions ready.",
+              )
             } else {
-              "回答完成，可预览后插入笔记。"
+              trm(
+                model, "回答完成，可预览后插入笔记。", "Answer ready; preview it, then insert into a note.",
+              )
             }
             ignore(model.ai.session.complete(request_id, text))
           }
@@ -2756,7 +3574,7 @@ pub fn update(
     AiCancel => {
       model.ai.session.cancel()
       model.ai.busy = false
-      model.ai.status = "请求已取消。"
+      model.ai.status = trm(model, "请求已取消。", "Request cancelled.")
       (model, @moui.Effect::none())
     }
     AiInsertRequested => {
@@ -2771,28 +3589,40 @@ pub fn update(
           match result {
             Success(_) => ClipboardWritten(Ok(()))
             Failure(error) => ClipboardWritten(Err(error.message))
-            Cancelled => ClipboardWritten(Err("已取消"))
+            Cancelled =>
+              ClipboardWritten(Err(trm(model, "已取消", "Cancelled")))
           }
         })
       (model, effect)
     }
     ClipboardWritten(result) => {
       match result {
-        Ok(_) => model.set_status("已复制到剪贴板。", false)
+        Ok(_) =>
+          model.set_status(
+            trm(model, "已复制到剪贴板。", "Copied to clipboard."),
+            false,
+          )
         Err(message) =>
-          model.set_status("无法写入剪贴板：" + message, true)
+          model.set_status(
+            trm(
+              model, "无法写入剪贴板：", "Cannot write to clipboard: ",
+            ) +
+            message,
+            true,
+          )
       }
       (model, @moui.Effect::none())
     }
     NewNoteRequested => {
-      let mut candidate = "notes/未命名.md"
+      let untitled = trm(model, "未命名", "Untitled")
+      let mut candidate = "notes/" + untitled + ".md"
       let mut index = 1
       while model.store.is_open(candidate) ||
             model.index.get(candidate) is Some(_) {
-        candidate = "notes/未命名-" + index.to_string() + ".md"
+        candidate = "notes/" + untitled + "-" + index.to_string() + ".md"
         index = index + 1
       }
-      let text = "# 未命名\n\n"
+      let text = "# " + untitled + "\n\n"
       let root = model.root
       let effect = @moui.Effect::task(key="new-note", start=emit => {
         let result = Ok(
@@ -2815,15 +3645,71 @@ pub fn update(
     NewNoteSaved(path, result) =>
       match result {
         Ok(_) => {
-          model.set_status("已创建新笔记：" + path, false)
+          model.set_status(
+            trm(model, "已创建新笔记：", "Created a new note: ") + path,
+            false,
+          )
           let open = open_location(model, path, 0, true, services)
           (model, @moui.Effect::batch([open, list_dir_effect(model, "")]))
         }
         Err(message) => {
-          model.set_status("新建笔记失败：" + message, true)
+          model.set_status(
+            trm(model, "新建笔记失败：", "Failed to create a note: ") +
+            message,
+            true,
+          )
           (model, @moui.Effect::none())
         }
       }
+    NewWindowRequested => {
+      let opened = request_new_window(model.root)
+      if opened {
+        model.set_status(
+          trm(model, "已打开新窗口。", "Opened a new window."),
+          false,
+        )
+      } else {
+        model.set_status(
+          trm(
+            model, "当前平台不支持多窗口。", "Multiple windows are not supported on this platform.",
+          ),
+          true,
+        )
+      }
+      (model, @moui.Effect::none())
+    }
+    WindowFocusTick => {
+      match model.window_focus_probe {
+        Some(probe) => {
+          let focused = probe()
+          if focused >= 0 {
+            match model.window_focus_handler {
+              Some(handler) => handler(focused)
+              None => ()
+            }
+          }
+        }
+        None => ()
+      }
+      (model, @moui.Effect::none())
+    }
+    CloseWindowRequested => {
+      let closed = request_close_window()
+      if closed {
+        model.set_status(
+          trm(model, "正在关闭窗口…", "Closing window…"),
+          false,
+        )
+      } else {
+        model.set_status(
+          trm(
+            model, "当前平台不支持关闭窗口命令。", "Closing windows is not supported on this platform.",
+          ),
+          true,
+        )
+      }
+      (model, @moui.Effect::none())
+    }
     RefreshRequested => {
       let effects = [list_dir_effect(model, "")]
       if model.file_view_mode is Grid && model.grid_folder != "" {
@@ -2872,6 +3758,31 @@ pub fn update(
       model.code_scroll = offset
       (model, @moui.Effect::none())
     }
+    CodeCaretChanged(caret) => {
+      let path = model.active_path()
+      model.code_caret = caret
+      model.code_caret_path = path
+      match model.store.get(path) {
+        Some(doc) if doc.kind is @domain.Code => {
+          let line = @domain.line_at_offset(doc.draft, caret)
+          let rows = (model.code_viewport_height / CODE_LINE_HEIGHT)
+            .to_int()
+            .max(3)
+          let first = (model.code_scroll / CODE_LINE_HEIGHT).to_int().max(0) + 1
+          // Keep one line of padding above and below the caret; the rich
+          // editor's scroll window is controlled by the app, so without this
+          // arrow keys and typing can move the caret off-screen.
+          if line < first + 2 {
+            model.code_scroll = (line - 2).max(0).to_double() * CODE_LINE_HEIGHT
+          } else if line > first + rows - 2 {
+            model.code_scroll = (line - rows + 2).max(0).to_double() *
+              CODE_LINE_HEIGHT
+          }
+        }
+        _ => ()
+      }
+      (model, @moui.Effect::none())
+    }
     ToggleSourceMode => {
       model.note_source_mode = !model.note_source_mode
       // Source mode is an editing surface: leaving reading mode is explicit
@@ -2886,12 +3797,29 @@ pub fn update(
       let group = model.layout.groups[model.layout.active_group]
       match group.active_tab() {
         Some(tab) =>
-          if is_remote_path(tab.path) {
-            model.set_status("远端文件为只读预览。", false)
+          if model.store.get(tab.path) is Some(doc) && doc.read_only {
+            model.set_status(
+              trm(
+                model, "大文件预览为只读，已固定使用代码视图。",
+                "Large-file previews are read-only; the code view stays active.",
+              ),
+              true,
+            )
+            (model, @moui.Effect::none())
+          } else if is_remote_path(tab.path) {
+            model.set_status(
+              trm(
+                model, "远端文件为只读预览。", "Remote files open as read-only previews.",
+              ),
+              false,
+            )
             (model, @moui.Effect::none())
           } else if !@domain.is_markdown_path(tab.path) {
             model.set_status(
-              "阅读模式仅适用于 Markdown 笔记。", false,
+              trm(
+                model, "阅读模式仅适用于 Markdown 笔记。", "Reading mode only applies to Markdown notes.",
+              ),
+              false,
             )
             (model, @moui.Effect::none())
           } else {
@@ -2904,11 +3832,17 @@ pub fn update(
               if next is @workbench.NoteRead {
                 model.note_source_mode = false
                 model.set_status(
-                  "阅读模式：正文按阅读行宽排版，链接可跳转。",
+                  trm(
+                    model, "阅读模式：正文按阅读行宽排版，链接可跳转。",
+                    "Reading mode: text uses the reading measure and links are navigable.",
+                  ),
                   false,
                 )
               } else {
-                model.set_status("已回到编辑模式。", false)
+                model.set_status(
+                  trm(model, "已回到编辑模式。", "Back to edit mode."),
+                  false,
+                )
               }
               (model, layout_effect(model, services))
             } else {
@@ -2921,13 +3855,29 @@ pub fn update(
     ToggleCodeMode => {
       let group = model.layout.groups[model.layout.active_group]
       match group.active_tab() {
-        Some(tab) =>
-          if is_remote_path(tab.path) {
+        Some(tab) => {
+          let remote = is_remote_path(tab.path)
+          let read_only = match model.store.get(tab.path) {
+            Some(doc) => doc.read_only
+            None => false
+          }
+          let editable = if read_only {
+            false
+          } else if remote {
+            true
+          } else {
+            @domain.classify_path(tab.path) is @domain.Code
+          }
+          if read_only {
             model.set_status(
-              "远端文件为只读预览，不能编辑。", false,
+              trm(
+                model, "大文件预览为只读，不能进入代码编辑。",
+                "Large-file previews are read-only and cannot enter code editing.",
+              ),
+              true,
             )
             (model, @moui.Effect::none())
-          } else if @domain.classify_path(tab.path) is @domain.Code {
+          } else if editable {
             let next = if tab.view is @workbench.CodeEdit {
               @workbench.CodeView
             } else {
@@ -2936,11 +3886,24 @@ pub fn update(
             if model.layout.set_active_view(next) {
               if next is @workbench.CodeEdit {
                 model.set_status(
-                  "代码编辑：⌘S 保存，编辑会写回原文件。", false,
+                  if remote {
+                    trm(
+                      model, "远端编辑：⌘S 写回远端文件。", "Remote editing: ⌘S writes back to the remote file.",
+                    )
+                  } else {
+                    trm(
+                      model, "代码编辑：⌘S 保存，编辑会写回原文件。",
+                      "Code editing: ⌘S saves back to the original file.",
+                    )
+                  },
+                  false,
                 )
               } else {
                 model.set_status(
-                  "代码预览：点击行可选中，只读。", false,
+                  trm(
+                    model, "代码预览：点击行可选中，只读。", "Code preview: click a line to select it; read-only.",
+                  ),
+                  false,
                 )
               }
               (model, layout_effect(model, services))
@@ -2948,9 +3911,15 @@ pub fn update(
               (model, @moui.Effect::none())
             }
           } else {
-            model.set_status("当前标签不是代码文件。", false)
+            model.set_status(
+              trm(
+                model, "当前标签不是代码文件。", "The current tab is not a code file.",
+              ),
+              false,
+            )
             (model, @moui.Effect::none())
           }
+        }
         None => (model, @moui.Effect::none())
       }
     }
@@ -2996,8 +3965,15 @@ pub fn update(
           }
         None => ()
       }
+      relocalize_idle_texts(model)
       for _, state in model.terminals {
         state.transcript.set_max_lines(model.settings.terminal.scrollback)
+      }
+      // The remote panel starts on the last host it connected to, like VS
+      // Code's remote window. A value typed before settings finish loading
+      // wins over the stored one.
+      if model.remote_host == "" {
+        model.remote_host = model.settings.remote.host
       }
       model.accent_draft = model.settings.theme.accent
       apply_settings_theme(model)
@@ -3007,12 +3983,30 @@ pub fn update(
       if model.provider.model == "" {
         model.provider.model = model.settings.ai.model
       }
-      (model, @moui.Effect::none())
+      let menus = application_menu_effect(model, services)
+      // The stored preference may be "system"; fetch the host appearance now
+      // instead of waiting for the first poll interval.
+      if model.settings.theme.mode is @domain.SystemMode {
+        (model, @moui.Effect::batch([menus, system_theme_effect(services)]))
+      } else {
+        (model, menus)
+      }
     }
     AppSettingsSaved => (model, @moui.Effect::none())
     SetNoteOpenMode(mode) => {
       model.settings = { ..model.settings, open_mode: mode, }
       (model, save_app_settings_effect(model, services))
+    }
+    SetLanguage(language) => {
+      model.settings = { ..model.settings, language, }
+      relocalize_idle_texts(model)
+      (
+        model,
+        @moui.Effect::batch([
+          save_app_settings_effect(model, services),
+          application_menu_effect(model, services),
+        ]),
+      )
     }
     SetThemeMode(mode) => {
       model.settings = {
@@ -3020,7 +4014,12 @@ pub fn update(
         theme: { ..model.settings.theme, mode, },
       }
       apply_settings_theme(model)
-      (model, save_app_settings_effect(model, services))
+      let save = save_app_settings_effect(model, services)
+      match mode {
+        @domain.SystemMode =>
+          (model, @moui.Effect::batch([save, system_theme_effect(services)]))
+        _ => (model, save)
+      }
     }
     ThemeAccentChanged(value) => {
       model.accent_draft = value
@@ -3048,6 +4047,31 @@ pub fn update(
       apply_settings_theme(model)
       (model, save_app_settings_effect(model, services))
     }
+    SystemThemePoll =>
+      if model.settings.theme.mode is @domain.SystemMode {
+        (model, system_theme_effect(services))
+      } else {
+        (model, @moui.Effect::none())
+      }
+    SystemThemeLoaded(scheme) => {
+      let dark = match scheme {
+        @core.Dark => true
+        _ => false
+      }
+      if model.system_dark == dark {
+        (model, @moui.Effect::none())
+      } else {
+        model.system_dark = dark
+        // The host value is cached even when an explicit light/dark choice is
+        // active, so switching to "follow system" is instant and needs no
+        // extra round trip.
+        if model.settings.theme.mode is @domain.SystemMode {
+          apply_settings_theme(model)
+        }
+        (model, @moui.Effect::none())
+      }
+    }
+    SystemThemeUnavailable => (model, @moui.Effect::none())
     ReadingWidthStep(delta) => {
       model.settings = {
         ..model.settings,
@@ -3158,20 +4182,29 @@ pub fn update(
           model.rename_target = ""
           rebuild_open_documents(model)
           model.set_status(
-            "已更新引用：" + source + " → " + target,
+            trm(model, "已更新引用：", "References updated: ") +
+            source +
+            " → " +
+            target,
             false,
           )
           (model, list_dir_effect(model, ""))
         }
         Err(message) => {
-          model.set_status("重命名失败：" + message, true)
+          model.set_status(
+            trm(model, "重命名失败：", "Rename failed: ") + message,
+            true,
+          )
           (model, @moui.Effect::none())
         }
       }
     TrashRequested => {
       let path = model.active_path()
       if path == "" {
-        model.set_status("请先打开一个文件。", true)
+        model.set_status(
+          trm(model, "请先打开一个文件。", "Open a file first."),
+          true,
+        )
         (model, @moui.Effect::none())
       } else {
         let effect = @moui.Effect::task(key="trash", start=emit => {
@@ -3183,7 +4216,10 @@ pub fn update(
     }
     TrashPathRequested(path) =>
       if path == "" {
-        model.set_status("没有可删除的文件。", true)
+        model.set_status(
+          trm(model, "没有可删除的文件。", "No file to delete."),
+          true,
+        )
         (model, @moui.Effect::none())
       } else {
         let effect = @moui.Effect::task(key="trash:" + path, start=emit => {
@@ -3200,11 +4236,17 @@ pub fn update(
           model.note_sessions.remove(path)
           model.histories.remove(path)
           model.recent_paths = model.recent_paths.filter(item => item != path)
-          model.set_status("已移入回收站：" + path, false)
+          model.set_status(
+            trm(model, "已移入回收站：", "Moved to Trash: ") + path,
+            false,
+          )
           (model, list_dir_effect(model, ""))
         }
         Err(message) => {
-          model.set_status("删除失败：" + message, true)
+          model.set_status(
+            trm(model, "删除失败：", "Delete failed: ") + message,
+            true,
+          )
           (model, @moui.Effect::none())
         }
       }
@@ -3215,7 +4257,11 @@ pub fn update(
           (model, @moui.Effect::none())
         }
         Err(message) => {
-          model.set_status("无法读取回收站：" + message, true)
+          model.set_status(
+            trm(model, "无法读取回收站：", "Cannot read Trash: ") +
+            message,
+            true,
+          )
           (model, @moui.Effect::none())
         }
       }
@@ -3236,7 +4282,10 @@ pub fn update(
       match result {
         Ok(path) => {
           refresh_after_restore(model, path)
-          model.set_status("已恢复：" + path, false)
+          model.set_status(
+            trm(model, "已恢复：", "Restored: ") + path,
+            false,
+          )
           let reload = @moui.Effect::task(key="trash:list", start=emit => {
             trash_list_effect(model, emit)
             Some(job_cancel())
@@ -3244,18 +4293,27 @@ pub fn update(
           (model, reload)
         }
         Err(message) => {
-          model.set_status("恢复失败：" + message, true)
+          model.set_status(
+            trm(model, "恢复失败：", "Restore failed: ") + message,
+            true,
+          )
           (model, @moui.Effect::none())
         }
       }
     TrashEmptyRequested =>
       if model.trash_entries.length() == 0 {
-        model.set_status("回收站已经为空。", false)
+        model.set_status(
+          trm(model, "回收站已经为空。", "Trash is already empty."),
+          false,
+        )
         (model, @moui.Effect::none())
       } else if !model.trash_confirm_empty {
         model.trash_confirm_empty = true
         model.set_status(
-          "再次点击“确认清空”将永久删除回收站中的文件。",
+          trm(
+            model, "再次点击“确认清空”将永久删除回收站中的文件。",
+            "Click “Empty Trash” again to permanently delete the files in Trash.",
+          ),
           true,
         )
         (model, @moui.Effect::none())
@@ -3273,14 +4331,22 @@ pub fn update(
           model.trash_entries = []
           model.trash_confirm_empty = false
           model.set_status(
-            "已永久删除 " + count.to_string() + " 个回收站文件。",
+            trm(
+              model,
+              "已永久删除 " + count.to_string() + " 个回收站文件。",
+              "Permanently deleted " + count.to_string() + " files from Trash.",
+            ),
             false,
           )
           (model, @moui.Effect::none())
         }
         Err(message) => {
           model.trash_confirm_empty = false
-          model.set_status("清空回收站失败：" + message, true)
+          model.set_status(
+            trm(model, "清空回收站失败：", "Failed to empty Trash: ") +
+            message,
+            true,
+          )
           (model, @moui.Effect::none())
         }
       }
@@ -3295,15 +4361,23 @@ pub fn update(
             model.code_sel_start = matches[0]
             model.code_sel_end = matches[0]
             model.code_find_index = 1
-            model.code_scroll = (matches[0] - 4).max(0).to_double() * 20.0
+            model.code_scroll = (matches[0] - 4).max(0).to_double() *
+              CODE_LINE_HEIGHT
             model.set_status(
-              "代码匹配 " + matches.length().to_string() + " 行",
+              trm(model, "代码匹配 ", "Code match ") +
+              matches.length().to_string() +
+              trm(model, " 行", " lines"),
               false,
             )
           } else {
             model.code_find_index = 0
             if query != "" {
-              model.set_status("代码中未找到匹配。", false)
+              model.set_status(
+                trm(
+                  model, "代码中未找到匹配。", "No matches found in the code.",
+                ),
+                false,
+              )
             }
           }
         }
@@ -3366,14 +4440,24 @@ pub fn update(
           }
           let text = code_range_text(doc.draft, start, end)
           if text == "" {
-            model.set_status("请先点击代码行选择内容。", true)
+            model.set_status(
+              trm(
+                model, "请先点击代码行选择内容。", "Click code lines to select content first.",
+              ),
+              true,
+            )
             (model, @moui.Effect::none())
           } else {
             (model, @moui.Effect::send(ClipboardWriteRequested(text)))
           }
         }
         _ => {
-          model.set_status("当前没有可复制的代码文件。", true)
+          model.set_status(
+            trm(
+              model, "当前没有可复制的代码文件。", "There is no code file to copy from.",
+            ),
+            true,
+          )
           (model, @moui.Effect::none())
         }
       }
@@ -3411,7 +4495,10 @@ pub fn update(
           if model.note_sel_start < 0 ||
             model.note_sel_end <= model.note_sel_start {
             model.set_status(
-              "请先在笔记中选择要替换的文本。", true,
+              trm(
+                model, "请先在笔记中选择要替换的文本。", "Select the text to replace in the note first.",
+              ),
+              true,
             )
           } else {
             let base = @domain.content_revision(doc.draft)
@@ -3429,18 +4516,41 @@ pub fn update(
                 set_note_text(model, path, text, true)
                 model.note_sel_start = caret
                 model.note_sel_end = caret
-                model.set_status("已替换选区，可撤销。", false)
+                model.set_status(
+                  trm(
+                    model, "已替换选区，可撤销。", "Selection replaced; undo is available.",
+                  ),
+                  false,
+                )
               }
               @ai.StaleRevision =>
                 model.set_status(
-                  "文档已变化，请重新生成后再替换。", true,
+                  trm(
+                    model, "文档已变化，请重新生成后再替换。", "The document changed; regenerate before replacing.",
+                  ),
+                  true,
                 )
-              @ai.InvalidRange => model.set_status("选区无效。", true)
+              @ai.InvalidRange =>
+                model.set_status(
+                  trm(model, "选区无效。", "Invalid selection."),
+                  true,
+                )
               @ai.NotApplicable =>
-                model.set_status("该操作只适用于笔记。", true)
+                model.set_status(
+                  trm(
+                    model, "该操作只适用于笔记。", "This action only applies to notes.",
+                  ),
+                  true,
+                )
             }
           }
-        _ => model.set_status("请先打开一篇 Markdown 笔记。", true)
+        _ =>
+          model.set_status(
+            trm(
+              model, "请先打开一篇 Markdown 笔记。", "Open a Markdown note first.",
+            ),
+            true,
+          )
       }
       (model, @moui.Effect::none())
     }
@@ -3490,11 +4600,18 @@ pub fn update(
           if model.note_find_offsets.length() > 0 {
             note_find_jump(model, 0)
             model.set_status(
-              "匹配 " + model.note_find_offsets.length().to_string() + " 处",
+              trm(model, "匹配 ", "Matches: ") +
+              model.note_find_offsets.length().to_string() +
+              trm(model, " 处", ""),
               false,
             )
           } else if query != "" {
-            model.set_status("笔记中未找到匹配。", false)
+            model.set_status(
+              trm(
+                model, "笔记中未找到匹配。", "No matches found in the note.",
+              ),
+              false,
+            )
           }
         }
         _ => ()
@@ -3520,11 +4637,19 @@ pub fn update(
           match history.undo() {
             Some(text) => {
               set_note_text(model, path, text, false)
-              model.set_status("已撤销。", false)
+              model.set_status(trm(model, "已撤销。", "Undone."), false)
             }
-            None => model.set_status("没有可撤销的编辑。", false)
+            None =>
+              model.set_status(
+                trm(model, "没有可撤销的编辑。", "Nothing to undo."),
+                false,
+              )
           }
-        None => model.set_status("没有可撤销的编辑。", false)
+        None =>
+          model.set_status(
+            trm(model, "没有可撤销的编辑。", "Nothing to undo."),
+            false,
+          )
       }
       (model, @moui.Effect::none())
     }
@@ -3535,28 +4660,42 @@ pub fn update(
           match history.redo() {
             Some(text) => {
               set_note_text(model, path, text, false)
-              model.set_status("已重做。", false)
+              model.set_status(trm(model, "已重做。", "Redone."), false)
             }
-            None => model.set_status("没有可重做的编辑。", false)
+            None =>
+              model.set_status(
+                trm(model, "没有可重做的编辑。", "Nothing to redo."),
+                false,
+              )
           }
-        None => model.set_status("没有可重做的编辑。", false)
+        None =>
+          model.set_status(
+            trm(model, "没有可重做的编辑。", "Nothing to redo."),
+            false,
+          )
       }
       (model, @moui.Effect::none())
     }
     LayoutLoaded(value) => {
       model.layout_loaded = true
-      match value {
-        Some(text) =>
-          match @workbench.layout_from_json_string(text) {
-            Some(layout) => {
-              model.layout = layout
-              model.maximized_pane = -1
-              model.terminal_open = layout.has_terminal()
-              model.inspector_tab = InspectorTab::Outline
+      // The launch window owns the saved desktop. A second window on the same
+      // workspace starts from a clean layout instead of duplicating the first
+      // window's tabs (two independent copies of one document would race on
+      // save).
+      if model.persist_layout {
+        match value {
+          Some(text) =>
+            match @workbench.layout_from_json_string(text) {
+              Some(layout) => {
+                model.layout = layout
+                model.maximized_pane = -1
+                model.terminal_open = layout.has_terminal()
+                model.inspector_tab = InspectorTab::Outline
+              }
+              None => ()
             }
-            None => ()
-          }
-        None => ()
+          None => ()
+        }
       }
       // A restored layout that contains a terminal should come back with a
       // live shell, like an editor restoring its terminal tab. Without this
@@ -3568,25 +4707,19 @@ pub fn update(
       } else {
         @moui.Effect::none()
       }
-      // Restored tabs reference paths, not document contents. Load every
-      // group's active tab so a cold start does not leave a pane stuck on
-      // "reading" (split panes restore two documents).
-      let loads : Array[@moui.Effect[Msg]] = []
+      // Restored tabs reference paths, not document contents. Start a guarded
+      // read for every group's active tab; ordinary files finish inline, while
+      // oversized previews stay in `file_loads` and progress by timer tick.
       for group in model.layout.groups {
         match group.active_tab() {
           Some(tab) =>
             if !model.store.is_open(tab.path) {
-              loads.push(load_file_effect(model, tab.path))
+              ignore(start_file_load(model, tab.path))
             }
           None => ()
         }
       }
-      if loads.length() == 0 {
-        (model, terminal_effect)
-      } else {
-        loads.push(terminal_effect)
-        (model, @moui.Effect::batch(loads))
-      }
+      (model, terminal_effect)
     }
     LayoutSaved => (model, @moui.Effect::none())
     WorkspaceConfigLoaded(value) => {
@@ -3602,9 +4735,21 @@ pub fn update(
     }
     WorkspaceConfigSaved(result) => {
       match result {
-        Ok(_) => model.set_status("工作空间规则已保存。", false)
+        Ok(_) =>
+          model.set_status(
+            trm(
+              model, "工作空间规则已保存。", "Workspace rules saved.",
+            ),
+            false,
+          )
         Err(message) =>
-          model.set_status("保存工作空间规则失败：" + message, true)
+          model.set_status(
+            trm(
+              model, "保存工作空间规则失败：", "Failed to save workspace rules: ",
+            ) +
+            message,
+            true,
+          )
       }
       (model, @moui.Effect::none())
     }
@@ -3656,13 +4801,24 @@ pub fn update(
       }
       if model.terminal_open && !had_terminal {
         ignore(ensure_terminal_sessions(model))
-        model.set_status("终端分区已打开。", false)
+        model.set_status(
+          trm(model, "终端分区已打开。", "Terminal pane opened."),
+          false,
+        )
       } else if !model.terminal_open && had_terminal {
         reap_terminal_sessions(model)
-        model.set_status("终端分区已关闭。", false)
+        model.set_status(
+          trm(model, "终端分区已关闭。", "Terminal pane closed."),
+          false,
+        )
       } else if model.terminal_open {
         ignore(ensure_terminal_sessions(model))
-        model.set_status("已定位到终端分区。", false)
+        model.set_status(
+          trm(
+            model, "已定位到终端分区。", "Focused the terminal pane.",
+          ),
+          false,
+        )
       }
       (model, terminal_poll_effect(model))
     }
@@ -3676,16 +4832,28 @@ pub fn update(
       if model.layout.panes.leaf_count() > before {
         ignore(ensure_terminal_sessions(model))
         model.set_status(
-          "已新建终端分区（" +
-          model.layout.panes.leaf_count().to_string() +
-          " 个分区）。",
+          trm(
+            model,
+            "已新建终端分区（" +
+            model.layout.panes.leaf_count().to_string() +
+            " 个分区）。",
+            "New terminal pane created (" +
+            model.layout.panes.leaf_count().to_string() +
+            " panes).",
+          ),
           false,
         )
       } else {
         model.set_status(
-          "无法继续拆分（最多 " +
-          @workbench.MAX_PANES.to_string() +
-          " 个分区）。",
+          trm(
+            model,
+            "无法继续拆分（最多 " +
+            @workbench.MAX_PANES.to_string() +
+            " 个分区）。",
+            "Cannot split further (at most " +
+            @workbench.MAX_PANES.to_string() +
+            " panes).",
+          ),
           false,
         )
       }
@@ -3696,7 +4864,10 @@ pub fn update(
       let state = model.terminal_state(pane_id)
       if state.session != 0 {
         model.set_status(
-          "该终端会话已在运行，先结束当前会话。", false,
+          trm(
+            model, "该终端会话已在运行，先结束当前会话。", "This terminal session is already running; end it first.",
+          ),
+          false,
         )
       } else {
         begin_terminal_session(model, pane_id)
@@ -3710,7 +4881,9 @@ pub fn update(
         ignore(@terminal.close_session(id=state.session))
         state.session = 0
         state.running = false
-        state.transcript.push_line("● 会话已结束。")
+        state.transcript.push_line(
+          trm(model, "● 会话已结束。", "● Session ended."),
+        )
       }
       (model, @moui.Effect::none())
     }
@@ -3724,7 +4897,12 @@ pub fn update(
       if event.modifiers.meta && event.key == "c" {
         let text = terminal_selection_text(state)
         if text != "" {
-          model.set_status("已复制终端选中内容。", false)
+          model.set_status(
+            trm(
+              model, "已复制终端选中内容。", "Terminal selection copied.",
+            ),
+            false,
+          )
           (model, @moui.Effect::send(ClipboardWriteRequested(text)))
         } else {
           (model, @moui.Effect::none())
@@ -3790,7 +4968,14 @@ pub fn update(
       if !model.terminal_live() {
         (model, terminal_poll_effect(model))
       } else {
-        let events = @terminal.poll_events(128)
+        // A single PTY hub feeds every window. Claim parked events for this
+        // window first, then poll for new ones and park the rest, so two open
+        // windows never steal each other's terminal output.
+        let events = terminal_backlog_take(model)
+        let incoming = @terminal.poll_events(128)
+        for event in terminal_events_claim(model, incoming) {
+          events.push(event)
+        }
         let ack_sessions : Array[Int32] = []
         let ack_sequences : Array[Int32] = []
         let fed_panes : Array[Int32] = []
@@ -3804,7 +4989,12 @@ pub fn update(
                 state.running = true
                 // Session state lives in the pane header and the status bar;
                 // printing it into the transcript would pollute the shell.
-                model.set_status("终端会话已启动。", false)
+                model.set_status(
+                  trm(
+                    model, "终端会话已启动。", "Terminal session started.",
+                  ),
+                  false,
+                )
               }
             }
             Output(id~, sequence~, data~) => {
@@ -3829,9 +5019,18 @@ pub fn update(
                 state.session = 0
                 state.transcript.flush()
                 state.transcript.push_line(
-                  "● 进程已退出（" + code.to_string() + "）",
+                  trm(
+                    model,
+                    "● 进程已退出（" + code.to_string() + "）",
+                    "● Process exited (" + code.to_string() + ")",
+                  ),
                 )
-                model.set_status("终端进程已退出。", false)
+                model.set_status(
+                  trm(
+                    model, "终端进程已退出。", "Terminal process exited.",
+                  ),
+                  false,
+                )
               }
             }
             Failed(id~, message~) => {
@@ -3841,7 +5040,13 @@ pub fn update(
                 state.running = false
                 state.session = 0
                 state.transcript.push_line("✕ " + message)
-                model.set_status("终端启动失败：" + message, false)
+                model.set_status(
+                  trm(
+                    model, "终端启动失败：", "Terminal failed to start: ",
+                  ) +
+                  message,
+                  false,
+                )
               }
             }
           }
@@ -3929,16 +5134,31 @@ pub fn update(
         terminal_primary_pane(model)
       }
       if pane_id < 0 {
-        model.set_status("当前没有终端分区。", false)
+        model.set_status(
+          trm(
+            model, "当前没有终端分区。", "There is no terminal pane.",
+          ),
+          false,
+        )
         (model, @moui.Effect::none())
       } else {
         let state = model.terminal_state(pane_id)
         let text = terminal_selection_text(state)
         if text == "" {
-          model.set_status("终端没有选中的文本。", false)
+          model.set_status(
+            trm(
+              model, "终端没有选中的文本。", "The terminal has no selected text.",
+            ),
+            false,
+          )
           (model, @moui.Effect::none())
         } else {
-          model.set_status("已复制终端选中内容。", false)
+          model.set_status(
+            trm(
+              model, "已复制终端选中内容。", "Terminal selection copied.",
+            ),
+            false,
+          )
           (model, @moui.Effect::send(ClipboardWriteRequested(text)))
         }
       }
@@ -3948,7 +5168,12 @@ pub fn update(
       if pane_id >= 0 {
         let text = terminal_selection_text(model.terminal_state(pane_id))
         if text != "" {
-          model.set_status("已复制终端选中内容。", false)
+          model.set_status(
+            trm(
+              model, "已复制终端选中内容。", "Terminal selection copied.",
+            ),
+            false,
+          )
           (model, @moui.Effect::send(ClipboardWriteRequested(text)))
         } else {
           // A menu click with no selection is not an error; stay quiet.
@@ -3967,7 +5192,12 @@ pub fn update(
       if pane_id < 0 {
         (model, @moui.Effect::none())
       } else if model.terminal_state(pane_id).session == 0 {
-        model.set_status("终端会话尚未启动。", false)
+        model.set_status(
+          trm(
+            model, "终端会话尚未启动。", "The terminal session has not started.",
+          ),
+          false,
+        )
         (model, @moui.Effect::none())
       } else {
         let effect = services
@@ -3978,7 +5208,11 @@ pub fn update(
               Success(text) => TerminalPasteFinished(pane_id, Ok(text))
               Failure(error) =>
                 TerminalPasteFinished(pane_id, Err(error.message))
-              Cancelled => TerminalPasteFinished(pane_id, Err("已取消"))
+              Cancelled =>
+                TerminalPasteFinished(
+                  pane_id,
+                  Err(trm(model, "已取消", "Cancelled")),
+                )
             }
           })
         (model, effect)
@@ -3992,11 +5226,20 @@ pub fn update(
             if state.session != 0 {
               ignore(@terminal.write_text(id=state.session, text~))
               state.stick = true
-              model.set_status("已粘贴剪贴板内容。", false)
+              model.set_status(
+                trm(model, "已粘贴剪贴板内容。", "Clipboard pasted."),
+                false,
+              )
             }
           }
         Err(message) =>
-          model.set_status("无法读取剪贴板：" + message, true)
+          model.set_status(
+            trm(
+              model, "无法读取剪贴板：", "Cannot read the clipboard: ",
+            ) +
+            message,
+            true,
+          )
       }
       (model, @moui.Effect::none())
     }
@@ -4015,81 +5258,125 @@ pub fn update(
       model.remote_host = value
       (model, @moui.Effect::none())
     }
-    RemotePathChanged(value) => {
-      model.remote_path = value
-      (model, @moui.Effect::none())
-    }
-    RemoteConnectRequested =>
-      if model.remote_host == "" {
-        model.remote_error = "请先填写 user@host 或 ssh 别名。"
+    RemoteConnectRequested => {
+      let host = model.remote_host.trim().to_owned()
+      if host == "" {
+        model.remote_error = trm(
+          model, "请先填写 user@host 或 ssh 别名。", "Enter user@host or an ssh alias first.",
+        )
         (model, @moui.Effect::none())
       } else {
-        let path = if model.remote_path == "" { "." } else { model.remote_path }
-        model.remote_path = path
-        model.remote_loading = true
+        model.remote_host = host
+        // VS Code keeps the remote window's target; remember this host so
+        // the next launch starts on it.
+        if model.settings.remote.host != host {
+          model.settings = {
+            ..model.settings,
+            remote: { ..model.settings.remote, host, },
+          }
+        }
+        if model.remote_root_host != host {
+          reset_remote_tree(model)
+          model.remote_root_host = host
+        }
         model.remote_error = ""
-        model.remote_entries = []
-        (model, remote_list_effect(model, path))
+        let paths = remote_refresh_paths(model)
+        (
+          model,
+          @moui.Effect::batch([
+            remote_refresh_effect(model, paths),
+            save_app_settings_effect(model, services),
+          ]),
+        )
       }
-    RemoteListed(result) => {
-      model.remote_loading = false
+    }
+    RemoteListed(path, result) => {
+      model.remote_loading_dirs.remove(path)
       match result {
         Ok(listing) => {
-          model.remote_entries = listing.entries
-          model.remote_path = listing.path
-          model.remote_error = ""
+          model.remote_children[path] = sort_remote_entries(listing.entries)
+          if path == REMOTE_ROOT_PATH {
+            model.remote_error = ""
+          }
         }
         Err(message) => {
-          model.remote_entries = []
           model.remote_error = message
+          // A failed subdirectory collapses instead of showing an empty
+          // expanded branch; a failed root drops stale children.
+          if path != REMOTE_ROOT_PATH {
+            remote_fold_dir(model, path)
+          } else {
+            model.remote_children.remove(REMOTE_ROOT_PATH)
+          }
         }
       }
+      model.remote_loading = model.remote_loading_dirs.length() > 0
       (model, @moui.Effect::none())
     }
-    RemoteOpenEntry(index) => {
-      let entries = model.remote_entries
-      if index >= 0 && index < entries.length() {
-        let entry = entries[index]
-        if entry.is_dir {
-          model.remote_path = entry.path
-          model.remote_loading = true
-          model.remote_error = ""
-          (model, remote_list_effect(model, entry.path))
-        } else {
-          model.remote_file_path = entry.path
-          model.remote_file_text = ""
-          model.remote_loading = true
-          (model, remote_read_effect(model, entry.path))
-        }
-      } else {
-        (model, @moui.Effect::none())
-      }
-    }
-    RemoteUpRequested => {
-      let parent = @remote.parent_path(model.remote_path)
-      if parent == "" {
+    RemoteOpenEntry(path) =>
+      if path == "" {
         (model, @moui.Effect::none())
       } else {
-        model.remote_path = parent
+        model.remote_file_path = path
+        model.remote_file_text = ""
+        let parent = @remote.parent_path(path)
+        model.remote_path = if parent == "" { REMOTE_ROOT_PATH } else { parent }
         model.remote_loading = true
-        model.remote_error = ""
-        (model, remote_list_effect(model, parent))
+        (model, remote_read_effect(model, path))
       }
+    RemoteToggleDir(path) =>
+      if model.remote_expanded.get(path).unwrap_or(false) {
+        remote_fold_dir(model, path)
+        (model, @moui.Effect::none())
+      } else {
+        model.remote_expanded[path] = true
+        model.remote_path = path
+        match model.remote_children.get(path) {
+          Some(_) => (model, @moui.Effect::none())
+          None => {
+            model.remote_loading_dirs[path] = true
+            model.remote_loading = true
+            model.remote_error = ""
+            (model, remote_list_effect(model, path))
+          }
+        }
+      }
+    RemoteCollapseAll => {
+      model.remote_expanded = Map([])
+      model.remote_path = REMOTE_ROOT_PATH
+      (model, @moui.Effect::none())
     }
     RemoteFileLoaded(path, result) => {
-      model.remote_loading = false
+      // A directory refresh may still be in flight; keep the footer honest.
+      model.remote_loading = model.remote_loading_dirs.length() > 0
       model.remote_file_path = path
       let effects = match result {
         Ok(text) => {
           model.remote_file_text = text
           let store_path = remote_store_path(model.remote_host, path)
           if @domain.classify_path(store_path) is @domain.Image {
-            model.remote_error = "远端图片暂不支持预览。"
+            model.remote_error = trm(
+              model, "远端图片暂不支持预览。", "Remote image previews are not supported yet.",
+            )
             @moui.Effect::none()
           } else {
             let revision = @domain.content_revision(text)
+            let mut kept_dirty = false
             if model.store.is_open(store_path) {
-              ignore(model.store.replace_saved(store_path, text, revision))
+              match model.store.get(store_path) {
+                Some(doc) =>
+                  if doc.is_dirty() {
+                    kept_dirty = true
+                  } else {
+                    ignore(
+                      model.store.replace_saved(store_path, text, revision),
+                    )
+                    if model.remote_conflict == store_path {
+                      model.remote_conflict = ""
+                    }
+                  }
+                None => ()
+              }
             } else {
               ignore(
                 model.store.open(
@@ -4099,12 +5386,29 @@ pub fn update(
                   @workbench.CodeView,
                 ),
               )
+            }
+            if !model.remote_docs.contains(store_path) {
               model.remote_docs.push(store_path)
             }
+            model.remote_doc_paths[store_path] = path
+            model.remote_doc_hosts[store_path] = model.remote_host
             let group = model.layout.groups[model.layout.active_group]
             group.open(store_path, @workbench.CodeView, false)
             model.remote_error = ""
-            model.set_status("已打开远端预览 " + path, false)
+            let label = remote_display_path(model.remote_host, path)
+            model.set_status(
+              if kept_dirty {
+                trm(model, "已打开远端文件 ", "Opened remote file ") +
+                label +
+                trm(
+                  model, "（保留未保存修改）", " (unsaved changes kept)",
+                )
+              } else {
+                trm(model, "已打开远端文件 ", "Opened remote file ") +
+                label
+              },
+              false,
+            )
             layout_effect(model, services)
           }
         }
@@ -4117,6 +5421,18 @@ pub fn update(
     }
     StatusMessage(message) => {
       model.set_status(message, false)
+      (model, @moui.Effect::none())
+    }
+    NoticeTick => {
+      // The subscription is only active while the toast is visible, so this
+      // sample also decides when the runtime may stop the native timer.
+      if model.status_toast_active && @env.now() >= model.status_expires_at {
+        model.status_toast_active = false
+      }
+      (model, @moui.Effect::none())
+    }
+    ToastDismissed => {
+      model.status_toast_active = false
       (model, @moui.Effect::none())
     }
   }

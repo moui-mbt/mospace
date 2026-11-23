@@ -12,6 +12,8 @@ pub fn shell_quote(String) -> String
 
 pub fn ssh_argv(Target, String) -> Array[String]
 
+pub async fn write_file(target~ : Target, path~ : String, text~ : String) -> Unit raise RemoteError
+
 // Errors
 pub suberror RemoteError {
   NotConfigured

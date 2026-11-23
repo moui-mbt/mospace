@@ -1,4 +1,10 @@
 ///|
+/// Height of one rendered code row. Scroll positions use the same stride as
+/// the virtual list; a different multiplier makes jumps drift as line numbers
+/// grow.
+const CODE_LINE_HEIGHT : Double = 19.0
+
+///|
 /// Split code into source lines without keeping a trailing empty line unless
 /// the source actually ends with a newline.
 pub fn code_line_texts(source : String) -> Array[String] {
@@ -79,4 +85,30 @@ pub fn code_language(path : String) -> String {
     "json" | "jsonc" => "json"
     _ => "plain"
   }
+}
+
+///|
+/// Human-readable byte count for large-file guards. One decimal is enough for
+/// a size warning; exact bytes remain in the model.
+pub fn format_byte_size(bytes : Int64) -> String {
+  let units : Array[(Int64, String)] = [
+    (1_073_741_824L, "GB"),
+    (1_048_576L, "MB"),
+    (1_024L, "KB"),
+  ]
+  for pair in units {
+    let unit = pair.0
+    let suffix = pair.1
+    if bytes >= unit {
+      let value = bytes.to_double() / unit.to_double()
+      let rounded = (value * 10.0).round() / 10.0
+      let text = if rounded == rounded.round() {
+        rounded.round().to_int().to_string()
+      } else {
+        rounded.to_string()
+      }
+      return text + " " + suffix
+    }
+  }
+  bytes.to_string() + " B"
 }

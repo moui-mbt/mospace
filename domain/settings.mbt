@@ -24,12 +24,49 @@ pub fn note_open_mode_from_label(label : String) -> NoteOpenMode {
 }
 
 ///|
+/// Interface language. The app ships with Chinese and English strings; the
+/// value is persisted with the rest of the application preferences, while the
+/// session-only AI key remains excluded from that record.
+#derive(Eq, Debug)
+pub(all) enum Language {
+  Zh
+  En
+}
+
+///|
+pub fn Language::label(self : Language) -> String {
+  match self {
+    Zh => "zh"
+    En => "en"
+  }
+}
+
+///|
+pub fn Language::display_name(self : Language) -> String {
+  match self {
+    Zh => "中文"
+    En => "English"
+  }
+}
+
+///|
+pub fn language_from_label(label : String) -> Language {
+  match label {
+    "en" => En
+    _ => Zh
+  }
+}
+
+///|
 /// Base appearance. Custom accents apply in both modes; dark mode keeps the
 /// same hue but raises its lightness for contrast on dark surfaces.
+/// `SystemMode` follows the host's light/dark appearance and resolves to one
+/// of the other two modes at paint time.
 #derive(Eq, Debug)
 pub(all) enum ThemeMode {
   LightMode
   DarkMode
+  SystemMode
 }
 
 ///|
@@ -37,15 +74,26 @@ pub fn ThemeMode::label(self : ThemeMode) -> String {
   match self {
     LightMode => "light"
     DarkMode => "dark"
+    SystemMode => "system"
   }
 }
 
 ///|
 pub fn theme_mode_from_label(label : String) -> ThemeMode {
-  if label == "dark" {
-    DarkMode
-  } else {
-    LightMode
+  match label {
+    "dark" => DarkMode
+    "system" => SystemMode
+    _ => LightMode
+  }
+}
+
+///|
+/// Resolve a preference against the host appearance. An explicit light or dark
+/// choice wins; only `SystemMode` consults the host.
+pub fn ThemeMode::resolve(self : ThemeMode, system_dark : Bool) -> ThemeMode {
+  match self {
+    SystemMode => if system_dark { DarkMode } else { LightMode }
+    _ => self
   }
 }
 
@@ -162,12 +210,13 @@ pub fn TerminalPrefs::clamp(self : TerminalPrefs) -> TerminalPrefs {
 }
 
 ///|
-/// Remote SSH preferences used by the remote folder browser. Host-specific
-/// records arrive with the host list; these values are the connection
+/// Remote SSH preferences used by the remote folder browser. `host` is the
+/// last host the panel connected to; port, key and timeout are the connection
 /// defaults. `identity` is a path to a private key, empty means the system
 /// ssh config and agent decide.
 #derive(Eq, Debug)
 pub(all) struct RemotePrefs {
+  host : String
   port : Int32
   identity : String
   timeout_seconds : Int32
@@ -175,13 +224,14 @@ pub(all) struct RemotePrefs {
 
 ///|
 pub fn RemotePrefs::default() -> RemotePrefs {
-  { port: 22, identity: "", timeout_seconds: 15, }
+  { host: "", port: 22, identity: "", timeout_seconds: 15, }
 }
 
 ///|
 pub fn RemotePrefs::clamp(self : RemotePrefs) -> RemotePrefs {
   {
     ..self,
+    host: self.host.trim().to_owned(),
     port: self.port.max(1).min(65_535),
     timeout_seconds: self.timeout_seconds.max(3).min(120),
   }
@@ -209,6 +259,7 @@ pub fn AiPrefs::default() -> AiPrefs {
 #derive(Eq, Debug)
 pub(all) struct AppSettings {
   version : Int32
+  language : Language
   open_mode : NoteOpenMode
   reading_width : Double
   terminal : TerminalPrefs
@@ -221,6 +272,7 @@ pub(all) struct AppSettings {
 pub fn AppSettings::default() -> AppSettings {
   {
     version: 1,
+    language: Zh,
     open_mode: EditNote,
     reading_width: 680.0,
     terminal: TerminalPrefs::default(),
@@ -315,6 +367,7 @@ fn terminal_prefs_from_json(json : Json, base : TerminalPrefs) -> TerminalPrefs 
 ///|
 fn remote_prefs_to_json(prefs : RemotePrefs) -> Json {
   let obj : Map[String, Json] = Map([])
+  obj["host"] = Json::string(prefs.host)
   obj["port"] = Json::number(prefs.port.to_double())
   obj["identity"] = Json::string(prefs.identity)
   obj["timeout_seconds"] = Json::number(prefs.timeout_seconds.to_double())
@@ -326,6 +379,7 @@ fn remote_prefs_from_json(json : Json, base : RemotePrefs) -> RemotePrefs {
   match json {
     Json::Object(obj) =>
       {
+        host: settings_string_field(obj, "host").unwrap_or(base.host),
         port: settings_number_field(obj, "port")
         .map(value => value.to_int())
         .unwrap_or(base.port),
@@ -394,6 +448,7 @@ fn theme_prefs_from_json(json : Json, base : ThemePrefs) -> ThemePrefs {
 pub fn app_settings_to_json_string(settings : AppSettings) -> String {
   let obj : Map[String, Json] = Map([])
   obj["version"] = Json::number(settings.version.to_double())
+  obj["language"] = Json::string(settings.language.label())
   obj["open_mode"] = Json::string(settings.open_mode.label())
   obj["reading_width"] = Json::number(settings.reading_width)
   obj["terminal"] = terminal_prefs_to_json(settings.terminal)
@@ -411,6 +466,10 @@ pub fn app_settings_from_json_string(text : String) -> AppSettings? {
   match parsed {
     Some(Json::Object(obj)) => {
       let base = AppSettings::default()
+      let language = match settings_string_field(obj, "language") {
+        Some(label) => language_from_label(label)
+        None => base.language
+      }
       let open_mode = match settings_string_field(obj, "open_mode") {
         Some(label) => note_open_mode_from_label(label)
         None => base.open_mode
@@ -436,6 +495,7 @@ pub fn app_settings_from_json_string(text : String) -> AppSettings? {
           version: settings_number_field(obj, "version")
           .map(value => value.to_int())
           .unwrap_or(base.version),
+          language,
           open_mode,
           reading_width: settings_number_field(obj, "reading_width").unwrap_or(
             base.reading_width,

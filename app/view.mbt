@@ -14,21 +14,43 @@ fn section_label(text : String) -> @core.View[Msg] {
 }
 
 ///|
+/// One open icon vocabulary for every path in the app. The file kind chooses
+/// the Lucide glyph; folders are handled separately because their icon also
+/// carries the open/closed state.
+fn path_icon(path : String) -> String {
+  match @domain.classify_path(path) {
+    @domain.Markdown => "file-text"
+    @domain.Code => "code"
+    @domain.Image => "image"
+    _ => "file"
+  }
+}
+
+///|
 fn tree_icon(row : TreeRow, open : Bool) -> String {
   if row.is_dir {
     if open {
-      "▾"
+      "folder-open"
     } else {
-      "▸"
+      "folder"
     }
   } else {
-    match @domain.classify_path(row.path) {
-      @domain.Markdown => "¶"
-      @domain.Code => "‹›"
-      @domain.Image => "▧"
-      _ => "·"
-    }
+    path_icon(row.path)
   }
+}
+
+///|
+/// A filled state dot (unsaved, activity, connection) drawn as a shape rather
+/// than a text character so its size and weight stay stable across fonts.
+fn status_dot(size : Double, color : @core.Color) -> @core.View[Msg] {
+  @views.container(
+    @views.empty(),
+    width=size,
+    height=size,
+    background=color,
+    corner_radius=size / 2.0,
+    padding=0.0,
+  )
 }
 
 ///|
@@ -43,26 +65,33 @@ fn tree_row_view(
   let key = "tree:" + row.path
   let content = @views.row(
     [
-      @views.text(
-        tree_icon(row, open),
-        role=Caption,
-        width=18.0,
+      @views.container(
+        app_icon(
+          tree_icon(row, open),
+          13.0,
+          if active {
+            ui_accent()
+          } else {
+            ui_muted()
+          },
+          row.label,
+        ),
+        width=16.0,
         height=20.0,
-        align=TextCenter,
-      )
-      .font(mono_font(11.0))
-      .foreground(if active { ui_accent() } else { ui_muted() }),
+        background=ui_transparent(),
+        padding=0.0,
+      ),
       @views.text(
         row.label,
         role=Body,
-        width=(width - indent - 30.0).max(80.0),
+        width=(width - indent - 28.0).max(80.0),
         height=20.0,
         align=TextStart,
       )
       .font(ui_font(13.0))
       .foreground(if active { ui_accent() } else { ui_text() }),
     ],
-    spacing=4.0,
+    spacing=5.0,
     align=Center,
   ).frame(width=(width - indent * 2.0).max(120.0), height=20.0)
   let action = if row.is_dir {
@@ -70,7 +99,29 @@ fn tree_row_view(
   } else {
     SelectFile(row.path)
   }
-  @views.container(
+  let kind = if row.is_dir {
+    trm(model, "文件夹 ", "Folder ")
+  } else {
+    trm(model, "文件 ", "File ")
+  }
+  let expanded_text = if row.is_dir {
+    if open {
+      trm(model, "，已展开", ", expanded")
+    } else {
+      trm(model, "，已折叠", ", collapsed")
+    }
+  } else {
+    ""
+  }
+  let label = kind +
+    row.path +
+    expanded_text +
+    (if active {
+      trm(model, "，当前打开", ", currently open")
+    } else {
+      ""
+    })
+  let base = @views.container(
     @views.padding_xy(content, horizontal=indent, vertical=3.0),
     width~,
     height=26.0,
@@ -84,7 +135,17 @@ fn tree_row_view(
     corner_radius=5.0,
     padding=0.0,
   )
-  .on_tap(action)
+  let view = action_control(
+    base,
+    action,
+    label,
+    key~,
+    role=@core.SemanticsRole::TreeItem,
+    selected=Some(active),
+    expanded=if row.is_dir { Some(open) } else { None },
+    radius=5.0,
+  )
+  view
   .on_secondary_tap(ContextMenuOpened(ContextFile(row.path, row.is_dir)))
   .on_hover(inside => RowHover(key, inside))
   .on_file_drop((paths, _) => {
@@ -107,7 +168,9 @@ fn tree_list(
     rows.push(
       @views.padding(
         @views.text(
-          "此目录暂无可见文件。",
+          trm(
+            model, "此目录暂无可见文件。", "No visible files in this folder.",
+          ),
           role=Caption,
           width=(width - 40.0).max(120.0),
           height=20.0,
@@ -126,6 +189,8 @@ fn tree_list(
     // tree behind the settings dialog would show a stray bar over its rail.
     shows_indicator=!model.settings_open,
   )
+  .semantics_role(@core.SemanticsRole::Tree)
+  .accessibility_label(trm(model, "文件树", "File tree"))
 }
 
 ///|
@@ -177,21 +242,37 @@ fn search_results(
       ],
       spacing=1.0,
     )
+    let label = if hit.line > 0 {
+      hit.title +
+      trm(model, "，", ", ") +
+      hit.path +
+      trm(model, "，第 ", ", line ") +
+      hit.line.to_string() +
+      trm(model, " 行", "")
+    } else {
+      hit.title + trm(model, "，", ", ") + hit.path
+    }
     rows.push(
-      @views.container(
-        @views.padding_xy(view, horizontal=8.0, vertical=6.0),
-        width~,
-        background=ui_surface(),
-        corner_radius=6.0,
-        padding=0.0,
-      ).on_tap(OpenLocation(hit.path, hit.offset)),
+      action_control(
+        @views.container(
+          @views.padding_xy(view, horizontal=8.0, vertical=6.0),
+          width~,
+          background=ui_surface(),
+          corner_radius=6.0,
+          padding=0.0,
+        ),
+        OpenLocation(hit.path, hit.offset),
+        label,
+        key="search:" + hit.path + ":" + hit.line.to_string(),
+        radius=6.0,
+      ),
     )
   }
   if rows.length() == 0 && model.search_query != "" {
     rows.push(
       @views.padding(
         @views.text(
-          "没有匹配结果。",
+          trm(model, "没有匹配结果。", "No matching results."),
           role=Caption,
           width=(width - 40.0).max(120.0),
           height=20.0,
@@ -210,7 +291,7 @@ fn search_results(
 }
 
 ///|
-fn workspace_label(root : String) -> String {
+fn workspace_label(root : String, language : @domain.Language) -> String {
   let chars = root.to_array()
   let mut end = chars.length()
   while end > 0 && (chars[end - 1] == '/' || chars[end - 1] == '\\') {
@@ -223,21 +304,16 @@ fn workspace_label(root : String) -> String {
   if end > start {
     String::from_array(chars[start:end])
   } else {
-    "工作空间"
+    tr(language, "工作空间", "Workspace")
   }
 }
 
 ///|
-fn entry_glyph(entry : @filesystem.DirectoryEntry) -> String {
+fn entry_icon(entry : @filesystem.DirectoryEntry) -> String {
   if entry.is_dir {
-    "▤"
+    "folder"
   } else {
-    match entry.kind {
-      @domain.Markdown => "¶"
-      @domain.Code => "‹›"
-      @domain.Image => "▧"
-      _ => "·"
-    }
+    path_icon(entry.path)
   }
 }
 
@@ -256,15 +332,18 @@ fn entry_icon_color(entry : @filesystem.DirectoryEntry) -> @core.Color {
 }
 
 ///|
-fn entry_kind_label(entry : @filesystem.DirectoryEntry) -> String {
+fn entry_kind_label(
+  entry : @filesystem.DirectoryEntry,
+  language : @domain.Language,
+) -> String {
   if entry.is_dir {
-    "文件夹"
+    tr(language, "文件夹", "Folder")
   } else {
     match entry.kind {
-      @domain.Markdown => "笔记"
-      @domain.Code => "代码"
-      @domain.Image => "图片"
-      _ => "文件"
+      @domain.Markdown => tr(language, "笔记", "Note")
+      @domain.Code => tr(language, "代码", "Code")
+      @domain.Image => tr(language, "图片", "Image")
+      _ => tr(language, "文件", "File")
     }
   }
 }
@@ -299,9 +378,9 @@ fn file_view_toggle(model : AppModel) -> @core.View[Msg] {
     },
     SetFileViewMode(if grid { FileViewMode::List } else { FileViewMode::Grid }),
     if grid {
-      "切换文件列表视图"
+      trm(model, "切换文件列表视图", "Switch to file list view")
     } else {
-      "切换文件图标视图"
+      trm(model, "切换文件图标视图", "Switch to file grid view")
     },
     ICON_SLOT_WIDTH,
     26.0,
@@ -329,7 +408,7 @@ fn file_grid_panel(
   let folder = model.grid_folder
   let entries = model.tree_children.get(folder).unwrap_or([])
   let folder_label = if folder == "" {
-    workspace_label(model.root)
+    workspace_label(model.root, model.settings.language)
   } else {
     folder
   }
@@ -339,7 +418,7 @@ fn file_grid_panel(
         model,
         "chevron-left",
         GridFolderUp,
-        "返回上一级目录",
+        trm(model, "返回上一级目录", "Back to parent folder"),
         26.0,
         26.0,
         enabled=folder != "",
@@ -369,15 +448,26 @@ fn file_grid_panel(
     let key = "grid:" + entry.path
     let card_content = @views.column(
       [
-        @views.text(
-          entry_glyph(entry),
-          role=Title,
+        @views.container(
+          app_icon(
+            entry_icon(entry),
+            if entry.is_dir {
+              26.0
+            } else {
+              24.0
+            },
+            if active {
+              ui_accent()
+            } else {
+              entry_icon_color(entry)
+            },
+            entry.name,
+          ),
           width=(cell_width - 14.0).max(48.0),
           height=34.0,
-          align=TextCenter,
-        )
-        .font(if entry.is_dir { ui_font(24.0) } else { mono_font(20.0) })
-        .foreground(if active { ui_accent() } else { entry_icon_color(entry) }),
+          background=ui_transparent(),
+          padding=0.0,
+        ),
         @views.text(
           short_label(entry.name, 20),
           role=Caption,
@@ -388,7 +478,7 @@ fn file_grid_panel(
         .font(ui_font(10.0))
         .foreground(if active { ui_accent() } else { ui_text() }),
         @views.text(
-          entry_kind_label(entry),
+          entry_kind_label(entry, model.settings.language),
           role=Caption,
           width=(cell_width - 14.0).max(48.0),
           height=16.0,
@@ -400,43 +490,60 @@ fn file_grid_panel(
       spacing=1.0,
       align=Center,
     )
-    let card = @views.container(
-        card_content,
-        width=cell_width,
-        height=92.0,
-        background=if active {
-          ui_accent_soft()
-        } else if model.hover_key == key {
-          ui_hover()
-        } else {
-          ui_surface_alt()
-        },
-        corner_radius=8.0,
-        border=if active {
-          Some(
-            @core.BorderStyle::new(
-              brush=@core.Brush::solid(ui_accent()),
-              width=1.0,
-            ),
-          )
-        } else if model.hover_key == key {
-          Some(
-            @core.BorderStyle::new(
-              brush=@core.Brush::solid(ui_border_soft()),
-              width=1.0,
-            ),
-          )
-        } else {
-          None
-        },
-        padding=6.0,
-      )
-      .on_tap(
+    let base = @views.container(
+      card_content,
+      width=cell_width,
+      height=92.0,
+      background=if active {
+        ui_accent_soft()
+      } else if model.hover_key == key {
+        ui_hover()
+      } else {
+        ui_surface_alt()
+      },
+      corner_radius=8.0,
+      border=if active {
+        Some(
+          @core.BorderStyle::new(
+            brush=@core.Brush::solid(ui_accent()),
+            width=1.0,
+          ),
+        )
+      } else if model.hover_key == key {
+        Some(
+          @core.BorderStyle::new(
+            brush=@core.Brush::solid(ui_border_soft()),
+            width=1.0,
+          ),
+        )
+      } else {
+        None
+      },
+      padding=6.0,
+    )
+    let label = (if entry.is_dir {
+        trm(model, "文件夹 ", "Folder ")
+      } else {
+        trm(model, "文件 ", "File ")
+      }) +
+      entry.name +
+      (if active {
+        trm(model, "，当前打开", ", currently open")
+      } else {
+        ""
+      })
+    let card = action_control(
+        base,
         if entry.is_dir {
           GridFolderChanged(entry.path)
         } else {
           SelectFile(entry.path)
         },
+        label,
+        key~,
+        role=@core.SemanticsRole::Cell,
+        selected=Some(active),
+        radius=8.0,
       )
       .on_hover(inside => RowHover(key, inside))
       .on_file_drop((paths, _) => ImportFilesRequested(paths, target_folder))
@@ -447,7 +554,7 @@ fn file_grid_panel(
       @views.column(
         [
           @views.text(
-            "此文件夹为空",
+            trm(model, "此文件夹为空", "This folder is empty"),
             role=Body,
             width=(width - 20.0).max(120.0),
             height=22.0,
@@ -456,7 +563,9 @@ fn file_grid_panel(
           .font(ui_font(12.0))
           .foreground(ui_muted()),
           @views.text(
-            "拖入文件，或点击上方「导入」。",
+            trm(
+              model, "拖入文件，或点击上方「导入」。", "Drop files here, or use Import.",
+            ),
             role=Caption,
             width=(width - 20.0).max(120.0),
             height=20.0,
@@ -478,7 +587,9 @@ fn file_grid_panel(
           @views.grid(cards, columns=2, row_spacing=6.0, column_spacing=6.0),
           @views.padding(
             @views.text(
-              "拖入文件即可导入到当前文件夹",
+              trm(
+                model, "拖入文件即可导入到当前文件夹", "Drop files to import them here",
+              ),
               role=Caption,
               width=(width - 32.0).max(120.0),
               height=20.0,
@@ -512,15 +623,11 @@ fn sidebar_tab_button(
   tab : SidebarTab,
   width : Double,
   active : Bool,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
-  @views.container(
-    @views.text(
-      tab.label(),
-      role=Caption,
-      width~,
-      height=20.0,
-      align=TextCenter,
-    )
+  let title = tab.display_label(language)
+  let base = @views.container(
+    @views.text(title, role=Caption, width~, height=20.0, align=TextCenter)
     .font(ui_font(11.5))
     .foreground(if active { ui_accent() } else { ui_muted() }),
     width~,
@@ -542,7 +649,16 @@ fn sidebar_tab_button(
       None
     },
     padding=0.0,
-  ).on_tap(SetSidebarTab(tab))
+  )
+  action_control(
+    base,
+    SetSidebarTab(tab),
+    title,
+    key="sidebar-tab:" + tab.label(),
+    role=@core.SemanticsRole::Tab,
+    selected=Some(active),
+    radius=5.0,
+  )
 }
 
 ///|
@@ -580,14 +696,20 @@ fn sidebar(
     model.search_query,
     on_input=query => SearchChanged(query),
     on_submit=Some(SearchOpenFirst),
-    placeholder="搜索…（path: tag: type:）",
+    placeholder=trm(
+      model, "搜索…（path: tag: type:）", "Search… (path: tag: type:)",
+    ),
     width=inner,
     height=30.0,
+  ).accessibility_label(
+    trm(
+      model, "搜索工作空间，支持路径、标签和类型", "Search the workspace by path, tag and type",
+    ),
   )
   let header = @views.row(
     [
       @views.text(
-        workspace_label(model.root),
+        workspace_label(model.root, model.settings.language),
         role=Body,
         width=(inner - 78.0).max(80.0),
         height=22.0,
@@ -599,7 +721,7 @@ fn sidebar(
         model,
         "download",
         ImportFileRequested,
-        "导入文件",
+        trm(model, "导入文件", "Import files"),
         28.0,
         26.0,
       ),
@@ -607,7 +729,7 @@ fn sidebar(
         model,
         "refresh-cw",
         RefreshRequested,
-        "刷新工作空间",
+        trm(model, "刷新工作空间", "Refresh workspace"),
         28.0,
         26.0,
       ),
@@ -624,16 +746,19 @@ fn sidebar(
           SidebarTab::Files,
           segment_width,
           model.sidebar_tab is Files,
+          language=model.settings.language,
         ),
         sidebar_tab_button(
           SidebarTab::Tags,
           segment_width,
           model.sidebar_tab is Tags,
+          language=model.settings.language,
         ),
         sidebar_tab_button(
           SidebarTab::Remote,
           segment_width,
           model.sidebar_tab is Remote,
+          language=model.settings.language,
         ),
       ],
       spacing=2.0,
@@ -677,16 +802,16 @@ fn sidebar(
     tree_list(model, inner, body_height)
   }
   let section = if model.search_query != "" {
-    "搜索结果"
+    trm(model, "搜索结果", "Search results")
   } else if model.sidebar_tab is Files && model.file_view_mode is Grid {
-    "图标视图"
+    trm(model, "图标视图", "Grid view")
   } else {
-    model.sidebar_tab.label()
+    model.sidebar_tab.display_label(model.settings.language)
   }
   let section_count = if model.search_query != "" {
     model.search_results.length()
   } else if model.sidebar_tab is Remote {
-    model.remote_entries.length()
+    remote_visible_count(model)
   } else if model.sidebar_tab is Tags {
     workspace_tags(model.index).length()
   } else if model.file_view_mode is Grid {
@@ -740,9 +865,12 @@ fn sidebar(
       @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
     ),
     padding=10.0,
-  ).on_file_drop((paths, _) => {
+  )
+  .on_file_drop((paths, _) => {
     ImportFilesRequested(paths, default_import_folder(model))
   })
+  .semantics_role(@core.SemanticsRole::Navigation)
+  .accessibility_label(trm(model, "资源管理器", "Explorer"))
 }
 
 ///|
@@ -827,17 +955,24 @@ fn icon_button(
   // Terminal chrome sits inside the terminal's keyboard surface. A focusable
   // play/stop button would become the key target after a click, so the first
   // typed character went to the button instead of the shell. Non-focusable tap
-  // controls keep pointer activation while leaving focus on the surface.
-  let control = if focusable {
-    base.on_tap(message)
+  // controls keep pointer activation while leaving focus on the surface; they
+  // still expose a Button role and label so a screen reader can activate them.
+  let view = if focusable {
+    action_control(base, message, label, key~, radius=6.0, disabled=!enabled)
   } else {
-    base.on_tap_with_frame((_, _) => message)
+    let control = base
+      .on_tap_with_frame((_, _) => message)
+      .semantics_role(@core.SemanticsRole::Button)
+      .accessibility_label(label)
+    if enabled {
+      control
+    } else {
+      control.disabled(disabled=true)
+    }
   }
-  let view = control
+  let view = view
     .on_hover(inside => RowHover(key, inside))
     .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
-    .accessibility_label(label)
-  let view = if enabled { view } else { view.disabled(disabled=true) }
   // Icon-only chrome has no visible verb, so the hover hint is the only way
   // to learn what a 28pt glyph does before clicking it.
   chrome_tooltip(view, label, hovered)
@@ -867,18 +1002,24 @@ fn icon_button_active(
   let key = "icon:" + label
   let hovered = model.hover_key == key
   let glyph = app_icon(icon, (height - 8.0).max(12.0), ui_accent(), label)
-  let view = @views.container(
-      glyph,
-      width~,
-      height~,
-      background=if hovered { ui_accent_soft_hover() } else { ui_accent_soft() },
-      corner_radius=6.0,
-      padding=0.0,
+  let base = @views.container(
+    glyph,
+    width~,
+    height~,
+    background=if hovered { ui_accent_soft_hover() } else { ui_accent_soft() },
+    corner_radius=6.0,
+    padding=0.0,
+  )
+  let view = action_control(
+      base,
+      message,
+      label,
+      key~,
+      radius=6.0,
+      selected=Some(true),
     )
-    .on_tap(message)
     .on_hover(inside => RowHover(key, inside))
     .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
-    .accessibility_label(label)
   chrome_tooltip(view, label, hovered)
 }
 
@@ -936,11 +1077,16 @@ fn rail_item(
     background=ui_transparent(),
     padding=0.0,
   )
-  let view = @views.row([mark, target], spacing=0.0, align=Center)
-    .on_tap(message)
+  let view = action_control(
+      @views.row([mark, target], spacing=0.0, align=Center),
+      message,
+      label,
+      key~,
+      radius=9.0,
+      selected=Some(active),
+    )
     .on_hover(inside => RowHover(key, inside))
     .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
-    .accessibility_label(label)
   chrome_tooltip(view, label, hovered)
 }
 
@@ -954,13 +1100,19 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
       [
         // The remote connection is the first stop on the rail, mirroring the
         // leftmost activity bar placement people expect from VS Code.
-        rail_item(model, "globe", RemoteToggle, remote_active, "远程连接"),
+        rail_item(
+          model,
+          "globe",
+          RemoteToggle,
+          remote_active,
+          trm(model, "远程连接", "Remote connection"),
+        ),
         rail_item(
           model,
           "folder-open",
           OpenFolderRequested,
           false,
-          "打开工作空间",
+          trm(model, "打开工作空间", "Open Workspace"),
         ),
         // A short horizontal rule separates the two rail groups; the old 1x8
         // dash read as a stray speck rather than a deliberate divider.
@@ -976,14 +1128,16 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           "search",
           PaletteOpen(PaletteMode::Files),
           false,
-          "快速打开",
+          trm(model, "快速打开", "Quick Open"),
         ),
         rail_item(
           model,
           "panel-left",
           ToggleSidebar,
           model.layout.show_left,
-          "显示或隐藏文件栏",
+          trm(
+            model, "显示或隐藏文件栏", "Show or hide the file sidebar",
+          ),
         ),
         rail_item(
           model,
@@ -991,9 +1145,11 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           SplitRequested,
           model.layout.groups.length() > 1,
           if model.layout.groups.length() < @workbench.MAX_GROUPS {
-            "向右拆分当前分区"
+            trm(model, "向右拆分当前分区", "Split current pane right")
           } else {
-            "已达最大分区数"
+            trm(
+              model, "已达最大分区数", "Maximum number of panes reached",
+            )
           },
         ),
         rail_item(
@@ -1001,14 +1157,16 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           "table",
           SplitPane(@workbench.Down),
           model.layout.panes.leaf_count() > 1,
-          "向下拆分当前分区",
+          trm(model, "向下拆分当前分区", "Split current pane down"),
         ),
         rail_item(
           model,
           "grid-3x3",
           PaletteOpen(PaletteMode::Layout),
           model.palette_open && model.palette_mode is Layout,
-          "布局预设：双栏、上下、四宫格、终端分区",
+          trm(
+            model, "布局预设：双栏、上下、四宫格、终端分区", "Layout presets: columns, rows, grid, terminal panes",
+          ),
         ),
         rail_item(
           model,
@@ -1020,9 +1178,11 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           ToggleMaximizePane,
           model.maximized_pane >= 0,
           if model.maximized_pane >= 0 {
-            "还原分区布局"
+            trm(model, "还原分区布局", "Restore pane layout")
           } else {
-            "最大化当前分区（终端可作为主分区）"
+            trm(
+              model, "最大化当前分区（终端可作为主分区）", "Maximize the current pane (a terminal can be primary)",
+            )
           },
         ),
         rail_item(
@@ -1030,14 +1190,14 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           "panel-right",
           ToggleInspector,
           model.layout.show_right,
-          "显示或隐藏检查器",
+          trm(model, "显示或隐藏检查器", "Show or hide the inspector"),
         ),
         rail_item(
           model,
           "refresh-cw",
           RefreshRequested,
           false,
-          "刷新工作空间",
+          trm(model, "刷新工作空间", "Refresh workspace"),
         ),
       ],
       spacing=3.0,
@@ -1049,16 +1209,6 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
     background=ui_background(),
     padding=6.0,
   )
-}
-
-///|
-fn path_glyph(path : String) -> String {
-  match @domain.classify_path(path) {
-    @domain.Markdown => "¶"
-    @domain.Code => "‹›"
-    @domain.Image => "▧"
-    _ => "·"
-  }
 }
 
 ///|
@@ -1115,7 +1265,7 @@ fn pane_grip(model : AppModel, pane_id : Int32) -> @core.View[Msg] {
       },
     ),
   )
-  .accessibility_label("拖动分区")
+  .accessibility_label(trm(model, "拖动分区", "Drag pane"))
 }
 
 ///|
@@ -1126,6 +1276,7 @@ fn pane_drop_preview(
   zone : @workbench.PaneDropZone,
   width : Double,
   height : Double,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
   let half_width = (width * 0.5).max(60.0)
   let half_height = (height * 0.5).max(60.0)
@@ -1199,11 +1350,13 @@ fn pane_drop_preview(
       )
   }
   let label = match zone {
-    @workbench.PaneDropZone::Left => "放到左侧"
-    @workbench.PaneDropZone::Right => "放到右侧"
-    @workbench.PaneDropZone::Up => "放到上方"
-    @workbench.PaneDropZone::Down => "放到下方"
-    @workbench.PaneDropZone::Center => "交换位置"
+    @workbench.PaneDropZone::Left => tr(language, "放到左侧", "Place left")
+    @workbench.PaneDropZone::Right =>
+      tr(language, "放到右侧", "Place right")
+    @workbench.PaneDropZone::Up => tr(language, "放到上方", "Place above")
+    @workbench.PaneDropZone::Down => tr(language, "放到下方", "Place below")
+    @workbench.PaneDropZone::Center =>
+      tr(language, "交换位置", "Swap panes")
   }
   let badge = @views.container(
     @views.text(label, role=Caption, width=96.0, height=18.0, align=TextCenter)
@@ -1259,14 +1412,14 @@ fn pane_drag_label(model : AppModel, pane_id : Int32) -> String {
           if group_index >= 0 && group_index < model.layout.groups.length() {
             match model.layout.groups[group_index].active_tab() {
               Some(tab) => @domain.file_name(tab.path) catch { _ => tab.path }
-              None => "文档分区"
+              None => trm(model, "文档分区", "Document pane")
             }
           } else {
-            "文档分区"
+            trm(model, "文档分区", "Document pane")
           }
-        @workbench.Terminal => "终端分区"
+        @workbench.Terminal => trm(model, "终端分区", "Terminal pane")
       }
-    _ => "分区"
+    _ => trm(model, "分区", "Pane")
   }
 }
 
@@ -1282,21 +1435,31 @@ fn pane_drag_ghost(
   height : Double,
 ) -> @core.View[Msg] {
   let zone_label = if drag.target < 0 {
-    "拖到分区边缘"
+    trm(model, "拖到分区边缘", "Drag to edge")
   } else {
     match drag.zone {
-      @workbench.PaneDropZone::Left => "拆分到左侧"
-      @workbench.PaneDropZone::Right => "拆分到右侧"
-      @workbench.PaneDropZone::Up => "拆分到上方"
-      @workbench.PaneDropZone::Down => "拆分到下方"
-      @workbench.PaneDropZone::Center => "交换位置"
+      @workbench.PaneDropZone::Left =>
+        trm(model, "拆分到左侧", "Split left")
+      @workbench.PaneDropZone::Right =>
+        trm(model, "拆分到右侧", "Split right")
+      @workbench.PaneDropZone::Up =>
+        trm(model, "拆分到上方", "Split above")
+      @workbench.PaneDropZone::Down =>
+        trm(model, "拆分到下方", "Split below")
+      @workbench.PaneDropZone::Center =>
+        trm(model, "交换位置", "Swap panes")
     }
   }
   let title = pane_drag_label(model, drag.source)
   let chip = @views.container(
     @views.row(
       [
-        app_icon("move", 13.0, ui_accent(), "移动分区"),
+        app_icon(
+          "move",
+          13.0,
+          ui_accent(),
+          trm(model, "移动分区", "Move pane"),
+        ),
         @views.text(
           title,
           role=Caption,
@@ -1359,25 +1522,40 @@ fn tab_drag_ghost(
   drag : TabDrag,
   width : Double,
   height : Double,
+  language~ : @domain.Language = @domain.Zh,
 ) -> @core.View[Msg] {
   let label = if !drag.outside {
-    "第 " + (drag.index + 1).to_string() + " 位"
+    tr(
+      language,
+      "第 " + (drag.index + 1).to_string() + " 位",
+      "Slot " + (drag.index + 1).to_string(),
+    )
   } else if drag.target_pane < 0 {
-    "拖到分区边缘"
+    tr(language, "拖到分区边缘", "Drag to edge")
   } else {
     match drag.zone {
-      @workbench.PaneDropZone::Left => "拆分到左侧"
-      @workbench.PaneDropZone::Right => "拆分到右侧"
-      @workbench.PaneDropZone::Up => "拆分到上方"
-      @workbench.PaneDropZone::Down => "拆分到下方"
-      @workbench.PaneDropZone::Center => "移到该分区"
+      @workbench.PaneDropZone::Left =>
+        tr(language, "拆分到左侧", "Split left")
+      @workbench.PaneDropZone::Right =>
+        tr(language, "拆分到右侧", "Split right")
+      @workbench.PaneDropZone::Up =>
+        tr(language, "拆分到上方", "Split above")
+      @workbench.PaneDropZone::Down =>
+        tr(language, "拆分到下方", "Split below")
+      @workbench.PaneDropZone::Center =>
+        tr(language, "移到该分区", "Move to pane")
     }
   }
   let name = @domain.file_name(drag.path) catch { _ => drag.path }
   let chip = @views.container(
     @views.row(
       [
-        app_icon("move", 13.0, ui_accent(), "移动标签"),
+        app_icon(
+          "move",
+          13.0,
+          ui_accent(),
+          tr(language, "移动标签", "Move tab"),
+        ),
         @views.text(
           fit_text(name, fit_budget(102.0, 11.0), clean=false),
           role=Caption,
@@ -1451,9 +1629,9 @@ fn tab_strip(
     group_index == model.layout.groups.length() - 1 &&
     width >= 420.0
   let toggle_label = if model.layout.show_right {
-    "隐藏检查器"
+    trm(model, "隐藏检查器", "Hide inspector")
   } else {
-    "显示检查器"
+    trm(model, "显示检查器", "Show inspector")
   }
   let toggle_button = if model.layout.show_right {
     icon_button_active(
@@ -1484,7 +1662,7 @@ fn tab_strip(
     }
     empty_items.push(
       @views.button(
-        "＋ 新建笔记",
+        trm(model, "＋ 新建笔记", "＋ New Note"),
         on_click=NewNoteRequested,
         variant=Ghost,
         style=quiet_button_style(),
@@ -1506,7 +1684,9 @@ fn tab_strip(
         background=strip_background,
         padding=4.0,
       )
-      .on_tap(FocusGroup(group_index))
+      .on_tap_with_frame((_, _) => FocusGroup(group_index))
+      .focusable(focusable=false)
+      .semantics_role(@core.SemanticsRole::Group)
       .on_drag(event => PaneDrag(pane_id, event.phase, event.position))
   }
   let active_index = group.active.max(0).min(tab_count - 1)
@@ -1569,7 +1749,7 @@ fn tab_strip(
         model,
         "chevron-left",
         PrevTabRequested,
-        "上一组标签",
+        trm(model, "上一组标签", "Previous tab group"),
         30.0,
         28.0,
       ),
@@ -1607,45 +1787,92 @@ fn tab_strip(
       Some(doc) => doc.is_dirty()
       None => false
     }
-    let glyph = path_glyph(tab.path)
     let key = "tab:" + tab.path
     let reading = tab.view is @workbench.NoteRead
-    let marker = if tab.pinned {
-      "·"
-    } else if dirty {
-      "●"
-    } else if reading {
-      "阅"
+    let pin_width = if tab.pinned { 11.0 } else { 0.0 }
+    let state_width = if dirty { 8.0 } else if reading { 11.0 } else { 0.0 }
+    // Pin and unsaved/reading are independent facts. Keep both slots so
+    // pinning a tab cannot hide that it still has unsaved changes.
+    let marker_gap = if pin_width > 0.0 && state_width > 0.0 {
+      2.0
     } else {
-      ""
+      0.0
     }
-    let marker_color = if tab.pinned {
-      ui_warning()
-    } else if dirty {
-      ui_danger()
+    let marker_width = pin_width + state_width + marker_gap
+    // Tab state is a vector too: a pin and an eye are recognisable at a glance,
+    // while the unsaved state stays a conventional filled dot (drawn as a
+    // circle rather than a text glyph). An empty marker costs no slot.
+    let marker_views : Array[@core.View[Msg]] = []
+    if tab.pinned {
+      marker_views.push(
+        @views.container(
+          app_icon(
+            "map-pin",
+            10.0,
+            ui_warning(),
+            trm(model, "已固定", "Pinned"),
+          ),
+          width=pin_width,
+          height=20.0,
+          background=ui_transparent(),
+          padding=0.0,
+        ),
+      )
+    }
+    if dirty {
+      marker_views.push(
+        @views.container(
+          status_dot(6.0, ui_danger()),
+          width=state_width,
+          height=20.0,
+          background=ui_transparent(),
+          padding=0.0,
+        ),
+      )
     } else if reading {
-      ui_accent()
-    } else {
-      ui_transparent()
+      marker_views.push(
+        @views.container(
+          app_icon(
+            "eye",
+            11.0,
+            ui_accent(),
+            trm(model, "阅读视图", "Reading view"),
+          ),
+          width=state_width,
+          height=20.0,
+          background=ui_transparent(),
+          padding=0.0,
+        ),
+      )
     }
-    // The name is clipped against its own slot: MoUI text neither wraps nor
-    // ellipsizes, so a long note title would otherwise paint over the marker,
-    // the close button and the next tab. An empty state marker costs no slot,
-    // which gives the title back the eight points it would waste.
-    let marker_width = if marker == "" { 0.0 } else { 12.0 }
-    let name_width = (tab_width - 41.0 - marker_width).max(8.0)
+    let marker_view : @core.View[Msg] = if marker_views.length() > 0 {
+      @views.row(marker_views, spacing=marker_gap, align=Center).frame(
+        width=marker_width,
+        height=20.0,
+      )
+    } else {
+      @views.empty()
+    }
+    let name_width = (tab_width - 42.0 - marker_width).max(8.0)
     let label = fit_text(name, fit_budget(name_width - 2.0, 11.5), clean=false)
     let content = @views.row(
       [
-        @views.text(
-          glyph,
-          role=Caption,
-          width=13.0,
+        @views.container(
+          app_icon(
+            path_icon(tab.path),
+            11.5,
+            if active {
+              ui_accent()
+            } else {
+              ui_faint()
+            },
+            name,
+          ),
+          width=14.0,
           height=20.0,
-          align=TextCenter,
-        )
-        .font(mono_font(10.5))
-        .foreground(if active { ui_accent() } else { ui_faint() }),
+          background=ui_transparent(),
+          padding=0.0,
+        ),
         @views.text(
           label,
           role=Caption,
@@ -1656,31 +1883,29 @@ fn tab_strip(
         .font(ui_font(11.5))
         .foreground(if active { ui_text() } else { ui_muted() }),
         @views.spacer(min_length=0.0, weight=1.0),
-        @views.text(
-          marker,
-          role=Caption,
-          width=marker_width,
-          height=20.0,
-          align=TextCenter,
-        )
-        .font(if reading { ui_font(9.0) } else { mono_font(8.5) })
-        .foreground(marker_color),
-        @views.container(
-          app_icon(
-            "x",
-            10.0,
-            if active {
-              ui_muted()
-            } else {
-              ui_faint()
-            },
-            "关闭标签",
+        marker_view,
+        action_control(
+          @views.container(
+            app_icon(
+              "x",
+              10.0,
+              if active {
+                ui_muted()
+              } else {
+                ui_faint()
+              },
+              trm(model, "关闭 ", "Close ") + name,
+            ),
+            width=14.0,
+            height=20.0,
+            background=ui_transparent(),
+            padding=0.0,
           ),
-          width=14.0,
-          height=20.0,
-          background=ui_transparent(),
-          padding=0.0,
-        ).on_tap(CloseTabRequested(tab.path)),
+          CloseTabRequested(tab.path),
+          trm(model, "关闭 ", "Close ") + name,
+          key="tab-close:" + tab.path,
+          radius=4.0,
+        ),
       ],
       spacing=1.5,
       align=Center,
@@ -1727,7 +1952,7 @@ fn tab_strip(
         },
         padding=0.0,
       )
-      .on_tap(ActivateTabInGroup(group_index, tab.path))
+      .on_tap_with_frame((_, _) => ActivateTabInGroup(group_index, tab.path))
       .on_secondary_tap(ContextMenuOpened(ContextTab(group_index, tab.path)))
       // A tab title is the drag handle: the drag can reorder the strip or move
       // the tab into another pane, so it must not fall through to pane dragging.
@@ -1744,6 +1969,32 @@ fn tab_strip(
         }
       })
       .on_hover(inside => RowHover(key, inside))
+      .semantics_role(@core.SemanticsRole::Tab)
+      .semantics_selected(selected=active)
+      .accessibility_label(
+        name +
+        (if tab.pinned { trm(model, "，已固定", ", pinned") } else { "" }) +
+        (if dirty {
+          trm(model, "，有未保存修改", ", has unsaved changes")
+        } else if reading {
+          trm(model, "，阅读视图", ", reading view")
+        } else {
+          ""
+        }) +
+        (if active {
+          trm(model, "，当前标签", ", current tab")
+        } else {
+          ""
+        }),
+      )
+    // The frame owns Tab focus and the focus ring; the tab itself keeps the
+    // pointer gesture so drag-to-reorder still sees the whole strip slot.
+    let tab_view = focus_frame(
+      tab_view,
+      ActivateTabInGroup(group_index, tab.path),
+      key="tab-focus:" + tab.path,
+      radius=6.0,
+    )
     // Names are clipped to their slot; hover reveals the full path so two
     // README.md tabs from different folders stay distinguishable.
     tabs.push(chrome_tooltip(tab_view, tab.path, model.hover_key == key))
@@ -1754,7 +2005,7 @@ fn tab_strip(
         model,
         "chevron-right",
         NextTabRequested,
-        "下一组标签",
+        trm(model, "下一组标签", "Next tab group"),
         30.0,
         28.0,
       ),
@@ -1768,7 +2019,7 @@ fn tab_strip(
       model,
       "plus",
       NewNoteRequested,
-      "新建笔记",
+      trm(model, "新建笔记", "New note"),
       add_width,
       28.0,
     ),
@@ -1786,7 +2037,9 @@ fn tab_strip(
     background=strip_background,
     padding=4.0,
   )
-  .on_tap(FocusGroup(group_index))
+  .on_tap_with_frame((_, _) => FocusGroup(group_index))
+  .focusable(focusable=false)
+  .semantics_role(@core.SemanticsRole::Group)
   .on_drag(event => PaneDrag(pane_id, event.phase, event.position))
 }
 
@@ -1891,7 +2144,250 @@ fn code_lines(path : String, source : String) -> Array[CodeLine] {
   if source.has_suffix("\n") {
     lines.push({ number: number + 1, runs: [], })
   }
+  // The tokenizer keeps newlines inside spans and the split above already
+  // materializes the following line; a source that ends in a newline can
+  // therefore gain one phantom row. Match the source's exact line count so
+  // the viewer and editor agree on gutter numbers and caret offsets.
+  let expected = code_line_texts(source).length()
+  while lines.length() > expected {
+    ignore(lines.pop())
+  }
+  while lines.length() < expected {
+    number = number + 1
+    lines.push({ number, runs: [], })
+  }
   lines
+}
+
+///|
+/// One case-insensitive find hit on a rendered line. Offsets are character
+/// indices into the line, matching the editor's caret units.
+priv struct CodeMatchRange {
+  start : Int32
+  end : Int32
+}
+
+///|
+fn code_match_ranges(text : String, query : String) -> Array[CodeMatchRange] {
+  let result : Array[CodeMatchRange] = []
+  if query == "" {
+    return result
+  }
+  let haystack = text.to_lower().to_array()
+  let needle = query.to_lower().to_array()
+  let needle_length = needle.length()
+  if needle_length == 0 || needle_length > haystack.length() {
+    return result
+  }
+  let mut index = 0
+  while index + needle_length <= haystack.length() {
+    let mut matched = true
+    for offset in 0..<needle_length {
+      if haystack[index + offset] != needle[offset] {
+        matched = false
+        break
+      }
+    }
+    if matched {
+      result.push({ start: index, end: index + needle_length, })
+      index = index + needle_length
+    } else {
+      index = index + 1
+    }
+  }
+  result
+}
+
+///|
+fn code_edit_line_text(line : CodeLine) -> String {
+  let builder = StringBuilder()
+  for run in line.runs {
+    builder.write_string(run.text)
+  }
+  builder.to_string()
+}
+
+///|
+/// Right-aligned line number plus a two-space gutter separator. The lane is
+/// measured from this text, so the padding also reserves the gutter width and
+/// keeps every code column aligned.
+fn code_edit_line_prefix(number : Int32, digits : Int32) -> String {
+  let text = number.to_string()
+  let mut pad = digits - text.to_array().length()
+  let mut prefix = ""
+  while pad > 0 {
+    prefix = prefix + " "
+    pad = pad - 1
+  }
+  prefix + text + "  "
+}
+
+///|
+fn code_edit_run_piece(
+  text : String,
+  source_start : Int32,
+  color : @core.Color,
+  matched : Bool,
+) -> @moui_richtext.RichTextRun {
+  let length = text.to_array().length()
+  @moui_richtext.RichTextRun::new(
+    text~,
+    font=Some(mono_font(12.5)),
+    color=Some(color),
+    background=if matched {
+      Some(@core.Brush::solid(ui_accent_soft_hover()))
+    } else {
+      None
+    },
+    source_range=Some({ start: source_start, end: source_start + length, }),
+  )
+}
+
+///|
+/// Split one syntax run around find hits so a hit spanning token boundaries is
+/// still highlighted in both halves. Source ranges stay absolute, which is what
+/// keeps click, caret and selection mapping exact in the rich editor.
+fn code_edit_run_pieces(
+  run : CodeRun,
+  run_start : Int32,
+  matches : Array[CodeMatchRange],
+) -> Array[@moui_richtext.RichTextRun] {
+  let pieces : Array[@moui_richtext.RichTextRun] = []
+  let chars = run.text.to_array()
+  let length = chars.length()
+  let run_end = run_start + length
+  let mut cursor = 0
+  for range in matches {
+    if range.end <= run_start || range.start >= run_end {
+      continue
+    }
+    let start = (range.start - run_start).max(0)
+    let end = (range.end - run_start).min(length)
+    if end <= cursor {
+      continue
+    }
+    if start > cursor {
+      pieces.push(
+        code_edit_run_piece(
+          String::from_array(chars[cursor:start]),
+          run_start + cursor,
+          run.color,
+          false,
+        ),
+      )
+    }
+    if end > start {
+      pieces.push(
+        code_edit_run_piece(
+          String::from_array(chars[start:end]),
+          run_start + start,
+          run.color,
+          true,
+        ),
+      )
+    }
+    cursor = end
+  }
+  if cursor < length {
+    pieces.push(
+      code_edit_run_piece(
+        String::from_array(chars[cursor:length]),
+        run_start + cursor,
+        run.color,
+        false,
+      ),
+    )
+  }
+  pieces
+}
+
+///|
+/// Build the editor's rich projection: one block per source line, each with a
+/// line-number prefix lane and syntax-colored runs. Blocks carry both source
+/// and content ranges, so the editor can map pointer/caret offsets back into
+/// the document instead of relying on the unsafe plain-text fallback.
+fn code_edit_document(
+  path : String,
+  source : String,
+  query : String,
+  low : Int32,
+  high : Int32,
+) -> @moui_richtext.RichTextDocument {
+  let lines = cached_code_lines(path, source)
+  let blocks : Array[@moui_richtext.RichTextBlock] = []
+  let digits = lines.length().to_string().to_array().length()
+  let mut offset = 0
+  for line in lines {
+    let line_text = code_edit_line_text(line)
+    let matches = code_match_ranges(line_text, query)
+    let selected = low >= 1 && line.number >= low && line.number <= high
+    let runs : Array[@moui_richtext.RichTextRun] = []
+    let mut run_start = offset
+    for run in line.runs {
+      let pieces = code_edit_run_pieces(run, run_start, matches)
+      for piece in pieces {
+        runs.push(piece)
+      }
+      run_start = run_start + run.text.to_array().length()
+    }
+    let content_end = offset + line_text.to_array().length()
+    blocks.push(
+      @moui_richtext.RichTextBlock::new(
+        runs~,
+        prefix=code_edit_line_prefix(line.number, digits),
+        font=Some(mono_font(10.5)),
+        color=Some(if selected { ui_accent() } else { ui_faint() }),
+        background=if selected {
+          Some(@core.Brush::solid(ui_accent_soft()))
+        } else {
+          None
+        },
+        line_height=Some(CODE_LINE_HEIGHT),
+        source_range=Some({ start: offset, end: content_end, }),
+        content_range=Some({ start: offset, end: content_end, }),
+      ),
+    )
+    offset = content_end + 1
+  }
+  @moui_richtext.RichTextDocument::new(blocks~)
+}
+
+///|
+priv struct CodeEditCacheEntry {
+  digest : UInt64
+  query : String
+  low : Int32
+  high : Int32
+  document : @moui_richtext.RichTextDocument
+}
+
+///|
+let code_edit_cache : Ref[Map[String, CodeEditCacheEntry]] = Ref(Map([]))
+
+///|
+fn cached_code_edit_document(
+  path : String,
+  source : String,
+  query : String,
+  low : Int32,
+  high : Int32,
+) -> @moui_richtext.RichTextDocument {
+  let digest = code_cache_digest(source)
+  let cache = code_edit_cache.val
+  match cache.get(path) {
+    Some(entry) if entry.digest == digest &&
+      entry.query == query &&
+      entry.low == low &&
+      entry.high == high => entry.document
+    _ => {
+      let document = code_edit_document(path, source, query, low, high)
+      if cache.length() >= CODE_CACHE_LIMIT && cache.get(path) is None {
+        cache.clear()
+      }
+      cache.set(path, { digest, query, low, high, document, })
+      document
+    }
+  }
 }
 
 ///|
@@ -1932,7 +2428,28 @@ fn code_line_view(
     height=19.0,
     background=if selected { ui_accent_soft() } else { ui_code_bg() },
     padding=0.0,
-  ).on_tap(CodeLineClicked(line.number))
+  )
+  // A source line is a click target, not a Tab stop: one stop per line would
+  // make a 5,000-line file impossible to traverse. Keeping it pointer-only
+  // also avoids announcing every line as a generic Button.
+  .on_tap_with_frame((_, _) => CodeLineClicked(line.number))
+}
+
+///|
+fn document_path_label(model : AppModel, path : String) -> String {
+  if is_remote_path(path) {
+    let host = match model.remote_doc_hosts.get(path) {
+      Some(value) => value
+      None => ""
+    }
+    let remote_path = match model.remote_doc_paths.get(path) {
+      Some(value) => value
+      None => path
+    }
+    remote_display_path(host, remote_path)
+  } else {
+    path
+  }
 }
 
 ///|
@@ -1943,6 +2460,7 @@ fn code_viewer(
   height : Double,
 ) -> @core.View[Msg] {
   let lines = cached_code_lines(doc.path, doc.draft)
+  let path_label = document_path_label(model, doc.path)
   let low = if model.code_sel_start >= 1 { model.code_sel_start } else { -1 }
   let high = if model.code_sel_end >= low { model.code_sel_end } else { low }
   let list = @views.virtual_list(
@@ -1951,8 +2469,10 @@ fn code_viewer(
     line => {
       code_line_view(line, width, line.number >= low && line.number <= high)
     },
-    item_height=19.0,
-    viewport_height=(height - 52.0).max(120.0),
+    item_height=CODE_LINE_HEIGHT,
+    viewport_height=(height - (if doc.read_only { 88.0 } else { 52.0 })).max(
+      120.0,
+    ),
     spacing=0.0,
     overscan=24,
     offset=@core.Point::new(x=0.0, y=model.code_scroll),
@@ -1964,7 +2484,7 @@ fn code_viewer(
   let compact = width < 560.0
   let header_items : Array[@core.View[Msg]] = [
     @views.text(
-      doc.path,
+      path_label,
       role=Caption,
       width=if compact { (width - 180.0).max(90.0) } else { 200.0 },
       height=22.0,
@@ -1978,17 +2498,17 @@ fn code_viewer(
       @views.text_field(
         model.code_query,
         on_input=value => CodeFindChanged(value),
-        placeholder="查找代码",
+        placeholder=trm(model, "查找代码", "Find in code"),
         width=130.0,
         height=28.0,
-      ),
+      ).accessibility_label(trm(model, "在代码中查找", "Find in code")),
     )
     header_items.push(
       icon_button(
         model,
         "chevron-up",
         CodeFindPrev,
-        "上一个匹配",
+        trm(model, "上一个匹配", "Previous match"),
         28.0,
         28.0,
       ),
@@ -1998,7 +2518,7 @@ fn code_viewer(
         model,
         "chevron-down",
         CodeFindNext,
-        "下一个匹配",
+        trm(model, "下一个匹配", "Next match"),
         28.0,
         28.0,
       ),
@@ -2019,27 +2539,35 @@ fn code_viewer(
         model,
         "copy",
         CodeCopySelectionRequested,
-        "复制选中行",
+        trm(model, "复制选中行", "Copy selected lines"),
         28.0,
         28.0,
       ),
     )
   }
-  if !is_remote_path(doc.path) {
-    header_items.push(
-      icon_button(model, "pencil", ToggleCodeMode, "编辑代码", 28.0, 28.0),
-    )
-  } else {
+  if is_remote_path(doc.path) {
     header_items.push(
       @views.text(
-        "只读",
+        trm(model, "远端", "Remote"),
         role=Caption,
-        width=32.0,
+        width=40.0,
         height=28.0,
         align=TextCenter,
       )
-      .font(ui_font(11.0))
+      .font(ui_font(10.5))
       .foreground(ui_faint()),
+    )
+  }
+  if !doc.read_only {
+    header_items.push(
+      icon_button(
+        model,
+        "pencil",
+        ToggleCodeMode,
+        trm(model, "编辑代码", "Edit code"),
+        28.0,
+        28.0,
+      ),
     )
   }
   header_items.push(
@@ -2047,7 +2575,7 @@ fn code_viewer(
       model,
       "copy",
       ClipboardWriteRequested(doc.draft),
-      "复制全文",
+      trm(model, "复制全文", "Copy all"),
       28.0,
       28.0,
     ),
@@ -2058,16 +2586,18 @@ fn code_viewer(
     align=Center,
     justify=@style.Start,
   )
+  let items : Array[@core.View[Msg]] = []
+  if doc.read_only {
+    items.push(read_only_banner(language=model.settings.language))
+  }
+  items.push(header)
+  items.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
+  items.push(list.expanded())
   @views.container(
-    @views.column(
-      [
-        header,
-        @views.divider(axis=Horizontal, color=ui_border(), inset=0.0),
-        list.expanded(),
-      ],
-      spacing=6.0,
-      justify=@style.Start,
-    ).frame(width=(width - 24.0).max(200.0), height=(height - 24.0).max(160.0)),
+    @views.column(items, spacing=6.0, justify=@style.Start).frame(
+      width=(width - 24.0).max(200.0),
+      height=(height - 24.0).max(160.0),
+    ),
     width~,
     height~,
     background=ui_surface(),
@@ -2080,10 +2610,12 @@ fn code_viewer(
 }
 
 ///|
-/// Editable code surface. MoUI's `TextArea` owns the caret, selection, IME and
-/// internal scrolling; the document draft stays the single source of truth, so
-/// each keystroke round-trips through `DraftChanged` and the same dirty/save
-/// path that notes use. ⌘S writes the draft back to the original file.
+/// Editable code surface. The controlled rich-text editor owns the caret,
+/// selection and IME; the app supplies the line-numbered, syntax-colored
+/// document projection and the scroll window. The draft stays the single
+/// source of truth, so each keystroke round-trips through `DraftChanged` and
+/// the same dirty/save path that notes use. ⌘S writes the draft back to the
+/// original file.
 fn code_editor(
   model : AppModel,
   doc : @workbench.OpenDocument,
@@ -2091,19 +2623,29 @@ fn code_editor(
   height : Double,
 ) -> @core.View[Msg] {
   let inner_width = (width - 24.0).max(200.0)
-  let line_height = 20.0
   let toolbar_height = 28.0
   let body_height = (height - 24.0 - toolbar_height - 6.0).max(120.0)
-  let lines = (body_height / line_height).to_int().max(3)
+  let editor_height = (body_height - 16.0).max(120.0)
   let dirty = doc.is_dirty()
-  // Fixed chrome is two 56pt buttons, three 6pt gaps, the 4pt spacer floor
-  // and the optional dirty dot; anything left goes to the path.
-  let path_width = (inner_width - 150.0 - (if dirty { 10.0 } else { 0.0 })).max(
-    40.0,
-  )
+  let conflict = is_remote_path(doc.path) && model.remote_conflict == doc.path
+  // The editor mirrors the read-only toolbar: the same find field, step
+  // buttons, match counter and selected-line copy sit left of the save/eye
+  // actions. A narrow split drops search for the same reason the viewer does.
+  let compact = inner_width < 560.0
+  let extra = (if dirty { 10.0 } else { 0.0 }) +
+    (if conflict { 50.0 } else { 0.0 })
+  let path_width = if compact {
+    (inner_width - 150.0 - extra).max(40.0)
+  } else {
+    (inner_width - 364.0 - extra).max(80.0).min(260.0)
+  }
   let toolbar_items : Array[@core.View[Msg]] = [
     @views.text(
-      fit_text(doc.path, fit_budget(path_width, 11.5), clean=false),
+      fit_text(
+        document_path_label(model, doc.path),
+        fit_budget(path_width, 11.5),
+        clean=false,
+      ),
       role=Caption,
       width=path_width,
       height=22.0,
@@ -2114,15 +2656,78 @@ fn code_editor(
   ]
   if dirty {
     toolbar_items.push(
-      @views.text(
-        "●",
-        role=Caption,
+      @views.container(
+        status_dot(6.0, ui_danger()),
         width=10.0,
+        height=22.0,
+        background=ui_transparent(),
+        padding=0.0,
+      ),
+    )
+  }
+  if conflict {
+    toolbar_items.push(
+      @views.text(
+        trm(model, "冲突", "Conflict"),
+        role=Caption,
+        width=48.0,
         height=22.0,
         align=TextCenter,
       )
-      .font(mono_font(8.5))
+      .font(ui_font(10.0))
       .foreground(ui_danger()),
+    )
+  }
+  if !compact {
+    toolbar_items.push(
+      @views.text_field(
+        model.code_query,
+        on_input=value => CodeFindChanged(value),
+        placeholder=trm(model, "查找代码", "Find in code"),
+        width=130.0,
+        height=28.0,
+      ).accessibility_label(trm(model, "在代码中查找", "Find in code")),
+    )
+    toolbar_items.push(
+      icon_button(
+        model,
+        "chevron-up",
+        CodeFindPrev,
+        trm(model, "上一个匹配", "Previous match"),
+        28.0,
+        28.0,
+      ),
+    )
+    toolbar_items.push(
+      icon_button(
+        model,
+        "chevron-down",
+        CodeFindNext,
+        trm(model, "下一个匹配", "Next match"),
+        28.0,
+        28.0,
+      ),
+    )
+    if model.code_find_count > 0 {
+      toolbar_items.push(
+        label(
+          model.code_find_index.to_string() +
+          "/" +
+          model.code_find_count.to_string(),
+          10.5,
+          ui_faint(),
+        ),
+      )
+    }
+    toolbar_items.push(
+      icon_button(
+        model,
+        "copy",
+        CodeCopySelectionRequested,
+        trm(model, "复制选中行", "Copy selected lines"),
+        28.0,
+        28.0,
+      ),
     )
   }
   toolbar_items.push(@views.spacer(min_length=4.0, weight=1.0))
@@ -2131,13 +2736,26 @@ fn code_editor(
       model,
       "save",
       SaveRequested(doc.path),
-      "保存代码",
+      if conflict {
+        trm(
+          model, "远端已修改，⌘S 强制保存", "Remote changed; ⌘S forces save",
+        )
+      } else {
+        trm(model, "保存代码", "Save code")
+      },
       28.0,
       28.0,
     ),
   )
   toolbar_items.push(
-    icon_button(model, "eye", ToggleCodeMode, "代码预览", 28.0, 28.0),
+    icon_button(
+      model,
+      "eye",
+      ToggleCodeMode,
+      trm(model, "代码预览", "Code preview"),
+      28.0,
+      28.0,
+    ),
   )
   let toolbar = @views.row(
     toolbar_items,
@@ -2145,17 +2763,42 @@ fn code_editor(
     align=Center,
     justify=@style.Start,
   )
-  let editor = @views.container(
-    @views.text_area(
-      doc.draft,
-      on_input=value => DraftChanged(doc.path, value),
-      placeholder="在此输入代码…",
-      lines~,
-      variant=Plain,
-      theme=code_editor_theme(12.5),
+  let low = if model.code_sel_start >= 1 { model.code_sel_start } else { -1 }
+  let high = if model.code_sel_end >= low { model.code_sel_end } else { low }
+  model.code_viewport_height = editor_height
+  let surface = @moui_richtext.controlled_rich_text_editor(
+    value=doc.draft,
+    on_input=value => DraftChanged(doc.path, value),
+    placeholder=trm(model, "在此输入代码…", "Type code here…"),
+    size=@core.Size::new(
       width=(inner_width - 16.0).max(160.0),
-      line_height~,
+      height=editor_height,
     ),
+    format=source => {
+      cached_code_edit_document(doc.path, source, model.code_query, low, high)
+    },
+    font=mono_font(12.5),
+    foreground=ui_text(),
+    placeholder_color=ui_faint(),
+    background=@core.Brush::solid(ui_code_bg()),
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
+    ),
+    focused_border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_accent()), width=1.0),
+    ),
+    cursor_color=ui_accent(),
+    corner_radius=6.0,
+    on_selection_change=Some((caret, _range) => CodeCaretChanged(caret)),
+    accepts_tab_input=true,
+    visible_scroll_y=model.code_scroll,
+    on_scroll=Some(offset => CodeScrolled(offset)),
+    visible_viewport_height=editor_height,
+    visible_overscan=320.0,
+    key=Some("code-edit:" + doc.path),
+  )
+  let editor = @views.container(
+    surface,
     width=inner_width,
     height=body_height,
     background=ui_code_bg(),
@@ -2280,15 +2923,13 @@ fn note_editor(
   }
   if dirty {
     name_items.push(
-      @views.text(
-        "●",
-        role=Caption,
+      @views.container(
+        status_dot(6.0, ui_danger()),
         width=10.0,
         height=20.0,
-        align=TextCenter,
-      )
-      .font(mono_font(8.5))
-      .foreground(ui_danger()),
+        background=ui_transparent(),
+        padding=0.0,
+      ),
     )
   }
   if !compact && !read_mode {
@@ -2296,17 +2937,17 @@ fn note_editor(
       @views.text_field(
         model.note_find,
         on_input=value => NoteFindChanged(value),
-        placeholder="在笔记中查找",
+        placeholder=trm(model, "在笔记中查找", "Find in note"),
         width=126.0,
         height=28.0,
-      ),
+      ).accessibility_label(trm(model, "在笔记中查找", "Find in note")),
     )
     control_items.push(
       icon_button(
         model,
         "chevron-left",
         NoteFindPrev,
-        "上一个匹配",
+        trm(model, "上一个匹配", "Previous match"),
         26.0,
         28.0,
       ),
@@ -2316,7 +2957,7 @@ fn note_editor(
         model,
         "chevron-right",
         NoteFindNext,
-        "下一个匹配",
+        trm(model, "下一个匹配", "Next match"),
         26.0,
         28.0,
       ),
@@ -2327,10 +2968,24 @@ fn note_editor(
   // toolbar stays as calm as the page.
   if show_undo {
     control_items.push(
-      icon_button(model, "undo-2", UndoRequested, "撤销", undo_width, 28.0),
+      icon_button(
+        model,
+        "undo-2",
+        UndoRequested,
+        trm(model, "撤销", "Undo"),
+        undo_width,
+        28.0,
+      ),
     )
     control_items.push(
-      icon_button(model, "redo-2", RedoRequested, "重做", undo_width, 28.0),
+      icon_button(
+        model,
+        "redo-2",
+        RedoRequested,
+        trm(model, "重做", "Redo"),
+        undo_width,
+        28.0,
+      ),
     )
   }
   control_items.push(
@@ -2339,7 +2994,7 @@ fn note_editor(
         model,
         "eye",
         ToggleReadMode,
-        "返回编辑模式",
+        trm(model, "返回编辑模式", "Back to edit mode"),
         mode_width,
         28.0,
       )
@@ -2348,7 +3003,7 @@ fn note_editor(
         model,
         "eye",
         ToggleReadMode,
-        "进入阅读模式",
+        trm(model, "进入阅读模式", "Enter reading mode"),
         mode_width,
         28.0,
       )
@@ -2360,7 +3015,7 @@ fn note_editor(
         model,
         "file-text",
         ToggleSourceMode,
-        "切换到预览",
+        trm(model, "切换到预览", "Switch to preview"),
         mode_width,
         28.0,
       )
@@ -2369,7 +3024,7 @@ fn note_editor(
         model,
         "file-text",
         ToggleSourceMode,
-        "切换到源码",
+        trm(model, "切换到源码", "Switch to source"),
         mode_width,
         28.0,
       )
@@ -2444,7 +3099,7 @@ fn note_editor(
       selection~,
       on_transaction=transaction => NoteTransaction(path, transaction),
       on_command_click=Some(offset => LinkAtOffsetClicked(path, offset)),
-      placeholder="开始记录…",
+      placeholder=trm(model, "开始记录…", "Start writing…"),
       size=@core.Size::new(width=inner_width, height=editor_height),
       font=ui_font(note_font_size),
       foreground=ui_text(),
@@ -2532,6 +3187,8 @@ fn inspector(
     ),
     padding=10.0,
   )
+  .semantics_role(@core.SemanticsRole::Navigation)
+  .accessibility_label(trm(model, "检查器", "Inspector"))
 }
 
 ///|
@@ -2541,24 +3198,24 @@ fn empty_stage(
   height : Double,
 ) -> @core.View[Msg] {
   let open_button = @views.button(
-    "打开目录",
+    trm(model, "打开目录", "Open Folder"),
     on_click=OpenFolderRequested,
     variant=Primary,
-    width=104.0,
+    width=112.0,
     height=34.0,
   )
   let new_button = @views.button(
-    "新建笔记",
+    trm(model, "新建笔记", "New Note"),
     on_click=NewNoteRequested,
     variant=Tonal,
-    width=104.0,
+    width=112.0,
     height=34.0,
   )
   let palette_button = @views.button(
-    "快速打开",
+    trm(model, "快速打开", "Quick Open"),
     on_click=PaletteOpen(PaletteMode::Files),
     variant=Outline,
-    width=104.0,
+    width=112.0,
     height=34.0,
   )
   let recent_rows : Array[@core.View[Msg]] = []
@@ -2567,26 +3224,36 @@ fn empty_stage(
       break
     }
     let title = @domain.file_name(path) catch { _ => path }
+    let recent_base = @views.container(
+      @views.row(
+        [
+          @views.text(title, role=Body, width=180.0, height=20.0)
+          .font(ui_font(12.0))
+          .foreground(ui_text()),
+          @views.text(path, role=Caption, width=260.0, height=18.0)
+          .font(mono_font(10.0))
+          .foreground(ui_faint()),
+        ],
+        spacing=8.0,
+        align=Center,
+      ),
+      width=460.0,
+      height=28.0,
+      background=ui_surface(),
+      corner_radius=5.0,
+      padding=6.0,
+    )
     recent_rows.push(
-      @views.container(
-        @views.row(
-          [
-            @views.text(title, role=Body, width=180.0, height=20.0)
-            .font(ui_font(12.0))
-            .foreground(ui_text()),
-            @views.text(path, role=Caption, width=260.0, height=18.0)
-            .font(mono_font(10.0))
-            .foreground(ui_faint()),
-          ],
-          spacing=8.0,
-          align=Center,
-        ),
-        width=460.0,
-        height=28.0,
-        background=ui_surface(),
-        corner_radius=5.0,
-        padding=6.0,
-      ).on_tap(OpenLocation(path, 0)),
+      action_control(
+        recent_base,
+        OpenLocation(path, 0),
+        trm(model, "打开最近文件 ", "Open recent file ") +
+        title +
+        trm(model, "，", ", ") +
+        path,
+        key="recent:" + path,
+        radius=5.0,
+      ),
     )
   }
   let recent = if recent_rows.length() == 0 {
@@ -2595,7 +3262,7 @@ fn empty_stage(
     @views.column(
       [
         @views.spacer(min_length=4.0),
-        section_label("最近打开"),
+        section_label(trm(model, "最近打开", "Recently opened")),
         @views.column(recent_rows, spacing=3.0),
       ],
       spacing=4.0,
@@ -2616,7 +3283,10 @@ fn empty_stage(
         .font(serif_font(30.0))
         .foreground(ui_text()),
         @views.text(
-          "代码、笔记与知识链接，在同一个本地工作空间里。",
+          trm(
+            model, "代码、笔记与知识链接，在同一个本地工作空间里。",
+            "Code, notes and knowledge links in one local workspace.",
+          ),
           role=Body,
           width=520.0,
           height=24.0,
@@ -2629,16 +3299,26 @@ fn empty_stage(
         @views.spacer(min_length=8.0),
         @views.row(
           [
-            shortcut_hint("⌘P", 26.0, "快速打开"),
-            shortcut_hint("⌘⇧P", 42.0, "命令面板"),
-            shortcut_hint("⌘⇧F", 42.0, "全库搜索"),
-            shortcut_hint("⌘S", 26.0, "保存"),
+            shortcut_hint(
+              "⌘P",
+              26.0,
+              trm(model, "快速打开", "Quick Open"),
+            ),
+            shortcut_hint(
+              "⌘⇧P",
+              42.0,
+              trm(model, "命令面板", "Palette"),
+            ),
+            shortcut_hint("⌘⇧F", 42.0, trm(model, "全库搜索", "Search")),
+            shortcut_hint("⌘S", 26.0, trm(model, "保存", "Save")),
           ],
           spacing=14.0,
           align=Center,
         ),
         @views.text(
-          "也可以把文件直接拖入窗口导入",
+          trm(
+            model, "也可以把文件直接拖入窗口导入", "You can also drag files into the window to import them",
+          ),
           role=Caption,
           width=420.0,
           height=18.0,
@@ -2694,9 +3374,13 @@ fn code_preview_line(line : CodeLine, width : Double) -> @core.View[Msg] {
 }
 
 ///|
-fn preview_header(path : String, width : Double) -> @core.View[Msg] {
+fn preview_header(
+  path : String,
+  width : Double,
+  language~ : @domain.Language = @domain.Zh,
+) -> @core.View[Msg] {
   let tag = @views.text(
-      "只读预览",
+      tr(language, "只读预览", "Read-only"),
       role=Caption,
       width=56.0,
       height=18.0,
@@ -2794,7 +3478,11 @@ fn read_only_pane(
     Some(doc) => doc
     None =>
       return @views.center(
-        label("点击标签载入 " + path, 12.0, ui_faint()),
+        label(
+          trm(model, "点击标签载入 ", "Click a tab to load ") + path,
+          12.0,
+          ui_faint(),
+        ),
         width~,
         height~,
       )
@@ -2863,7 +3551,7 @@ fn read_only_pane(
   @views.container(
     @views.column(
       [
-        preview_header(path, inner_width),
+        preview_header(path, inner_width, language=model.settings.language),
         @views.divider(axis=Horizontal, color=ui_border(), inset=0.0),
         @views.row(
           [
@@ -2902,20 +3590,20 @@ fn pane_view(
   if path == "" {
     let actions : Array[@core.View[Msg]] = [
       @views.button(
-        "快速打开",
+        trm(model, "快速打开", "Quick Open"),
         on_click=PaletteOpen(PaletteMode::Files),
         variant=Tonal,
-        width=88.0,
+        width=96.0,
         height=30.0,
       ),
     ]
     if model.layout.groups.length() > 1 {
       actions.push(
         @views.button(
-          "关闭分栏",
+          trm(model, "关闭分栏", "Close Split"),
           on_click=CloseSplitRequested,
           variant=Outline,
-          width=88.0,
+          width=96.0,
           height=30.0,
         ),
       )
@@ -2924,18 +3612,22 @@ fn pane_view(
       @views.column(
         [
           @views.text(
-            "此栏没有打开的文档",
+            trm(
+              model, "此栏没有打开的文档", "No document open in this pane",
+            ),
             role=Caption,
-            width=220.0,
+            width=260.0,
             height=20.0,
             align=TextCenter,
           )
           .font(ui_font(12.0))
           .foreground(ui_faint()),
           @views.text(
-            "点击文件栏、⌘P 或下方按钮打开",
+            trm(
+              model, "点击文件栏、⌘P 或下方按钮打开", "Pick a file, press ⌘P or use a button below",
+            ),
             role=Caption,
-            width=260.0,
+            width=300.0,
             height=20.0,
             align=TextCenter,
           )
@@ -2952,7 +3644,10 @@ fn pane_view(
     if group_index == model.layout.active_group {
       return empty_pane
     }
-    return empty_pane.on_tap(FocusGroup(group_index))
+    return empty_pane
+      .on_tap_with_frame((_, _) => FocusGroup(group_index))
+      .focusable(focusable=false)
+      .semantics_role(@core.SemanticsRole::Group)
   }
   let active = group_index == model.layout.active_group
   if active {
@@ -2960,9 +3655,10 @@ fn pane_view(
   } else {
     // Every pixel of a background pane is a focus target: a plain click in the
     // body raises the pane, and link taps focus first before navigating.
-    read_only_pane(model, path, group_index, width, height).on_tap(
-      FocusGroup(group_index),
-    )
+    read_only_pane(model, path, group_index, width, height)
+    .on_tap_with_frame((_, _) => FocusGroup(group_index))
+    .focusable(focusable=false)
+    .semantics_role(@core.SemanticsRole::Group)
   }
 }
 
@@ -3057,6 +3753,13 @@ fn pane_seam(
       .on_drag(event => {
         PaneResize(target, event.phase, event.translation.x, reference)
       })
+      .focusable(focusable=false)
+      .semantics_role(@core.SemanticsRole::Separator)
+      .accessibility_label(
+        trm(
+          model, "调整左右分区宽度，双击均分", "Resize pane widths; double-click to equalize",
+        ),
+      )
     @workbench.Column =>
       @views.container(
         @views.container(
@@ -3077,6 +3780,13 @@ fn pane_seam(
       .on_drag(event => {
         PaneResize(target, event.phase, event.translation.y, reference)
       })
+      .focusable(focusable=false)
+      .semantics_role(@core.SemanticsRole::Separator)
+      .accessibility_label(
+        trm(
+          model, "调整上下分区高度，双击均分", "Resize pane heights; double-click to equalize",
+        ),
+      )
   }
 }
 
@@ -3191,7 +3901,15 @@ fn pane_leaf_view(
   match model.pane_drag {
     Some(drag) =>
       if drag.target == pane_id {
-        @views.stack([base, pane_drop_preview(drag.zone, width, height)])
+        @views.stack([
+          base,
+          pane_drop_preview(
+            drag.zone,
+            width,
+            height,
+            language=model.settings.language,
+          ),
+        ])
       } else {
         base
       }
@@ -3199,7 +3917,15 @@ fn pane_leaf_view(
       match model.tab_drag {
         Some(drag) =>
           if drag.outside && drag.target_pane == pane_id {
-            @views.stack([base, pane_drop_preview(drag.zone, width, height)])
+            @views.stack([
+              base,
+              pane_drop_preview(
+                drag.zone,
+                width,
+                height,
+                language=model.settings.language,
+              ),
+            ])
           } else {
             base
           }
@@ -3250,7 +3976,205 @@ fn editor_workspace(
   } else {
     panes.root
   }
-  pane_tree_view(model, focused, width, height, origin_x, origin_y).expanded()
+  let path = model.active_path()
+  pane_tree_view(model, focused, width, height, origin_x, origin_y)
+  .expanded()
+  .semantics_role(@core.SemanticsRole::Main)
+  .accessibility_label(
+    if path == "" {
+      trm(
+        model, "编辑器区域，未打开文件", "Editor area, no file open",
+      )
+    } else {
+      trm(
+        model, "编辑器区域，当前文件 ", "Editor area, current file ",
+      ) +
+      path
+    },
+  )
+}
+
+///|
+/// Progress stage for a chunked read. The bar is determinate because every
+/// tick advances `loaded`; a preview uses its own small goal, so the percentage
+/// reflects the bytes being prepared for the read-only viewer.
+fn file_loading_stage(
+  load : FileLoad,
+  width : Double,
+  height : Double,
+  language~ : @domain.Language = @domain.Zh,
+) -> @core.View[Msg] {
+  let percent = if load.goal <= 0L {
+    100.0
+  } else {
+    (load.loaded.to_double() / load.goal.to_double() * 100.0)
+    .max(0.0)
+    .min(100.0)
+  }
+  let bar_width = (width.min(520.0) - 80.0).max(160.0)
+  let filled = bar_width * percent / 100.0
+  let bar = @views.container(
+    if filled <= 0.0 {
+      @views.empty()
+    } else {
+      @views.container(
+        @views.empty().frame(width=filled, height=6.0),
+        width=filled,
+        height=6.0,
+        background=ui_accent(),
+        corner_radius=3.0,
+        padding=0.0,
+      )
+    },
+    width=bar_width,
+    height=6.0,
+    background=ui_surface_alt(),
+    corner_radius=3.0,
+    padding=0.0,
+  )
+  let title = if load.preview {
+    tr(language, "正在读取大文件预览", "Preparing large-file preview")
+  } else {
+    tr(language, "正在读取文件", "Reading file")
+  }
+  let detail = if load.preview {
+    tr(
+      language,
+      "文件 " +
+      format_byte_size(load.full_size) +
+      "，超过工作空间文本上限；将只读显示开头部分。",
+      "File is " +
+      format_byte_size(load.full_size) +
+      ", over the workspace text limit; only the beginning will be shown read-only.",
+    )
+  } else {
+    tr(
+      language, "按块读取并保持窗口响应。", "Reading in chunks while keeping the window responsive.",
+    )
+  }
+  let announce = title +
+    tr(language, "，", ", ") +
+    percent.round().to_int().to_string() +
+    "%"
+  @views.center(
+    @views.column(
+      [
+        app_icon(
+          if load.preview {
+            "lock"
+          } else {
+            "file-text"
+          },
+          22.0,
+          if load.preview {
+            ui_warning()
+          } else {
+            ui_muted()
+          },
+          title,
+        ),
+        @views.text(
+          title,
+          role=Title,
+          width=360.0,
+          height=28.0,
+          align=TextCenter,
+        )
+        .font(ui_font(15.0))
+        .foreground(ui_text()),
+        @views.text(
+          load.path,
+          role=Caption,
+          width=460.0,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(mono_font(11.0))
+        .foreground(ui_muted()),
+        bar,
+        @views.text(
+          format_byte_size(load.loaded) +
+          " / " +
+          format_byte_size(load.goal) +
+          "  ·  " +
+          percent.round().to_int().to_string() +
+          "%",
+          role=Caption,
+          width=360.0,
+          height=18.0,
+          align=TextCenter,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_faint()),
+        @views.text(
+          detail,
+          role=Caption,
+          width=460.0,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_faint()),
+      ],
+      spacing=8.0,
+      align=Center,
+    ),
+    width~,
+    height~,
+  )
+  .semantics_role(@core.SemanticsRole::Progress)
+  .accessibility_label(announce)
+  .semantics_live(@core.SemanticsLive::Polite, live_atomic=true)
+}
+
+///|
+/// The banner stays inside the editor card, so a previewed file cannot be
+/// mistaken for a normal editor: the lock, the size and the "use an external
+/// editor" instruction are visible without opening the status toast.
+fn read_only_banner(
+  language~ : @domain.Language = @domain.Zh,
+) -> @core.View[Msg] {
+  @views.container(
+    @views.row(
+      [
+        app_icon(
+          "lock",
+          12.0,
+          ui_warning(),
+          tr(language, "只读预览", "Read-only"),
+        ),
+        @views.text(
+          tr(
+            language, "只读预览 · 文件超过工作空间文本上限 · 仅显示开头部分，修改请使用外部编辑器",
+            "Read-only · over text limit · beginning only; edit externally",
+          ),
+          role=Caption,
+          width=380.0,
+          height=18.0,
+          align=TextStart,
+        )
+        .font(ui_font(10.5))
+        .foreground(ui_warning()),
+      ],
+      spacing=6.0,
+      align=Center,
+      justify=@style.Start,
+    ),
+    width=420.0,
+    height=28.0,
+    background=ui_surface_alt(),
+    corner_radius=5.0,
+    padding=6.0,
+  )
+  // The path is already in the header; this banner only carries the policy.
+  .frame(width=420.0, height=28.0)
+  .semantics_role(@core.SemanticsRole::Alert)
+  .accessibility_label(
+    tr(
+      language, "只读预览，文件超过工作空间文本上限，仅显示开头部分，修改请使用外部编辑器",
+      "Read-only preview, over the workspace text limit, showing the beginning only; use an external editor to modify it",
+    ),
+  )
 }
 
 ///|
@@ -3271,10 +4195,17 @@ fn editor_area(
   }
   match doc {
     Some(doc) =>
-      if is_remote_path(path) {
-        // Remote documents are read-only previews regardless of their kind, so
-        // even markdown opens in the source viewer instead of the note editor.
+      if doc.read_only {
         code_viewer(model, doc, width, height)
+      } else if is_remote_path(path) {
+        // Remote text opens in the source viewer, like VS Code; the edit
+        // toggle switches to the same editor local code uses, and ⌘S writes
+        // the draft back over `ssh`.
+        if active_view is Some(@workbench.CodeEdit) {
+          code_editor(model, doc, width, height)
+        } else {
+          code_viewer(model, doc, width, height)
+        }
       } else if doc.kind is @domain.Markdown {
         note_editor(model, doc, width, height)
       } else if @domain.classify_path(path) is @domain.Code {
@@ -3310,7 +4241,24 @@ fn editor_area(
           height~,
         )
       }
-    None => label("正在读取 " + path + " …", 13.0, ui_muted())
+    None =>
+      match model.file_loads.get(path) {
+        Some(load) =>
+          file_loading_stage(
+            load,
+            width,
+            height,
+            language=model.settings.language,
+          )
+        None =>
+          label(
+            trm(model, "正在读取 ", "Reading ") +
+            path +
+            trm(model, " …", " …"),
+            13.0,
+            ui_muted(),
+          )
+      }
   }
 }
 
@@ -3321,7 +4269,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
     model,
     "chevron-left",
     BackRequested,
-    "后退",
+    trm(model, "后退", "Back"),
     30.0,
     28.0,
     enabled=model.history.can_go_back(),
@@ -3330,7 +4278,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
     model,
     "chevron-right",
     ForwardRequested,
-    "前进",
+    trm(model, "前进", "Forward"),
     30.0,
     28.0,
     enabled=model.history.can_go_forward(),
@@ -3349,12 +4297,12 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
     ),
     padding=1.0,
   )
-  let search = @views.container(
+  let search_base = @views.container(
     @views.row(
       [
-        app_icon("search", 14.0, ui_faint(), "搜索"),
+        app_icon("search", 14.0, ui_faint(), trm(model, "搜索", "Search")),
         @views.text(
-          "搜索或跳转…",
+          trm(model, "搜索或跳转…", "Search or jump…"),
           role=Caption,
           width=120.0,
           height=18.0,
@@ -3378,7 +4326,16 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
       ),
     ),
     padding=6.0,
-  ).on_tap(PaletteOpen(PaletteMode::Files))
+  )
+  let search = action_control(
+    search_base,
+    PaletteOpen(PaletteMode::Files),
+    trm(
+      model, "搜索或跳转，命令面板快捷键 ⌘P", "Search or jump; the command palette is ⌘P",
+    ),
+    key="titlebar:search",
+    radius=7.0,
+  )
   let brand = @views.row(
     [
       brand_mark(24.0),
@@ -3388,7 +4345,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           .font(serif_font(17.0))
           .foreground(ui_text()),
           @views.text(
-            workspace_label(model.root),
+            workspace_label(model.root, model.settings.language),
             role=Caption,
             width=128.0,
             height=15.0,
@@ -3403,6 +4360,40 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
     ],
     spacing=9.0,
     align=Center,
+  )
+  let command_chip = action_control(
+    @views.container(
+      @views.row(
+        [
+          @views.text(
+            trm(model, "命令", "Cmd"),
+            role=Caption,
+            width=24.0,
+            height=18.0,
+          )
+          .font(ui_font(11.5))
+          .foreground(ui_muted()),
+          keycap("⌘⇧P", 40.0),
+        ],
+        spacing=6.0,
+        align=Center,
+      ),
+      width=88.0,
+      height=30.0,
+      background=ui_surface_alt(),
+      corner_radius=7.0,
+      border=Some(
+        @core.BorderStyle::new(
+          brush=@core.Brush::solid(ui_border_soft()),
+          width=1.0,
+        ),
+      ),
+      padding=6.0,
+    ),
+    PaletteOpen(PaletteMode::Commands),
+    trm(model, "命令面板 ⌘⇧P", "Command palette ⌘⇧P"),
+    key="titlebar:commands",
+    radius=7.0,
   )
   let titlebar_row = @views.row(
     [
@@ -3419,31 +4410,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
       brand,
       nav_group,
       @views.spacer(min_length=10.0, weight=1.0),
-      @views.container(
-        @views.row(
-          [
-            @views.text("命令", role=Caption, width=24.0, height=18.0)
-            .font(ui_font(11.5))
-            .foreground(ui_muted()),
-            keycap("⌘⇧P", 40.0),
-          ],
-          spacing=6.0,
-          align=Center,
-        ),
-        width=88.0,
-        height=30.0,
-        background=ui_surface_alt(),
-        corner_radius=7.0,
-        border=Some(
-          @core.BorderStyle::new(
-            brush=@core.Brush::solid(ui_border_soft()),
-            width=1.0,
-          ),
-        ),
-        padding=6.0,
-      )
-      .on_tap(PaletteOpen(PaletteMode::Commands))
-      .accessibility_label("命令面板 ⌘⇧P"),
+      command_chip,
       @views.container(
         @views.empty(),
         width=1.0,
@@ -3456,7 +4423,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           model,
           "maximize",
           ToggleFocusMode,
-          "退出专注模式",
+          trm(model, "退出专注模式", "Exit focus mode"),
           30.0,
           30.0,
         )
@@ -3465,7 +4432,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           model,
           "maximize",
           ToggleFocusMode,
-          "进入专注模式",
+          trm(model, "进入专注模式", "Enter focus mode"),
           30.0,
           30.0,
         )
@@ -3475,7 +4442,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           model,
           "terminal",
           TerminalToggle,
-          "隐藏终端",
+          trm(model, "隐藏终端", "Hide terminal"),
           30.0,
           30.0,
         )
@@ -3484,7 +4451,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           model,
           "terminal",
           TerminalToggle,
-          "打开终端",
+          trm(model, "打开终端", "Open terminal"),
           30.0,
           30.0,
         )
@@ -3496,20 +4463,41 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           model,
           "globe",
           RemoteToggle,
-          "远程文件夹",
+          trm(model, "远程文件夹", "Remote folder"),
           30.0,
           30.0,
         )
       } else {
-        icon_button(model, "globe", RemoteToggle, "远程文件夹", 30.0, 30.0)
+        icon_button(
+          model,
+          "globe",
+          RemoteToggle,
+          trm(model, "远程文件夹", "Remote folder"),
+          30.0,
+          30.0,
+        )
       },
-      icon_button(model, "settings", SettingsOpen, "设置", 30.0, 30.0),
-      icon_button(model, "plus", NewNoteRequested, "新建笔记", 30.0, 30.0),
+      icon_button(
+        model,
+        "settings",
+        SettingsOpen,
+        trm(model, "设置", "Settings"),
+        30.0,
+        30.0,
+      ),
+      icon_button(
+        model,
+        "plus",
+        NewNoteRequested,
+        trm(model, "新建笔记", "New note"),
+        30.0,
+        30.0,
+      ),
       icon_button(
         model,
         "save",
         SaveRequested(path),
-        "保存",
+        trm(model, "保存", "Save"),
         30.0,
         30.0,
         enabled=path != "",
@@ -3518,7 +4506,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
         model,
         "folder-open",
         OpenFolderRequested,
-        "打开目录",
+        trm(model, "打开目录", "Open folder"),
         30.0,
         30.0,
       ),
@@ -3546,142 +4534,433 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
 }
 
 ///|
-fn status_bar(model : AppModel, width : Double) -> @core.View[Msg] {
-  let group = model.layout.groups[model.layout.active_group]
-  let path = model.active_path()
-  let dirty = match model.store.get(path) {
-    Some(doc) => doc.is_dirty()
-    None => false
+/// Human-readable language mode for the status bar. The highlighter works with
+/// lower-case identifiers; this is the name users expect to see beside the
+/// cursor position.
+fn status_language(
+  path : String,
+  language~ : @domain.Language = @domain.Zh,
+) -> String {
+  if path == "" {
+    return ""
   }
-  let note_stats = match model.note_sessions.get(path) {
-    Some(session) if @domain.is_markdown_path(path) =>
-      session.word_count.to_string() +
-      " 字 · 约 " +
-      session.reading_minutes.to_string() +
-      " 分钟"
+  let name = file_name_of(path)
+  if name == "moon.pkg" || name == "moon.mod" {
+    return "MoonBit"
+  }
+  match @domain.classify_path(path) {
+    @domain.Markdown => "Markdown"
+    @domain.Code =>
+      match code_language(path) {
+        "moonbit" => "MoonBit"
+        "python" => "Python"
+        "rust" => "Rust"
+        "go" => "Go"
+        "typescript" => "TypeScript"
+        "javascript" => "JavaScript"
+        "html" => "HTML"
+        "css" => "CSS"
+        "bash" => "Shell"
+        "yaml" => "YAML"
+        "c" => "C"
+        "cpp" => "C++"
+        "json" => "JSON"
+        _ => tr(language, "代码", "Code")
+      }
+    @domain.Text => tr(language, "纯文本", "Plain Text")
+    @domain.Image => tr(language, "图片", "Image")
+    @domain.Attachment | @domain.Unknown => tr(language, "文件", "File")
+    @domain.Directory => ""
+  }
+}
+
+///|
+fn status_encoding(path : String) -> String {
+  if path != "" && @domain.is_textual(@domain.classify_path(path)) {
+    "UTF-8"
+  } else {
+    ""
+  }
+}
+
+///|
+/// 1-based line and column for a character offset. Character offsets are what
+/// the rich editor reports through its source ranges, so counting code points
+/// keeps the status bar aligned with the caret in mixed CJK/latin files.
+fn line_column_at_offset(text : String, offset : Int32) -> (Int32, Int32) {
+  let chars = text.to_array()
+  let limit = offset.max(0).min(chars.length())
+  let mut line = 1
+  let mut column = 1
+  for i in 0..<limit {
+    if chars[i] == '\n' {
+      line = line + 1
+      column = 1
+    } else {
+      column = column + 1
+    }
+  }
+  (line, column)
+}
+
+///|
+/// Cursor readout for the active document. The editable code sheet reports a
+/// real caret; the read-only code view only knows its selected line. Notes use
+/// the selection end as a caret, which is exact for an insertion point.
+fn status_cursor(
+  model : AppModel,
+  path : String,
+  view : @workbench.DocumentView,
+  document : @workbench.OpenDocument?,
+) -> String {
+  let source = match document {
+    Some(document) => document.draft
+    None => return ""
+  }
+  match view {
+    @workbench.CodeEdit =>
+      if model.code_caret_path == path {
+        let (line, column) = line_column_at_offset(source, model.code_caret)
+        trm(model, "行 ", "Ln ") +
+        line.to_string() +
+        trm(model, "，列 ", ", Col ") +
+        column.to_string()
+      } else {
+        trm(model, "行 1，列 1", "Ln 1, Col 1")
+      }
+    @workbench.CodeView =>
+      if model.code_sel_start >= 1 {
+        trm(model, "行 ", "Ln ") + model.code_sel_start.to_string()
+      } else {
+        ""
+      }
+    @workbench.NoteEdit | @workbench.NoteRead =>
+      if model.note_sel_end >= 0 {
+        let (line, column) = line_column_at_offset(source, model.note_sel_end)
+        trm(model, "行 ", "Ln ") +
+        line.to_string() +
+        trm(model, "，列 ", ", Col ") +
+        column.to_string()
+      } else {
+        ""
+      }
     _ => ""
   }
-  let path_width = if width * 0.28 > 320.0 {
-    320.0
-  } else {
-    (width * 0.28).max(110.0)
-  }
-  let status_width = if width - path_width - 300.0 > 140.0 {
-    width - path_width - 300.0
-  } else {
-    140.0
-  }
-  let dot = @views.container(
-    @views.empty(),
-    width=6.0,
-    height=6.0,
-    background=if model.status_error { ui_danger() } else { ui_accent() },
-    corner_radius=3.0,
-    padding=0.0,
-  )
-  let separator = @views.container(
+}
+
+///|
+fn status_separator() -> @core.View[Msg] {
+  @views.container(
     @views.empty(),
     width=1.0,
     height=12.0,
     background=ui_border(),
     padding=0.0,
   )
+}
+
+///|
+fn status_bar(model : AppModel, width : Double) -> @core.View[Msg] {
+  let group = model.layout.groups[model.layout.active_group]
+  let path = model.active_path()
+  let tab_view = match group.active_tab() {
+    Some(tab) => Some(tab.view)
+    None => None
+  }
+  let document = model.store.get(path)
+  let dirty = match document {
+    Some(doc) => doc.is_dirty()
+    None => false
+  }
+  let note_stats = match model.note_sessions.get(path) {
+    Some(session) if @domain.is_markdown_path(path) =>
+      session.word_count.to_string() +
+      trm(model, " 字 · 约 ", " words · ~") +
+      session.reading_minutes.to_string() +
+      trm(model, " 分钟", " min")
+    _ => ""
+  }
+  let cursor = match tab_view {
+    Some(view) => status_cursor(model, path, view, document)
+    None => ""
+  }
+  let language = status_language(path, language=model.settings.language)
+  let encoding = status_encoding(path)
+  let path_width = if width * 0.28 > 320.0 {
+    320.0
+  } else {
+    (width * 0.28).max(110.0)
+  }
+  let dot = status_dot(
+    6.0,
+    if model.status_error {
+      ui_danger()
+    } else {
+      ui_accent()
+    },
+  )
   let dirty_badge = if dirty {
-    @views.text("● 未保存", role=Caption, width=54.0, height=18.0)
-    .font(ui_font(10.0))
-    .foreground(ui_danger())
+    @views.row(
+      [
+        status_dot(6.0, ui_danger()),
+        @views.text(
+          trm(model, "未保存", "Unsaved"),
+          role=Caption,
+          width=54.0,
+          height=18.0,
+        )
+        .font(ui_font(10.0))
+        .foreground(ui_danger()),
+      ],
+      spacing=4.0,
+      align=Center,
+    ).frame(width=74.0, height=18.0)
   } else {
     @views.empty()
   }
-  let stats = if note_stats == "" {
-    @views.empty()
-  } else {
-    @views.row(
-      [
-        @views.text(
-          note_stats,
-          role=Caption,
-          width=104.0,
-          height=18.0,
-          align=TextEnd,
-        )
-        .font(ui_font(10.0))
-        .foreground(ui_faint()),
-        separator,
-      ],
-      spacing=8.0,
-      align=Center,
+  let items : Array[@core.View[Msg]] = [
+    dot,
+    @views.text(
+      if path == "" {
+        trm(model, "未打开文件", "No file open")
+      } else {
+        fit_text(path, fit_budget(path_width, 10.0), clean=false)
+      },
+      role=Caption,
+      width=path_width,
+      height=18.0,
+      align=TextStart,
+    )
+    .font(mono_font(10.0))
+    .foreground(ui_muted()),
+  ]
+  if dirty {
+    items.push(dirty_badge)
+  }
+  items.push(@views.spacer(min_length=8.0, weight=1.0))
+  if note_stats != "" {
+    items.push(
+      @views.text(
+        fit_text(note_stats, fit_budget(116.0, 10.0), clean=false),
+        role=Caption,
+        width=116.0,
+        height=18.0,
+        align=TextEnd,
+      )
+      .font(ui_font(10.0))
+      .foreground(ui_faint()),
+    )
+    items.push(status_separator())
+  }
+  if cursor != "" {
+    items.push(status_separator())
+    items.push(
+      @views.text(
+        cursor,
+        role=Caption,
+        width=104.0,
+        height=18.0,
+        align=TextStart,
+      )
+      .font(ui_font(10.0))
+      .foreground(ui_muted()),
     )
   }
+  if language != "" {
+    items.push(
+      @views.text(
+        language,
+        role=Caption,
+        width=64.0,
+        height=18.0,
+        align=TextStart,
+      )
+      .font(ui_font(10.0))
+      .foreground(ui_faint()),
+    )
+  }
+  if encoding != "" {
+    items.push(
+      @views.text(
+        encoding,
+        role=Caption,
+        width=44.0,
+        height=18.0,
+        align=TextStart,
+      )
+      .font(ui_font(10.0))
+      .foreground(ui_faint()),
+    )
+  }
+  items.push(
+    @views.text(
+      trm(model, "索引 ", "Index ") +
+      model.index.documents().length().to_string(),
+      role=Caption,
+      width=64.0,
+      height=18.0,
+      align=TextEnd,
+    )
+    .font(ui_font(10.0))
+    .foreground(ui_faint()),
+  )
+  items.push(
+    @views.text(
+      trm(model, "组 ", "Group ") +
+      (model.layout.active_group + 1).to_string() +
+      "/" +
+      model.layout.groups.length().to_string(),
+      role=Caption,
+      width=64.0,
+      height=18.0,
+      align=TextEnd,
+    )
+    .font(ui_font(10.0))
+    .foreground(ui_faint()),
+  )
+  items.push(
+    @views.text(
+      trm(model, "标签 ", "Tabs ") + group.tabs.length().to_string(),
+      role=Caption,
+      width=60.0,
+      height=18.0,
+      align=TextEnd,
+    )
+    .font(ui_font(10.0))
+    .foreground(ui_faint()),
+  )
+  let summary = if path == "" {
+    trm(model, "状态栏，未打开文件", "Status bar, no file open")
+  } else {
+    trm(model, "状态栏，", "Status bar, ") +
+    path +
+    (if dirty { trm(model, "，未保存", ", unsaved") } else { "" }) +
+    (if cursor != "" { trm(model, "，", ", ") + cursor } else { "" }) +
+    (if language != "" { trm(model, "，", ", ") + language } else { "" })
+  }
   @views.container(
-    @views.row(
-      [
-        dot,
-        @views.text(
-          if path == "" {
-            "未打开文件"
-          } else {
-            path
-          },
-          role=Caption,
-          width=path_width,
-          height=18.0,
-          align=TextStart,
-        )
-        .font(mono_font(10.0))
-        .foreground(ui_muted()),
-        dirty_badge,
-        separator,
-        @views.text(
-          model.status,
-          role=Caption,
-          width=status_width,
-          height=18.0,
-          align=TextStart,
-        )
-        .font(ui_font(10.5))
-        .foreground(if model.status_error { ui_danger() } else { ui_muted() }),
-        @views.spacer(min_length=8.0, weight=1.0),
-        stats,
-        @views.text(
-          "索引 " + model.index.documents().length().to_string(),
-          role=Caption,
-          width=52.0,
-          height=18.0,
-          align=TextEnd,
-        )
-        .font(ui_font(10.0))
-        .foreground(ui_faint()),
-        @views.text(
-          "组 " +
-          (model.layout.active_group + 1).to_string() +
-          "/" +
-          model.layout.groups.length().to_string(),
-          role=Caption,
-          width=44.0,
-          height=18.0,
-          align=TextEnd,
-        )
-        .font(ui_font(10.0))
-        .foreground(ui_faint()),
-        @views.text(
-          "标签 " + group.tabs.length().to_string(),
-          role=Caption,
-          width=48.0,
-          height=18.0,
-          align=TextEnd,
-        )
-        .font(ui_font(10.0))
-        .foreground(ui_faint()),
-      ],
-      spacing=8.0,
-      align=Center,
-    ).frame(width=(width - 12.0).max(320.0), height=18.0),
+    @views.row(items, spacing=8.0, align=Center).frame(
+      width=(width - 12.0).max(320.0),
+      height=18.0,
+    ),
     width~,
     height=26.0,
     background=ui_surface_alt(),
     padding=6.0,
   )
+  .semantics_role(@core.SemanticsRole::Status)
+  .accessibility_label(summary)
+}
+
+///|
+/// Toast for the latest action acknowledgement. It floats above the status bar
+/// with a real close affordance instead of occupying a permanent column, so a
+/// stale "已打开…" sentence never crowds the language and cursor readouts.
+fn notice_toast(
+  model : AppModel,
+  viewport_width : Double,
+  viewport_height : Double,
+) -> @core.View[Msg] {
+  let toast_width = (viewport_width * 0.42).min(520.0).max(300.0)
+  let text_width = (toast_width - 68.0).max(140.0)
+  let message = fit_text(
+    model.status,
+    fit_budget(text_width, 11.5),
+    clean=false,
+  )
+  let dot = @views.container(
+    @views.empty(),
+    width=7.0,
+    height=7.0,
+    background=if model.status_error { ui_danger() } else { ui_accent() },
+    corner_radius=4.0,
+    padding=0.0,
+  )
+  let chip = @views.container(
+      @views.padding_xy(
+        @views.row(
+          [
+            dot,
+            @views.text(
+              message,
+              role=Caption,
+              width=text_width,
+              height=20.0,
+              align=TextStart,
+            )
+            .font(ui_font(11.5))
+            .foreground(ui_text()),
+            action_control(
+              @views.container(
+                @views.text(
+                  "×",
+                  role=Caption,
+                  width=18.0,
+                  height=20.0,
+                  align=TextCenter,
+                )
+                .font(ui_font(13.0))
+                .foreground(ui_faint()),
+                width=18.0,
+                height=20.0,
+                background=ui_transparent(),
+                padding=0.0,
+              ),
+              ToastDismissed,
+              trm(model, "关闭通知", "Dismiss notification"),
+              key="toast-close",
+              radius=4.0,
+            ),
+          ],
+          spacing=10.0,
+          align=Center,
+        ).frame(width=(toast_width - 24.0).max(120.0), height=20.0),
+        horizontal=12.0,
+        vertical=9.0,
+      ),
+      width=toast_width,
+      height=38.0,
+      background=ui_surface_alt(),
+      corner_radius=9.0,
+      border=Some(
+        @core.BorderStyle::new(
+          brush=@core.Brush::solid(
+            if model.status_error {
+              ui_danger()
+            } else {
+              ui_border_soft()
+            },
+          ),
+          width=1.0,
+        ),
+      ),
+      padding=0.0,
+    )
+    .on_tap_with_frame((_, _) => ToastDismissed)
+    .focusable(focusable=false)
+    .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+    .semantics_role(@core.SemanticsRole::Alert)
+    .accessibility_label(model.status)
+    .semantics_live(
+      if model.status_error {
+        @core.SemanticsLive::Assertive
+      } else {
+        @core.SemanticsLive::Polite
+      },
+      live_atomic=true,
+    )
+  let bottom_row = @views.row(
+    [@views.spacer(min_length=0.0, weight=1.0), chip],
+    spacing=0.0,
+    align=Center,
+  ).frame(width=(viewport_width - 36.0).max(320.0), height=38.0)
+  @views.column(
+    [
+      @views.spacer(min_length=0.0, weight=1.0),
+      @views.padding_edges(bottom_row, right=18.0, bottom=38.0, left=18.0),
+    ],
+    spacing=0.0,
+  ).frame(width=viewport_width, height=viewport_height)
 }
 
 ///|
@@ -3713,6 +4992,17 @@ fn resize_handle(
   .on_drag(event => {
     PaneResize(target, event.phase, event.translation.x, reference)
   })
+  .focusable(focusable=false)
+  .semantics_role(@core.SemanticsRole::Separator)
+  .accessibility_label(
+    match target {
+      ResizeLeft =>
+        trm(model, "调整资源管理器宽度", "Resize the explorer width")
+      ResizeRight =>
+        trm(model, "调整检查器宽度", "Resize the inspector width")
+      _ => trm(model, "调整布局宽度", "Resize the layout width")
+    },
+  )
 }
 
 ///|
@@ -3856,6 +5146,9 @@ pub fn root(
   // keyboard activation (for example Enter closing the focused tab). The
   // overlay remains fully interactive; global shortcuts still dispatch.
   let layers : Array[@core.View[Msg]] = [background, content]
+  if model.status_toast_active && model.status != "" {
+    layers.push(notice_toast(model, viewport_width, viewport_height))
+  }
   match model.pane_drag {
     Some(drag) =>
       layers.push(pane_drag_ghost(model, drag, viewport_width, viewport_height))
@@ -3863,7 +5156,14 @@ pub fn root(
   }
   match model.tab_drag {
     Some(drag) =>
-      layers.push(tab_drag_ghost(drag, viewport_width, viewport_height))
+      layers.push(
+        tab_drag_ghost(
+          drag,
+          viewport_width,
+          viewport_height,
+          language=model.settings.language,
+        ),
+      )
     None => ()
   }
   let base = @views.stack(layers)

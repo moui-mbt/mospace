@@ -93,6 +93,7 @@ pub fn load_text_file_sync(
     revision: @domain.content_revision(decoded.text),
     size: bytes.length().to_int64(),
     had_lone_cr: decoded.had_lone_cr,
+    truncated: false,
   }
 }
 
@@ -226,6 +227,135 @@ extern "C" fn mospace_rename(from : Bytes, to : Bytes) -> Int32 = "mospace_renam
 ///|
 fn fs_c_string(value : String) -> Bytes {
   @utf8.encode(value) + Bytes::make(1, b'\x00')
+}
+
+///|
+#borrow(path)
+extern "C" fn mospace_file_size(path : Bytes) -> Int64 = "mospace_file_size"
+
+///|
+#borrow(path)
+extern "C" fn mospace_read_chunk(
+  path : Bytes,
+  offset : Int64,
+  length : Int32,
+) -> Bytes = "mospace_read_chunk"
+
+///|
+/// Size of a workspace file without reading it. The open path stats first so
+/// the workspace text ceiling can be enforced before a huge file is loaded.
+pub fn file_size_sync(root : String, rel : String) -> Int64 raise FsError {
+  let abs = absolute_path(root, rel)
+  let size = mospace_file_size(fs_c_string(abs))
+  if size < 0L {
+    raise FsError::IoFailed(
+      operation="stat",
+      path=rel,
+      reason="file size could not be read",
+    )
+  }
+  size
+}
+
+///|
+/// Read a bounded window of a file. Large-file previews and progressive loads
+/// use this instead of pulling the whole file into memory.
+pub fn read_file_chunk_sync(
+  root : String,
+  rel : String,
+  offset : Int64,
+  length : Int32,
+) -> Bytes raise FsError {
+  let abs = absolute_path(root, rel)
+  mospace_read_chunk(fs_c_string(abs), offset, length)
+}
+
+///|
+/// Length of the longest complete UTF-8 prefix. A preview cut in the middle of
+/// a multi-byte character would otherwise decode to a replacement glyph.
+fn utf8_complete_prefix_len(bytes : BytesView) -> Int32 {
+  let length = bytes.length()
+  if length == 0 {
+    return 0
+  }
+  let mut index = length - 1
+  let mut continuation = 0
+  while index >= 0 && continuation < 3 {
+    let byte = bytes[index].to_int()
+    if (byte & 0xC0) == 0x80 {
+      index = index - 1
+      continuation = continuation + 1
+    } else {
+      break
+    }
+  }
+  if index < 0 {
+    return length
+  }
+  let lead = bytes[index].to_int()
+  let needed = if lead < 0x80 {
+    1
+  } else if (lead & 0xE0) == 0xC0 {
+    2
+  } else if (lead & 0xF0) == 0xE0 {
+    3
+  } else if (lead & 0xF8) == 0xF0 {
+    4
+  } else {
+    1
+  }
+  if index + needed > length {
+    index
+  } else {
+    length
+  }
+}
+
+///|
+/// Build a loaded document from bytes already read in chunks. A truncated
+/// preview decodes lossily and trims the partial tail character; the full path
+/// keeps the strict decoder so invalid UTF-8 still refuses to open.
+pub fn loaded_text_file(
+  path : String,
+  bytes : Bytes,
+  size : Int64,
+  truncated : Bool,
+) -> LoadedFile raise FsError {
+  let bom = has_utf8_bom(bytes[:])
+  let complete = if truncated {
+    let limit = utf8_complete_prefix_len(bytes[:])
+    bytes[:limit].to_owned()
+  } else {
+    bytes
+  }
+  let payload = if has_utf8_bom(complete[:]) {
+    complete[3:].to_owned()
+  } else {
+    complete
+  }
+  let (text, line_ending, had_lone_cr) = if truncated {
+    let (normalized, eol, lone_cr) = normalize_line_endings(
+      decode_text_lossy(payload),
+    )
+    (normalized, eol, lone_cr)
+  } else {
+    let decoded = decode_text(payload)
+    (decoded.text, decoded.line_ending, decoded.had_lone_cr)
+  }
+  {
+    path,
+    text,
+    encoding: if bom {
+      Utf8Bom
+    } else {
+      Utf8
+    },
+    line_ending,
+    revision: @domain.content_revision(text),
+    size,
+    had_lone_cr,
+    truncated,
+  }
 }
 
 ///|

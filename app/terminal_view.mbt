@@ -8,7 +8,13 @@ const TERMINAL_WINDOW_MARGIN : Int32 = 12
 const TERMINAL_HEADER_HEIGHT : Double = 30.0
 
 ///|
-const TERMINAL_OUTER_PADDING : Double = 12.0
+/// Inset that keeps the content inside the card's border without recreating a
+/// visible gutter around the terminal. The header and grid sit on the card's
+/// edge; only this hairline and their own padding separate them.
+const TERMINAL_CARD_INSET : Double = 2.0
+
+///|
+const TERMINAL_HEADER_INSET : Double = 8.0
 
 ///|
 const TERMINAL_BODY_PADDING : Double = 8.0
@@ -40,11 +46,13 @@ fn terminal_geometry(
   let cell_width = terminal_cell_width(font_size)
   let line_height = terminal_row_height(font_size)
   let available_width = (width -
-  TERMINAL_OUTER_PADDING * 2.0 -
+  TERMINAL_CARD_INSET * 2.0 -
   TERMINAL_BODY_PADDING * 2.0).max(80.0)
   let cols = (available_width / cell_width).to_int().max(8)
+  // The header sits on the card's top edge and the grid reaches its side
+  // edges; only the border inset, the header and the body padding consume room.
   let available_height = (height -
-  TERMINAL_OUTER_PADDING * 2.0 -
+  TERMINAL_CARD_INSET * 2.0 -
   TERMINAL_HEADER_HEIGHT -
   TERMINAL_COLUMN_SPACING -
   TERMINAL_BODY_PADDING * 2.0).max(line_height * 2.0)
@@ -607,23 +615,24 @@ fn terminal_pane(
   )
   let state = model.terminal_state(pane_id)
   let cell_width = terminal_cell_width(font_size)
-  let inner_width = (width - TERMINAL_OUTER_PADDING * 2.0).max(120.0)
+  let card_width = (width - TERMINAL_CARD_INSET * 2.0).max(120.0)
+  let header_width = (card_width - TERMINAL_HEADER_INSET * 2.0).max(120.0)
   let running = state.session != 0 && state.running
   let active = model.layout.active_pane == pane_id
   let maximized = model.maximized_pane == pane_id
   let shell_name = terminal_shell_name(state.shell_label)
   let status = if state.start_pending {
-    "启动中… · " + shell_name
+    trm(model, "启动中… · ", "Starting… · ") + shell_name
   } else if state.session == 0 {
-    "未运行"
+    trm(model, "未运行", "Not running")
   } else if state.running {
-    "运行中 · " + shell_name
+    trm(model, "运行中 · ", "Running · ") + shell_name
   } else {
-    "连接中… · " + shell_name
+    trm(model, "连接中… · ", "Connecting… · ") + shell_name
   }
   // A docked terminal can be 300pt wide; text buttons wrapped or clipped the
   // header there. Icon slots keep the same verbs in a fraction of the width.
-  let compact = inner_width < 460.0
+  let compact = header_width < 460.0
   let trailing : Array[@core.View[Msg]] = []
   if !state.stick && state.session != 0 {
     trailing.push(
@@ -631,7 +640,7 @@ fn terminal_pane(
         model,
         "download",
         TerminalFollow(pane_id),
-        "回到底部",
+        trm(model, "回到底部", "Scroll to bottom"),
       ),
     )
   }
@@ -641,7 +650,7 @@ fn terminal_pane(
         model,
         "square",
         TerminalInterrupt(pane_id),
-        "中断当前进程",
+        trm(model, "中断当前进程", "Interrupt current process"),
       ),
     )
   }
@@ -651,7 +660,7 @@ fn terminal_pane(
         model,
         "trash-2",
         TerminalClear(pane_id),
-        "清空终端",
+        trm(model, "清空终端", "Clear terminal"),
       ),
     )
   }
@@ -661,14 +670,14 @@ fn terminal_pane(
         model,
         "play",
         TerminalStartRequested(pane_id),
-        "启动终端会话",
+        trm(model, "启动终端会话", "Start terminal session"),
       )
     } else {
       terminal_header_icon(
         model,
         "log-out",
         TerminalStopRequested(pane_id),
-        "结束终端会话",
+        trm(model, "结束终端会话", "Stop terminal session"),
       )
     },
   )
@@ -679,7 +688,7 @@ fn terminal_pane(
       model,
       "plus",
       NewTerminalRequested,
-      "新建终端分区",
+      trm(model, "新建终端分区", "New terminal pane"),
     ),
   )
   trailing.push(
@@ -692,14 +701,19 @@ fn terminal_pane(
       },
       MaximizePane(pane_id),
       if maximized {
-        "还原分区"
+        trm(model, "还原分区", "Restore pane")
       } else {
-        "最大化终端分区"
+        trm(model, "最大化终端分区", "Maximize terminal pane")
       },
     ),
   )
   trailing.push(
-    terminal_header_icon(model, "x", TerminalToggle, "隐藏终端"),
+    terminal_header_icon(
+      model,
+      "x",
+      TerminalToggle,
+      trm(model, "隐藏终端", "Hide terminal"),
+    ),
   )
   let trailing_width = trailing.length().to_double() * 26.0 +
     (trailing.length() - 1).to_double() * 4.0
@@ -712,7 +726,7 @@ fn terminal_pane(
   let base_items = (if show_grip { 1 } else { 0 }) + 1 + 1 + trailing.length()
   let base_gaps = (base_items - 1).to_double()
   let base_fixed = leading_width + trailing_width + 4.0 + base_gaps * 4.0
-  let status_available = (inner_width - base_fixed - 4.0).max(0.0)
+  let status_available = (header_width - base_fixed - 4.0).max(0.0)
   let status_width = if status_available >= 56.0 {
     status_available
   } else {
@@ -731,7 +745,7 @@ fn terminal_pane(
       } else {
         ui_muted()
       },
-      "终端",
+      trm(model, "终端", "Terminal"),
     ),
   )
   if status_width >= 56.0 {
@@ -752,7 +766,7 @@ fn terminal_pane(
     header_items.push(item)
   }
   let header = @views.row(header_items, spacing=4.0, align=Center)
-    .frame(width=inner_width, height=TERMINAL_HEADER_HEIGHT)
+    .frame(width=header_width, height=TERMINAL_HEADER_HEIGHT)
     .on_drag(event => PaneDrag(pane_id, event.phase, event.position))
     .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorGrab))
   let total = state.transcript.line_count()
@@ -768,16 +782,21 @@ fn terminal_pane(
   let empty = state.transcript.is_empty()
   let body = if empty {
     let hint = if state.session == 0 {
-      "终端尚未启动。点播放按钮会在当前工作空间目录打开一个 shell；启动后点击此区域即可直接用键盘输入。"
+      trm(
+        model, "终端尚未启动。点播放按钮会在当前工作空间目录打开一个 shell；启动后点击此区域即可直接用键盘输入。",
+        "Terminal not started. Press play to open a shell in the workspace folder; click the grid to type once it starts.",
+      )
     } else {
-      "等待 shell 输出…点击此区域即可输入命令。"
+      trm(
+        model, "等待 shell 输出…点击此区域即可输入命令。", "Waiting for shell output… click the grid to type a command.",
+      )
     }
     @views.container(
       @views.text(
         hint,
         role=Caption,
         width=text_width,
-        height=line_height * 2.0,
+        height=line_height * 3.0,
         align=TextStart,
         wrap=true,
       )
@@ -841,14 +860,19 @@ fn terminal_pane(
       shows_indicator=!model.settings_open,
     )
   }
+  // The grid surface reaches the card's side edges; the 8pt body padding is
+  // all the gutter a terminal needs. `.expanded()` lets the dark sheet fill
+  // the few points row rounding leaves at the bottom instead of exposing a
+  // card-coloured strip below the last row.
   let body_panel = @views.container(
       body,
-      width=text_width + TERMINAL_BODY_PADDING * 2.0,
+      width=card_width,
       height=viewport_height + TERMINAL_BODY_PADDING * 2.0,
       background=ui_code_bg(),
-      corner_radius=6.0,
+      corner_radius=0.0,
       padding=TERMINAL_BODY_PADDING,
     )
+    .expanded()
     .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorText))
     // The observer sits on the body panel instead of a grid row: the panel is
     // the stable viewport frame, while a row's frame moves with the transcript
@@ -868,15 +892,36 @@ fn terminal_pane(
   // header, the status line or the empty margin around the text must focus the
   // PTY; header controls use non-focusable taps, so clicking play keeps focus
   // on this surface and the next typed character goes straight to the shell.
-  let card_body = @views.padding(
-    @views.column(
-      [header, body_panel],
-      spacing=TERMINAL_COLUMN_SPACING,
-      justify=@style.Start,
-    ),
-    TERMINAL_OUTER_PADDING,
+  // Header and grid sit on the card's top and side edges: a 12pt outer inset
+  // read as a dead band above and left of the terminal, unlike an editor's tab
+  // strip. The header keeps a small inset of its own for the grip and icons.
+  let header_row = @views.padding_edges(
+    header,
+    top=0.0,
+    right=TERMINAL_HEADER_INSET,
+    bottom=0.0,
+    left=TERMINAL_HEADER_INSET,
   )
-  let keyboard_surface = terminal_keyboard_surface(card_body, pane_id)
+  let card_body = @views.column(
+    [header_row, body_panel],
+    spacing=TERMINAL_COLUMN_SPACING,
+    justify=@style.Start,
+  ).frame(
+    width=card_width,
+    height=(height - TERMINAL_CARD_INSET * 2.0).max(120.0),
+  )
+  let keyboard_surface = terminal_keyboard_surface(
+      @views.rounded_clip(card_body, radius=9.0),
+      pane_id,
+    )
+    .semantics_role(@core.SemanticsRole::Group)
+    .accessibility_label(
+      trm(model, "终端输入区，", "Terminal input, ") +
+      status +
+      trm(
+        model, "。点按后可直接输入命令。", ". Click to type commands directly.",
+      ),
+    )
   let card = @views.container(
     keyboard_surface,
     width~,
@@ -893,6 +938,7 @@ fn terminal_pane(
         },
       ),
     ),
+    padding=TERMINAL_CARD_INSET,
   )
   // An observer-style tap focuses the pane without turning the card into a
   // second focus target that would shadow the keyboard surface.

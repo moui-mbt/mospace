@@ -53,6 +53,8 @@ pub fn is_textual(ResourceKind) -> Bool
 
 pub fn join_rel(String, String) -> String raise PathError
 
+pub fn language_from_label(String) -> Language
+
 pub fn line_at_offset(String, Int32) -> Int32
 
 pub fn link_destination_range(String, Int32, Int32, LinkKind) -> (Int32, Int32)
@@ -109,6 +111,7 @@ pub fn AiPrefs::default() -> Self
 #derive(Eq, @debug.Debug)
 pub(all) struct AppSettings {
   version : Int32
+  language : Language
   open_mode : NoteOpenMode
   reading_width : Double
   terminal : TerminalPrefs
@@ -140,6 +143,14 @@ pub fn DocumentSnapshot::new(String, String) -> Self
 pub fn DocumentSnapshot::not_equal(Self, Self) -> Bool
 pub fn DocumentSnapshot::to_json(Self) -> @json.Json
 pub fn DocumentSnapshot::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Language {
+  Zh
+  En
+}
+pub fn Language::display_name(Self) -> String
+pub fn Language::label(Self) -> String
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum LinkKind {
@@ -196,6 +207,7 @@ pub fn NoteOpenMode::label(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) struct RemotePrefs {
+  host : String
   port : Int32
   identity : String
   timeout_seconds : Int32
@@ -276,8 +288,10 @@ pub fn TerminalPrefs::default() -> Self
 pub(all) enum ThemeMode {
   LightMode
   DarkMode
+  SystemMode
 }
 pub fn ThemeMode::label(Self) -> String
+pub fn ThemeMode::resolve(Self, Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ThemePrefs {

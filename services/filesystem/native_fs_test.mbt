@@ -212,3 +212,34 @@ async test "atomic sync save replaces content and rejects conflicts" {
     assert_false(entry.name.contains("mospace-tmp"))
   }
 }
+
+///|
+async test "file size and bounded chunk reads leave the rest unread" {
+  let root = @afs.tmpdir(prefix="mospace-fs-chunks-")
+  let text = "0123456789"
+  ignore(
+    @filesystem.write_text_atomic(
+      root,
+      "big.txt",
+      text,
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed chunk file")
+    },
+  )
+  let size = @filesystem.file_size_sync(root, "big.txt") catch {
+    _ => fail("cannot stat chunk file")
+  }
+  assert_eq(size, 10L)
+  let chunk = @filesystem.read_file_chunk_sync(root, "big.txt", 4L, 3) catch {
+    _ => fail("cannot read chunk")
+  }
+  let decoded = @filesystem.decode_text(chunk)
+  assert_eq(decoded.text, "456")
+  let tail = @filesystem.read_file_chunk_sync(root, "big.txt", 8L, 10) catch {
+    _ => fail("cannot read tail")
+  }
+  assert_eq(@filesystem.decode_text(tail).text, "89")
+}

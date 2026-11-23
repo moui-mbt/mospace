@@ -9,9 +9,19 @@ pub fn program(
   initial_root : String,
   environment : @services.AppEnvironment,
   primary_modifier~ : PrimaryModifier = Control,
+  persist_layout~ : Bool = true,
+  window_id~ : Int32 = 0,
+  on_close~ : ((Int32) -> Unit)? = None,
+  window_focus_probe~ : (() -> Int32)? = None,
+  window_focus_handler~ : ((Int32) -> Unit)? = None,
 ) -> @runtime.AppRuntime {
   let services = environment.services()
-  let model = AppModel::new(initial_root, queue)
+  let model = AppModel::new(initial_root, queue, persist_layout~)
+  model.window_focus_probe = window_focus_probe
+  model.window_focus_handler = window_focus_handler
+  // Language switches rebuild the native menu bar; it must use the same
+  // accelerator the runtime table reserved (Meta on macOS, Control elsewhere).
+  model.primary_modifier = primary_modifier
   let program : @moui.Program[AppModel, Msg] = @moui.Program::new_with_environment(
     init=() => {
       (
@@ -20,6 +30,7 @@ pub fn program(
           list_dir_effect(model, ""),
           load_workspace_config_effect(model),
           app_settings_read_effect(services),
+          system_theme_effect(services),
           workspace_settings_effects(model, services),
         ]),
       )
@@ -28,6 +39,64 @@ pub fn program(
     view=(current, environment) => {
       let size = environment.viewport_size()
       root(current, size.width, size.height)
+    },
+    // Three transient timers share the host clock: a fast one while a status
+    // toast is visible, a slow appearance probe only while the theme follows
+    // the system, and a frame-rate loader only while a document is reading in
+    // chunks. None runs when it has nothing to do, so an idle window is not
+    // woken every frame.
+    subscriptions=current => {
+      let subscriptions : Array[@moui.Subscription[Msg]] = []
+      match environment.timer() {
+        Some(timer) => {
+          if current.status_toast_active {
+            subscriptions.push(
+              timer.subscription(
+                interval_ms=100.0,
+                map=_frame => NoticeTick,
+                key="app:status-toast",
+                label="Status toast expiry",
+              ),
+            )
+          }
+          if current.settings.theme.mode is @domain.SystemMode {
+            subscriptions.push(
+              timer.subscription(
+                interval_ms=500.0,
+                map=_frame => SystemThemePoll,
+                key="app:system-theme",
+                label="System appearance",
+              ),
+            )
+          }
+          if current.file_loads.length() > 0 {
+            subscriptions.push(
+              timer.subscription(
+                interval_ms=20.0,
+                map=_frame => FileLoadTick,
+                key="app:file-load",
+                label="Document loading",
+              ),
+            )
+          }
+          if current.window_focus_probe is Some(_) {
+            subscriptions.push(
+              timer.subscription(
+                interval_ms=200.0,
+                map=_frame => WindowFocusTick,
+                key="app:window-focus",
+                label="Window focus",
+              ),
+            )
+          }
+        }
+        None => ()
+      }
+      match subscriptions.length() {
+        0 => @moui.Subscription::none()
+        1 => subscriptions[0]
+        _ => @moui.Subscription::batch(subscriptions)
+      }
     },
   ).with_commands(commands=current => {
     app_program_commands(current, primary_modifier~)
@@ -49,6 +118,11 @@ pub fn program(
       @core.Pointer(pointer) =>
         if pointer.phase is @core.PointerPhase::Down {
           model.context_target = ContextTarget::ContextNone
+        }
+      @core.CloseRequested =>
+        match on_close {
+          Some(handler) => handler(window_id)
+          None => ()
         }
       _ => ()
     }

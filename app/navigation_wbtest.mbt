@@ -61,6 +61,7 @@ test "loading an open dirty document keeps the local draft" {
     revision: @domain.content_revision("# 磁盘"),
     size: 3L,
     had_lone_cr: false,
+    truncated: false,
   }
   let (next, _) = update(model, FileLoaded("notes/a.md", Ok(loaded)), services)
   assert_eq(next.store.get("notes/a.md").unwrap().draft, "# 本地草稿")

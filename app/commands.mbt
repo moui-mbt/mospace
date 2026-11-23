@@ -72,11 +72,111 @@ pub fn ShortcutSpec::display(self : ShortcutSpec) -> String {
 /// One discoverable action. The catalog feeds both the command palette and the
 /// global shortcut table, so labels, keys and behavior cannot drift apart.
 pub(all) struct AppCommand {
+  /// Stable identity. Internal keys and tests use the canonical Chinese
+  /// `label`, which never changes with the interface language.
   id : String
+  /// Canonical label shared by the runtime shortcut table and the installed
+  /// native menu. Changing it at runtime would break menu dispatch, which
+  /// compares the whole ActionCommand, so localized text is a separate view.
   label : String
   group : String
   shortcut : ShortcutSpec?
   message : Msg
+}
+
+///|
+fn command_english_label(command : AppCommand) -> String {
+  match command.id {
+    "quick-open" => "Quick Open"
+    "command-palette" => "Command Palette"
+    "search-workspace" => "Search Workspace"
+    "back" => "Back"
+    "forward" => "Forward"
+    "next-tab" => "Next Tab"
+    "previous-tab" => "Previous Tab"
+    "toggle-terminal" => "Terminal Panel"
+    "new-terminal" => "New Terminal Pane"
+    "copy-terminal-selection" => "Copy Terminal Selection"
+    "toggle-remote" => "Remote Folder"
+    "open-settings" => "Settings"
+    "save" => "Save Current File"
+    "new-note" => "New Note"
+    "new-window" => "New Window"
+    "close-window" => "Close Window"
+    "import-file" => "Import Files…"
+    "open-folder" => "Open Workspace Folder"
+    "close-tab" => "Close Current Tab"
+    "reopen-tab" => "Reopen Closed Tab"
+    "refresh" => "Refresh Workspace"
+    "toggle-sidebar" => "Show / Hide File Sidebar"
+    "toggle-inspector" => "Show / Hide Inspector"
+    "toggle-source" => "Toggle Source / Preview"
+    "reading-mode" => "Toggle Reading Mode"
+    "code-edit" => "Toggle Code Edit / Preview"
+    "focus-mode" => "Focus Mode"
+    "split" => "Split Current Pane Right"
+    "split-left" => "Split Current Pane Left"
+    "split-down" => "Split Current Pane Down"
+    "split-up" => "Split Current Pane Up"
+    "layout-presets" => "Layout Presets…"
+    "pane-focus-next" => "Focus Next Pane"
+    "pane-focus-prev" => "Focus Previous Pane"
+    "maximize-pane" => "Maximize Pane"
+    "pane-close" => "Close Current Pane"
+    "split-close" => "Close Current Split (Merge Tabs)"
+    "inspector-outline" => "Show Outline"
+    "inspector-links" => "Show Links & Tags"
+    "inspector-trash" => "Show Trash"
+    "sidebar-files" => "Browse Files"
+    "sidebar-tags" => "Browse Tags"
+    "file-view-toggle" =>
+      if command.label == "切换文件列表视图" {
+        "Switch File View to List"
+      } else {
+        "Switch File View to Grid"
+      }
+    "copy-wikilink" => "Copy Current Note Link"
+    "copy-code-selection" => "Copy Selected Code Lines"
+    "undo" => "Undo Note Edit"
+    "redo" => "Redo Note Edit"
+    _ => command.label
+  }
+}
+
+///|
+fn command_english_group(group : String) -> String {
+  match group {
+    "导航" => "Navigation"
+    "文件" => "File"
+    "视图" => "View"
+    "编辑" => "Edit"
+    "标签" => "Tab"
+    "工作空间" => "Workspace"
+    "其它" => "Other"
+    _ => group
+  }
+}
+
+///|
+pub fn command_display_label(
+  command : AppCommand,
+  language : @domain.Language,
+) -> String {
+  match language {
+    @domain.Zh => command.label
+    @domain.En => command_english_label(command)
+  }
+}
+
+///|
+pub fn command_display_group(
+  command : AppCommand,
+  language : @domain.Language,
+) -> String {
+  match language {
+    @domain.Zh => command.group
+    @domain.En => command_english_group(command.group)
+  }
 }
 
 ///|
@@ -183,6 +283,13 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: NewNoteRequested,
     },
     {
+      id: "new-window",
+      label: "新建窗口",
+      group: "文件",
+      shortcut: Some(primary_shortcut("n", shift=true)),
+      message: NewWindowRequested,
+    },
+    {
       id: "import-file",
       label: "导入文件…",
       group: "文件",
@@ -202,6 +309,13 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       group: "文件",
       shortcut: Some(primary_shortcut("w")),
       message: CloseTabRequested(model.active_path()),
+    },
+    {
+      id: "close-window",
+      label: "关闭窗口",
+      group: "文件",
+      shortcut: Some(primary_shortcut("w", shift=true)),
+      message: CloseWindowRequested,
     },
     {
       id: "reopen-tab",
@@ -458,8 +572,21 @@ priv struct ScoredCommand {
 }
 
 ///|
-/// Fuzzy-filter the command catalog by label and group. Empty queries keep the
-/// catalog order; non-empty queries rank label matches above group matches.
+fn higher_fuzzy_score(left : Int32?, right : Int32?) -> Int32? {
+  match (left, right) {
+    (Some(a), Some(b)) => Some(a.max(b))
+    (Some(a), None) => Some(a)
+    (None, Some(b)) => Some(b)
+    (None, None) => None
+  }
+}
+
+///|
+/// Fuzzy-filter the command catalog by label and group. Both the canonical
+/// Chinese and the English display text are searched, so an English query
+/// still finds commands while the interface is Chinese (and vice versa). Empty
+/// queries keep the catalog order; non-empty queries rank label matches above
+/// group matches.
 pub fn filter_app_commands(
   commands : Array[AppCommand],
   query : String,
@@ -470,8 +597,14 @@ pub fn filter_app_commands(
   }
   let scored : Array[ScoredCommand] = []
   for command in commands {
-    let label_score = fuzzy_command_score(trimmed, command.label)
-    let group_score = fuzzy_command_score(trimmed, command.group)
+    let label_score = higher_fuzzy_score(
+      fuzzy_command_score(trimmed, command.label),
+      fuzzy_command_score(trimmed, command_english_label(command)),
+    )
+    let group_score = higher_fuzzy_score(
+      fuzzy_command_score(trimmed, command.group),
+      fuzzy_command_score(trimmed, command_english_group(command.group)),
+    )
     match (label_score, group_score) {
       (Some(label), Some(group)) =>
         scored.push({ score: label * 2 + group, command, })
@@ -511,9 +644,18 @@ fn app_program_command(
   control~ : Bool,
   shift~ : Bool,
   alt~ : Bool,
+  language~ : @domain.Language,
 ) -> @moui.ProgramCommand[Msg] {
   @moui.ProgramCommand::new(
-    command=app_action_command(command, key, meta~, control~, shift~, alt~),
+    command=app_action_command(
+      command,
+      key,
+      meta~,
+      control~,
+      shift~,
+      alt~,
+      language~,
+    ),
     message=command.message,
   )
 }
@@ -529,17 +671,22 @@ fn app_action_command(
   control~ : Bool,
   shift~ : Bool,
   alt~ : Bool,
+  language~ : @domain.Language,
 ) -> @views.ActionCommand {
+  // Native menus are installed in the interface language, and a menu click
+  // dispatches by whole-struct equality. The runtime table therefore has to
+  // use the same localized label and group, while `AppCommand.label` stays
+  // canonical for stable keyboard routing and tests.
   @views.ActionCommand::new(
     intent=@views.CommandIntent::Activate,
-    label=command.label,
+    label=command_display_label(command, language),
     shortcut=Some(
       @views.KeyboardShortcut::new(
         key~,
         modifiers=@views.KeyModifiers::new(shift~, control~, alt~, meta~),
       ),
     ),
-    group=command.group,
+    group=command_display_group(command, language),
     context_menu=false,
   )
 }
@@ -573,13 +720,14 @@ fn push_shortcut_commands(
   key : String,
   shortcut : ShortcutSpec,
   primary_modifier~ : PrimaryModifier = Control,
+  language~ : @domain.Language,
 ) -> Unit {
   let (meta, control, shift, alt) = shortcut_accelerator(
     shortcut,
     primary_modifier~,
   )
   commands.push(
-    app_program_command(command, key, meta~, control~, shift~, alt~),
+    app_program_command(command, key, meta~, control~, shift~, alt~, language~),
   )
 }
 
@@ -624,6 +772,7 @@ pub fn app_program_commands(
           shortcut.key,
           shortcut,
           primary_modifier~,
+          language=model.settings.language,
         )
         if shortcut.shift {
           match shifted_key_variant(shortcut.key) {
@@ -634,6 +783,7 @@ pub fn app_program_commands(
                 upper,
                 shortcut,
                 primary_modifier~,
+                language=model.settings.language,
               )
             None => ()
           }
@@ -650,13 +800,21 @@ pub fn app_program_commands(
     terminal_focused_pane(model) >= 0 {
     commands.push(
       @moui.ProgramCommand::new(
-        command=native_edit_action(@views.CommandIntent::Copy, "复制", "c"),
+        command=native_edit_action(
+          @views.CommandIntent::Copy,
+          trm(model, "复制", "Copy"),
+          "c",
+        ),
         message=TerminalCopyFocused,
       ),
     )
     commands.push(
       @moui.ProgramCommand::new(
-        command=native_edit_action(@views.CommandIntent::Paste, "粘贴", "v"),
+        command=native_edit_action(
+          @views.CommandIntent::Paste,
+          trm(model, "粘贴", "Paste"),
+          "v",
+        ),
         message=TerminalPasteRequested(-1),
       ),
     )
@@ -737,37 +895,41 @@ fn context_menu_commands(model : AppModel) -> Array[@moui.ProgramCommand[Msg]] {
         }
       }
       commands.push(
-        context_command("关闭标签", "标签", CloseTabRequested(path)),
+        context_command(
+          trm(model, "关闭标签", "Close Tab"),
+          trm(model, "标签", "Tab"),
+          CloseTabRequested(path),
+        ),
       )
       commands.push(
         context_command(
-          "关闭其他标签",
-          "标签",
+          trm(model, "关闭其他标签", "Close Other Tabs"),
+          trm(model, "标签", "Tab"),
           CloseOtherTabsRequested(path),
         ),
       )
       commands.push(
         context_command(
-          "重新打开关闭的标签",
-          "标签",
+          trm(model, "重新打开关闭的标签", "Reopen Closed Tab"),
+          trm(model, "标签", "Tab"),
           UndoCloseTabRequested,
         ),
       )
       commands.push(
         context_command(
           if pinned {
-            "取消固定标签"
+            trm(model, "取消固定标签", "Unpin Tab")
           } else {
-            "固定标签"
+            trm(model, "固定标签", "Pin Tab")
           },
-          "标签",
+          trm(model, "标签", "Tab"),
           ToggleTabPinnedRequested(path),
         ),
       )
       commands.push(
         context_command(
-          "复制文件路径",
-          "标签",
+          trm(model, "复制文件路径", "Copy File Path"),
+          trm(model, "标签", "Tab"),
           ClipboardWriteRequested(path),
         ),
       )
@@ -776,11 +938,11 @@ fn context_menu_commands(model : AppModel) -> Array[@moui.ProgramCommand[Msg]] {
       commands.push(
         context_command(
           if is_dir {
-            "展开 / 收起目录"
+            trm(model, "展开 / 收起目录", "Expand / Collapse Folder")
           } else {
-            "打开文件"
+            trm(model, "打开文件", "Open File")
           },
-          "文件",
+          trm(model, "文件", "File"),
           if is_dir {
             ToggleDir(path)
           } else {
@@ -790,14 +952,18 @@ fn context_menu_commands(model : AppModel) -> Array[@moui.ProgramCommand[Msg]] {
       )
       commands.push(
         context_command(
-          "复制文件路径",
-          "文件",
+          trm(model, "复制文件路径", "Copy File Path"),
+          trm(model, "文件", "File"),
           ClipboardWriteRequested(path),
         ),
       )
       if !is_dir {
         commands.push(
-          context_command("移到回收站", "文件", TrashPathRequested(path)),
+          context_command(
+            trm(model, "移到回收站", "Move to Trash"),
+            trm(model, "文件", "File"),
+            TrashPathRequested(path),
+          ),
         )
       }
     }
@@ -805,16 +971,32 @@ fn context_menu_commands(model : AppModel) -> Array[@moui.ProgramCommand[Msg]] {
       let path = model.active_path()
       if path != "" {
         commands.push(
-          context_command("保存当前文件", "编辑", SaveRequested(path)),
+          context_command(
+            trm(model, "保存当前文件", "Save Current File"),
+            trm(model, "编辑", "Edit"),
+            SaveRequested(path),
+          ),
         )
       }
-      commands.push(context_command("撤销", "编辑", UndoRequested))
-      commands.push(context_command("重做", "编辑", RedoRequested))
+      commands.push(
+        context_command(
+          trm(model, "撤销", "Undo"),
+          trm(model, "编辑", "Edit"),
+          UndoRequested,
+        ),
+      )
+      commands.push(
+        context_command(
+          trm(model, "重做", "Redo"),
+          trm(model, "编辑", "Edit"),
+          RedoRequested,
+        ),
+      )
       if model.note_source_mode {
         commands.push(
           context_command(
-            "复制选中代码",
-            "编辑",
+            trm(model, "复制选中代码", "Copy Selected Code"),
+            trm(model, "编辑", "Edit"),
             CodeCopySelectionRequested,
           ),
         )
@@ -822,31 +1004,53 @@ fn context_menu_commands(model : AppModel) -> Array[@moui.ProgramCommand[Msg]] {
     }
     ContextTerminal(pane_id) => {
       commands.push(
-        context_command("复制选中内容", "终端", TerminalCopy(pane_id)),
+        context_command(
+          trm(model, "复制选中内容", "Copy Selection"),
+          trm(model, "终端", "Terminal"),
+          TerminalCopy(pane_id),
+        ),
       )
       commands.push(
         context_command(
-          "粘贴剪贴板",
-          "终端",
+          trm(model, "粘贴剪贴板", "Paste Clipboard"),
+          trm(model, "终端", "Terminal"),
           TerminalPasteRequested(pane_id),
         ),
       )
-      commands.push(context_command("清屏", "终端", TerminalClear(pane_id)))
       commands.push(
-        context_command("中断命令", "终端", TerminalInterrupt(pane_id)),
+        context_command(
+          trm(model, "清屏", "Clear Terminal"),
+          trm(model, "终端", "Terminal"),
+          TerminalClear(pane_id),
+        ),
       )
       commands.push(
         context_command(
-          "结束会话",
-          "终端",
+          trm(model, "中断命令", "Interrupt Command"),
+          trm(model, "终端", "Terminal"),
+          TerminalInterrupt(pane_id),
+        ),
+      )
+      commands.push(
+        context_command(
+          trm(model, "结束会话", "End Session"),
+          trm(model, "终端", "Terminal"),
           TerminalStopRequested(pane_id),
         ),
       )
       commands.push(
-        context_command("新建终端分区", "终端", NewTerminalRequested),
+        context_command(
+          trm(model, "新建终端分区", "New Terminal Pane"),
+          trm(model, "终端", "Terminal"),
+          NewTerminalRequested,
+        ),
       )
       commands.push(
-        context_command("关闭分区", "终端", ClosePaneById(pane_id)),
+        context_command(
+          trm(model, "关闭分区", "Close Pane"),
+          trm(model, "终端", "Terminal"),
+          ClosePaneById(pane_id),
+        ),
       )
     }
   }

@@ -5,6 +5,14 @@ fn test_model() -> @app.AppModel {
 }
 
 ///|
+fn remote_listing(
+  path : String,
+  entries : Array[@remote.Entry],
+) -> @remote.Listing {
+  { path, parent: @remote.parent_path(path), entries, }
+}
+
+///|
 test "selecting a file sets the rename source" {
   let model = test_model()
   let services = @services.AppServices::unavailable()
@@ -205,6 +213,7 @@ test "file load, draft and save messages update the workbench" {
     revision: @domain.content_revision("# A"),
     size: 3L,
     had_lone_cr: false,
+    truncated: false,
   }
   let (opened, _) = @app.update(
     model,
@@ -388,14 +397,13 @@ test "link target click opens notes at headings and reports missing targets" {
   )
   let group = opened.layout.groups[opened.layout.active_group]
   assert_eq(group.tabs[group.active].path, "notes/设计.md")
-  match opened.pending_location {
-    Some(location) => {
-      assert_eq(location.path, "notes/设计.md")
-      let record = opened.index.get("notes/设计.md").unwrap()
-      assert_eq(location.offset, record.headings[1].from)
-    }
-    None => fail("heading link should remember the target offset")
-  }
+  // A small note finishes its guarded read inline, so the pending target is
+  // applied before update returns instead of waiting for a later FileLoaded.
+  assert_true(opened.pending_location is None)
+  let record = opened.index.get("notes/设计.md").unwrap()
+  let heading = record.headings[1].from
+  assert_eq(opened.note_sel_start, heading)
+  assert_eq(opened.note_sel_end, heading)
   let active_before = group.active
   let (missing, _) = @app.update(
     opened,
@@ -417,10 +425,9 @@ test "link target click opens notes at headings and reports missing targets" {
   )
   let wiki_group = wiki_opened.layout.groups[wiki_opened.layout.active_group]
   assert_eq(wiki_group.tabs[wiki_group.active].path, "notes/设计.md")
-  match wiki_opened.pending_location {
-    Some(location) => assert_eq(location.path, "notes/设计.md")
-    None => fail("wiki scheme link should resolve to a location")
-  }
+  // The target document is already open, so the wiki link jumps in place.
+  assert_true(wiki_opened.pending_location is None)
+  assert_eq(wiki_opened.note_sel_start, heading)
 }
 
 ///|
@@ -651,4 +658,359 @@ test "code find steps through matches and wraps both ways" {
   let (back, _) = @app.update(wrapped, CodeFindPrev, services)
   assert_eq(back.code_find_index, 2)
   assert_eq(back.code_sel_start, 4)
+}
+
+///|
+test "remote save marks the draft saved and keeps the exact remote path" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  let store_path = @app.remote_store_path("me@host", "srv/app.mbt")
+  let text = "fn main { }\n"
+  ignore(
+    model.store.open(
+      store_path,
+      text,
+      @domain.content_revision(text),
+      @workbench.CodeView,
+    ),
+  )
+  model.remote_docs.push(store_path)
+  model.remote_doc_paths[store_path] = "srv/app.mbt"
+  model.remote_doc_hosts[store_path] = "me@host"
+  let (edited, _) = @app.update(
+    model,
+    DraftChanged(store_path, "fn main { 1 }\n"),
+    services,
+  )
+  assert_true(edited.store.get(store_path).unwrap().is_dirty())
+  let (saved, _) = @app.update(
+    edited,
+    RemoteSaved(store_path, Ok(())),
+    services,
+  )
+  assert_false(saved.store.get(store_path).unwrap().is_dirty())
+  assert_true(saved.status.contains("me@host:srv/app.mbt"))
+  // A failed write leaves the draft dirty so the next ⌘S retries it.
+  ignore(
+    @app.update(saved, DraftChanged(store_path, "fn main { 2 }\n"), services),
+  )
+  assert_true(saved.store.get(store_path).unwrap().is_dirty())
+  let (failed, _) = @app.update(
+    saved,
+    RemoteSaved(store_path, Err("connection lost")),
+    services,
+  )
+  assert_true(failed.store.get(store_path).unwrap().is_dirty())
+  assert_true(failed.status.contains("远端保存失败"))
+}
+
+///|
+test "remote connect trims and remembers the last host without losing the path" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  model.remote_host = "  me@buildbox  "
+  model.remote_root_host = "me@buildbox"
+  model.remote_path = "srv/app"
+  let (connected, _) = @app.update(model, RemoteConnectRequested, services)
+  assert_eq(connected.remote_host, "me@buildbox")
+  assert_eq(connected.remote_path, "srv/app")
+  assert_true(connected.remote_loading)
+  assert_true(connected.remote_loading_dirs.get("srv/app").unwrap_or(false))
+  assert_eq(connected.settings.remote.host, "me@buildbox")
+}
+
+///|
+test "the stored remote host seeds the panel at startup" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  let settings : @domain.AppSettings = {
+    ..@domain.AppSettings::default(),
+    remote: { ..@domain.RemotePrefs::default(), host: "me@buildbox", },
+  }
+  let (restored, _) = @app.update(
+    model,
+    AppSettingsLoaded(Some(@domain.app_settings_to_json_string(settings))),
+    services,
+  )
+  assert_eq(restored.remote_host, "me@buildbox")
+}
+
+///|
+test "remote save reports a conflict and the next save forces the overwrite" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  let store_path = @app.remote_store_path("me@host", "srv/app.mbt")
+  let text = "v1\n"
+  ignore(
+    model.store.open(
+      store_path,
+      text,
+      @domain.content_revision(text),
+      @workbench.CodeView,
+    ),
+  )
+  model.remote_docs.push(store_path)
+  model.remote_doc_paths[store_path] = "srv/app.mbt"
+  model.remote_doc_hosts[store_path] = "me@host"
+  ignore(@app.update(model, DraftChanged(store_path, "v2\n"), services))
+  let (conflicted, _) = @app.update(
+    model,
+    RemoteSaveConflict(store_path),
+    services,
+  )
+  assert_eq(conflicted.remote_conflict, store_path)
+  assert_true(conflicted.status.contains("已在外部修改"))
+  // ⌘S after the warning consumes it: this save is the deliberate overwrite.
+  let (forced, _) = @app.update(conflicted, SaveRequested(store_path), services)
+  assert_eq(forced.remote_conflict, "")
+  assert_eq(forced.store.get(store_path).unwrap().draft, "v2\n")
+  // A failed forced write keeps the draft dirty for a retry.
+  let (failed, _) = @app.update(
+    forced,
+    RemoteSaved(store_path, Err("ssh lost")),
+    services,
+  )
+  assert_true(failed.store.get(store_path).unwrap().is_dirty())
+  assert_true(failed.status.contains("远端保存失败"))
+}
+
+///|
+test "remote tree expands nested folders and keeps expansion across refresh" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  model.remote_host = "me@host"
+  model.remote_root_host = "me@host"
+  let root = remote_listing(".", [
+    @remote.Entry::new(name="notes", path="./notes", is_dir=true),
+    @remote.Entry::new(name="scratch", path="./scratch", is_dir=true),
+    @remote.Entry::new(name="README.md", path="./README.md", is_dir=false),
+  ])
+  let (loaded, _) = @app.update(model, RemoteListed(".", Ok(root)), services)
+  // Folders sort before files so the tree starts with navigable branches.
+  assert_eq(loaded.remote_children.get(".").unwrap()[0].name, "notes")
+  assert_eq(loaded.remote_children.get(".").unwrap()[2].name, "README.md")
+  assert_true(loaded.remote_children.get("./notes") is None)
+  let (opened, _) = @app.update(loaded, RemoteToggleDir("./notes"), services)
+  assert_true(opened.remote_expanded.get("./notes").unwrap_or(false))
+  assert_eq(opened.remote_path, "./notes")
+  assert_true(opened.remote_loading)
+  let notes = remote_listing("./notes", [
+    @remote.Entry::new(name="daily", path="./notes/daily", is_dir=true),
+    @remote.Entry::new(name="todo.md", path="./notes/todo.md", is_dir=false),
+  ])
+  let (nested, _) = @app.update(
+    opened,
+    RemoteListed("./notes", Ok(notes)),
+    services,
+  )
+  assert_false(nested.remote_loading)
+  let (deeper, _) = @app.update(
+    nested,
+    RemoteToggleDir("./notes/daily"),
+    services,
+  )
+  assert_true(deeper.remote_expanded.get("./notes/daily").unwrap_or(false))
+  assert_eq(deeper.remote_path, "./notes/daily")
+  let daily = remote_listing("./notes/daily", [
+    @remote.Entry::new(
+      name="2026-11-22.md",
+      path="./notes/daily/2026-11-22.md",
+      is_dir=false,
+    ),
+  ])
+  let (daily_loaded, _) = @app.update(
+    deeper,
+    RemoteListed("./notes/daily", Ok(daily)),
+    services,
+  )
+  // Refresh walks the root, both expanded folders and the focused folder, so
+  // a slow branch never blocks the rest of the tree.
+  let (refreshed, _) = @app.update(
+    daily_loaded,
+    RemoteConnectRequested,
+    services,
+  )
+  assert_true(refreshed.remote_expanded.get("./notes").unwrap_or(false))
+  assert_true(refreshed.remote_expanded.get("./notes/daily").unwrap_or(false))
+  assert_eq(refreshed.remote_path, "./notes/daily")
+  assert_true(refreshed.remote_loading_dirs.get(".").unwrap_or(false))
+  assert_true(refreshed.remote_loading_dirs.get("./notes").unwrap_or(false))
+  assert_true(
+    refreshed.remote_loading_dirs.get("./notes/daily").unwrap_or(false),
+  )
+  let (root_done, _) = @app.update(
+    refreshed,
+    RemoteListed(".", Ok(root)),
+    services,
+  )
+  let (notes_done, _) = @app.update(
+    root_done,
+    RemoteListed("./notes", Ok(notes)),
+    services,
+  )
+  let (all_done, _) = @app.update(
+    notes_done,
+    RemoteListed("./notes/daily", Ok(daily)),
+    services,
+  )
+  assert_false(all_done.remote_loading)
+  // Collapsing a branch moves the breadcrumb to its parent while the cached
+  // child listing remains for an instant re-expansion.
+  let (collapsed, _) = @app.update(
+    all_done,
+    RemoteToggleDir("./notes"),
+    services,
+  )
+  assert_false(collapsed.remote_expanded.get("./notes").unwrap_or(false))
+  assert_eq(collapsed.remote_path, ".")
+  assert_true(collapsed.remote_children.get("./notes") is Some(_))
+  assert_true(collapsed.remote_children.get("./notes/daily") is Some(_))
+  let (reopened, _) = @app.update(
+    collapsed,
+    RemoteToggleDir("./notes"),
+    services,
+  )
+  assert_true(reopened.remote_expanded.get("./notes").unwrap_or(false))
+  assert_true(reopened.remote_expanded.get("./notes/daily").unwrap_or(false))
+  assert_false(reopened.remote_loading)
+  // Collapse all keeps the cache but hides every branch.
+  let (flat, _) = @app.update(reopened, RemoteCollapseAll, services)
+  assert_eq(flat.remote_expanded.length(), 0)
+  assert_eq(flat.remote_path, ".")
+  assert_true(flat.remote_children.get("./notes") is Some(_))
+}
+
+///|
+test "a failed remote subdirectory collapses and reports the error" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  model.remote_host = "me@host"
+  model.remote_root_host = "me@host"
+  let root = remote_listing(".", [
+    @remote.Entry::new(name="notes", path="./notes", is_dir=true),
+  ])
+  let (loaded, _) = @app.update(model, RemoteListed(".", Ok(root)), services)
+  let (opened, _) = @app.update(loaded, RemoteToggleDir("./notes"), services)
+  let (failed, _) = @app.update(
+    opened,
+    RemoteListed("./notes", Err("permission denied")),
+    services,
+  )
+  assert_false(failed.remote_expanded.get("./notes").unwrap_or(false))
+  assert_eq(failed.remote_path, ".")
+  assert_true(failed.remote_error.contains("permission denied"))
+  assert_false(failed.remote_loading)
+}
+
+///|
+test "connecting to a different host discards the old remote tree" {
+  let model = test_model()
+  let services = @services.AppServices::unavailable()
+  model.remote_host = "me@host"
+  model.remote_root_host = "me@host"
+  let root = remote_listing(".", [
+    @remote.Entry::new(name="notes", path="./notes", is_dir=true),
+  ])
+  let (loaded, _) = @app.update(model, RemoteListed(".", Ok(root)), services)
+  let (opened, _) = @app.update(loaded, RemoteToggleDir("./notes"), services)
+  assert_true(opened.remote_expanded.get("./notes").unwrap_or(false))
+  opened.remote_host = "  other@host  "
+  let (switched, _) = @app.update(opened, RemoteConnectRequested, services)
+  assert_eq(switched.remote_host, "other@host")
+  assert_eq(switched.remote_root_host, "other@host")
+  assert_eq(switched.remote_children.length(), 0)
+  assert_eq(switched.remote_expanded.length(), 0)
+  assert_eq(switched.remote_path, ".")
+}
+
+///|
+test "oversized files open as a read-only preview and progress by tick" {
+  let root = "/tmp/mospace-large-file-" + @env.now().to_string()
+  @filesystem.create_directory_sync(root, "") catch {
+    _ => fail("cannot create test workspace")
+  }
+  let text = "0123456789abcdef\n".repeat(640)
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "big.txt",
+      text,
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed large file")
+    },
+  )
+  let queue : @aqueue.Queue[@app.Job] = @aqueue.Queue::Queue(kind=Unbounded)
+  let model = @app.AppModel::new(root, queue)
+  model.workspace_config = { ..model.workspace_config, max_text_bytes: 1_024L, }
+  let services = @services.AppServices::unavailable()
+  let (loading, _) = @app.update(model, SelectFile("big.txt"), services)
+  assert_false(loading.store.is_open("big.txt"))
+  assert_eq(loading.file_loads.length(), 1)
+  let (loaded, goal, full_size, preview) = loading
+    .file_load_state("big.txt")
+    .unwrap()
+  assert_eq(loaded, 0L)
+  assert_eq(goal, 10_880L)
+  assert_eq(full_size, 10_880L)
+  assert_true(preview)
+  // The preview is prepared over frames; each tick advances the same load.
+  let mut current = loading
+  let mut ticks = 0
+  while current.file_loads.length() > 0 && ticks < 20 {
+    let (next, _) = @app.update(current, FileLoadTick, services)
+    current = next
+    ticks = ticks + 1
+  }
+  assert_eq(ticks, 1)
+  let doc = current.store.get("big.txt").unwrap()
+  assert_true(doc.read_only)
+  assert_true(doc.view is @workbench.CodeView)
+  assert_eq(doc.saved, text)
+  assert_true(current.status.contains("只读预览"))
+  // A read-only preview cannot be edited or saved over its truncated source.
+  let (after_draft, _) = @app.update(
+    current,
+    DraftChanged("big.txt", "short"),
+    services,
+  )
+  assert_eq(after_draft.store.get("big.txt").unwrap().draft, text)
+  assert_true(after_draft.status.contains("只读"))
+  let (after_save, _) = @app.update(
+    after_draft,
+    SaveRequested("big.txt"),
+    services,
+  )
+  assert_true(after_save.status.contains("只读"))
+}
+
+///|
+test "ordinary small files still open immediately without a loader" {
+  let root = "/tmp/mospace-small-file-" + @env.now().to_string()
+  @filesystem.create_directory_sync(root, "") catch {
+    _ => fail("cannot create test workspace")
+  }
+  ignore(
+    @filesystem.write_text_sync(
+      root,
+      "small.md",
+      "# 小文件\n",
+      @filesystem.Utf8,
+      @filesystem.Lf,
+      @domain.Revision::zero(),
+    ) catch {
+      _ => fail("cannot seed small file")
+    },
+  )
+  let queue : @aqueue.Queue[@app.Job] = @aqueue.Queue::Queue(kind=Unbounded)
+  let model = @app.AppModel::new(root, queue)
+  let services = @services.AppServices::unavailable()
+  let (opened, _) = @app.update(model, SelectFile("small.md"), services)
+  assert_eq(opened.file_loads.length(), 0)
+  let doc = opened.store.get("small.md").unwrap()
+  assert_false(doc.read_only)
+  assert_true(doc.view is @workbench.NoteEdit)
+  assert_eq(doc.draft, "# 小文件\n")
 }

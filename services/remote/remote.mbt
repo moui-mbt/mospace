@@ -114,7 +114,7 @@ pub fn parent_path(path : String) -> String {
   for index in 0..<(parts.length() - 1) {
     kept.push(parts[index])
   }
-  let builder = StringBuilder::StringBuilder(size_hint=32)
+  let builder = StringBuilder::StringBuilder(capacity=32)
   if absolute {
     builder.write_char('/')
   }
@@ -141,7 +141,7 @@ fn parse_listing(path : String, stdout : String) -> Array[Entry] {
   let entries : Array[Entry] = []
   for line in stdout.split("\n") {
     let name = line.trim_end(chars="\r").to_owned()
-    if name == "" || name == "." || name == ".." {
+    if name == "" {
       continue
     }
     let is_dir = name.has_suffix("/")
@@ -150,7 +150,9 @@ fn parse_listing(path : String, stdout : String) -> Array[Entry] {
     } else {
       name
     }
-    if trimmed == "" {
+    // `ls -ap` prints the self and parent entries as "./" and "../"; drop them
+    // after stripping the slash, not before, or the tree shows phantom folders.
+    if trimmed == "" || trimmed == "." || trimmed == ".." {
       continue
     }
     entries.push(
@@ -220,20 +222,70 @@ pub async fn list_dir(
   path~ : String,
 ) -> Listing raise RemoteError {
   let quoted = shell_quote(if path == "" { "." } else { path })
-  let stdout = run_remote(target, "ls -1ap -- " + quoted) catch {
-    error => raise error
-  }
+  let stdout = run_remote(target, "ls -1ap -- " + quoted)
   let entries = parse_listing(path, stdout)
   { path, parent: parent_path(path), entries, }
 }
 
 ///|
-/// Read one remote text file for the browser's read-only preview.
+/// Read one remote text file for the editor.
 pub async fn read_file(
   target~ : Target,
   path~ : String,
 ) -> String raise RemoteError {
-  run_remote(target, "cat -- " + shell_quote(path)) catch {
-    error => raise error
+  run_remote(target, "cat -- " + shell_quote(path))
+}
+
+///|
+/// Run one remote command with a text stdin. `ssh` feeds it to the remote
+/// shell, which is how a save avoids embedding the file body in a command
+/// line and hitting the host's argv limit.
+async fn run_remote_stdin(
+  target : Target,
+  command : String,
+  text : String,
+  max_output_bytes~ : Int32 = 2_097_152,
+) -> String raise RemoteError {
+  guard target.is_configured() else { raise NotConfigured }
+  let argv = ssh_argv(target, command)
+  let output = @shell.Cmd(
+    argv[0],
+    argv[1:].to_owned(),
+    stdin=@shell.Stdin::Text(text),
+  ).output(timeout_ms=target.timeout_seconds.max(1) * 1_000, max_output_bytes~) catch {
+    error => raise SshFailed("ssh 会话失败：" + error.to_string())
   }
+  if output.exit_code() != 0 {
+    let detail = output.stderr().trim().to_owned()
+    raise SshFailed(
+      if detail == "" {
+        "退出码 " + output.exit_code().to_string()
+      } else {
+        detail
+      },
+    )
+  }
+  output.stdout()
+}
+
+///|
+/// The remote shell command for one atomic write. The body arrives on stdin;
+/// the temporary file sits beside the target, so `mv` is a same-filesystem
+/// rename and the target never holds a partial file.
+fn write_command(path : String) -> String {
+  let script = "tmp=$1.mosp-$$; trap 'rm -f \"$tmp\"' EXIT; cp -p \"$1\" \"$tmp\" 2>/dev/null || : > \"$tmp\"; cat > \"$tmp\" && mv \"$tmp\" \"$1\""
+  "sh -c " + shell_quote(script) + " sh " + shell_quote(path)
+}
+
+///|
+/// Write a text file on the remote host. The body travels on stdin and lands
+/// in a sibling temporary first, so an interrupted ssh session cannot leave a
+/// half-written file behind. `cp -p` keeps the original mode when the target
+/// already exists; `: >` covers a new file.
+pub async fn write_file(
+  target~ : Target,
+  path~ : String,
+  text~ : String,
+) -> Unit raise RemoteError {
+  ignore(run_remote_stdin(target, write_command(path), text))
 }

@@ -39,6 +39,15 @@ pub(all) enum Job {
   /// Remote folder work runs here so the window never waits on ssh latency.
   RemoteList(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)
   RemoteRead(target~ : @remote.Target, path~ : String, emit~ : (Msg) -> Unit)
+  RemoteWrite(
+    target~ : @remote.Target,
+    store_path~ : String,
+    path~ : String,
+    text~ : String,
+    expected_revision~ : @domain.Revision,
+    force~ : Bool,
+    emit~ : (Msg) -> Unit,
+  )
   /// One tick of the terminal panel's poll loop. It is a queued job rather than
   /// a timer subscription because the host timer source is not usable on every
   /// backend: the X11 host has no GLib main loop, so `g_timeout_add` never fires
@@ -177,13 +186,56 @@ pub async fn run_job(job : Job) -> Unit {
       let result = Ok(@remote.list_dir(target~, path~)) catch {
         err => Err(err.to_string())
       }
-      emit(RemoteListed(result))
+      emit(RemoteListed(path, result))
     }
     RemoteRead(target~, path~, emit~) => {
       let result = Ok(@remote.read_file(target~, path~)) catch {
         err => Err(err.to_string())
       }
       emit(RemoteFileLoaded(path, result))
+    }
+    RemoteWrite(
+      target~,
+      store_path~,
+      path~,
+      text~,
+      expected_revision~,
+      force~,
+      emit~,
+    ) => {
+      // A normal save re-reads the remote file first. When its content no
+      // longer matches the revision the tab was loaded/saved from, the write
+      // stops at the conflict prompt instead of clobbering an external edit.
+      // `force` is the user's explicit "overwrite anyway" on the next save.
+      let check : Result[Bool, String] = if force {
+        Ok(false)
+      } else {
+        let current : Result[String, String] = Ok(
+          @remote.read_file(target~, path~),
+        ) catch {
+          err => Err(err.to_string())
+        }
+        match current {
+          Ok(remote_text) =>
+            Ok(@domain.content_revision(remote_text) != expected_revision)
+          Err(message) => Err(message)
+        }
+      }
+      match check {
+        Ok(conflict) =>
+          if conflict {
+            emit(RemoteSaveConflict(store_path))
+          } else {
+            let result : Result[Unit, String] = try {
+              @remote.write_file(target~, path~, text~)
+              Ok(())
+            } catch {
+              err => Err(err.to_string())
+            }
+            emit(RemoteSaved(store_path, result))
+          }
+        Err(message) => emit(RemoteSaved(store_path, Err(message)))
+      }
     }
     Ai(config~, messages~, request_id~, emit~) => {
       let result = @ai.complete(config, messages, false, () => false)

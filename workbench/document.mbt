@@ -38,6 +38,9 @@ pub(all) struct OpenDocument {
   revision : @domain.Revision
   view : DocumentView
   pinned : Bool
+  /// Set for bounded previews of oversized files. Editing and saving are
+  /// refused until the document is reopened through a normal sized load.
+  read_only : Bool
 }
 
 ///|
@@ -125,6 +128,7 @@ pub fn DocumentStore::open(
     revision,
     view,
     pinned: false,
+    read_only: false,
   }
   self.docs.push(doc)
   doc
@@ -186,6 +190,20 @@ pub fn DocumentStore::set_view(
     return false
   }
   self.docs[index] = { ..self.docs[index], view, }
+  true
+}
+
+///|
+pub fn DocumentStore::set_read_only(
+  self : DocumentStore,
+  path : String,
+  read_only : Bool,
+) -> Bool {
+  let index = self.find(path)
+  if index < 0 {
+    return false
+  }
+  self.docs[index] = { ..self.docs[index], read_only, }
   true
 }
 

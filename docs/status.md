@@ -281,3 +281,15 @@
 | 删除本地分叉 | completed | 删 `vendor/moui_richtext`（59 文件 / 38,520 行）；`moon.mod` 改 registry `moui@0.8.0`、`moui_richtext@0.8.0`、`moui_skia_renderer@0.8.0`、`moui_webview@0.8.0`；`app/moon.pkg` 改回 registry import |
 | WikiLink | completed | 会话 `with_wiki_links(Some(MarkdownWikiLinkOptions::new("mospace-wiki:")))`；阅读器用 `wiki_links~`、`palette~`、`compact_blank_gaps~=true`；`app/wiki_link_wbtest.mbt` 7 项覆盖 opt-in、默认关闭、embed/行内代码保持字面、片段锚点、调色板刷新保留、scheme 解码，以及 `[[notes/q|队列]]` 增量编辑后仍保持 text/target |
 | 验证 | completed | 迁移期先在冻结 `24b2f88`（tree `eba12359`）上跑到 282/282，selection 轮换到冻结 `daa109e9`（tree `696c6b8b`）编译探测全绿；最终切 registry 0.8.0：`moon tree` 同族全 0.8.0，11 个包 `moon check` 全 exit 0，逐包测试 283/283，双链回归 7 项通过，负向验证拆掉 `with_wiki_links` 后 4 项失败 |
+
+## 2026-11-24 B 层第一批：标签溢出、快速打开前缀、焦点环与关闭按钮回归
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| B1 标签溢出下拉 | completed | `app/view.mbt` 标签条在折叠时保留 `‹ / ›` 翻页箭头，并新增 `全部标签`（`chevron-down`）按钮；下拉由 `app/tab_overflow.mbt` 绘制，经 `app_overlay_host` 的 NonModal Popover 呈现，锚点为标签条右下角（窗口坐标），列表按标签条顺序列出被折叠的标签，行可切换、行内 `×` 可单独关闭；`TabOverflowOpened/Closed` 进 `app/update.mbt`，激活标签或关闭标签时自动收起；宽度预算在可见槽循环里预留了一枚 30pt 的下拉槽位，1208pt 窗口下 10 个标签折叠为 4 个可见 + 6 个隐藏 |
+| B5 快速打开三个前缀 | completed | `app/palette.mbt` 新增 `PalettePrefix`（None/Line/Symbol/Recent）：`:` 复用行号解析与 `JumpToOffset`，`@` 走 `@index.quick_symbols`（新增 `services/index/search.mbt`，按标题/路径模糊打分，返回标题行号与块起始 offset，接受后 `open_location` 直接定位），`~` 只在 `recent_paths` 里检索并在空查询下按最近顺序排序；`PaletteMode::placeholder` 与空结果提示同步说明前缀，其他页签不受影响 |
+| C 焦点态统一 | completed | `app/accessibility.mbt` 的 `FocusFrame` 只在 `keyboard_focus_active()` 时描边；`app/program.mbt` 的运行时事件观察者在 `Pointer Down` 调 `note_pointer_input()`、任意 `Keyboard` 调 `note_keyboard_input()`，因此鼠标点过的控件不再留焦点环，Tab 进入时恢复；树行、标签、活动栏、工具栏图标按钮本来就共享 `action_control → focus_frame`，这一层改动同时覆盖它们 |
+| B4 关闭按钮回归 | completed | 新增 `app/tab_chrome_wbtest.mbt`：窄标签条（7 个标签、560pt）断言可见标签各有 `关闭 x.md` 按钮且存在 `全部标签`，被折叠标签不出现在条上；打开下拉后断言被折叠的 `a.md…d.md` 各有 Tab 行和独立 `关闭` 按钮；另断言 picker 的打开/激活/关闭状态机与非法组号不改变状态。未改 `app/view.mbt` 的关闭按钮实现 |
+| 验证 | completed | `moon fmt --check` 退出 0；11 个包 `moon check` 全 exit 0、0 error；逐包 `moon test` 297/297（app 145、domain 26、ai 10、filesystem 20、index 10、recovery 3、refactor 7、remote 4、terminal 42、workbench 30；较 A 层 288 新增 9：app 8 + index 1）；`moon info` 后 `.mbti` 只新增 `PalettePrefix`、`quick_symbols`、三个 `AppModel` 字段与两条 `Msg` |
+| 截图 | completed | `01-tab-overflow-picker.png`（10 标签折叠、下拉 6 项含关闭）、`02-quickopen-symbol.png`（`@` 26 个标题）、`03-quickopen-recent.png`（`~` 最近 10 个按打开顺序）、`04-quickopen-line.png`（`:5` 单行跳转）、`05-focus-ring.png`（Tab 走到侧栏工具栏，焦点环可见），均为 1280×800 |
+| 待复核 | pending | 下拉在窄分栏（单栏 < 700pt）时的锚点位置未逐档截图；`~` 只覆盖已建索引的文件；MoUI 侧 `markdown_find_bar` 紧凑布局与树/标签键盘导航仍待 0.9.0 |

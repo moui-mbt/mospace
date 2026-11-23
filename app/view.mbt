@@ -1691,6 +1691,19 @@ fn tab_strip(
   }
   let active_index = group.active.max(0).min(tab_count - 1)
   let add_width = ICON_SLOT_WIDTH
+  // Pane frames are recorded in window coordinates; the hidden-tab picker
+  // anchors below the strip's trailing edge, and the tab bounds below reuse the
+  // same origin.
+  let mut pane_x = 0.0
+  let mut pane_y = 0.0
+  let mut pane_width = (width - 8.0).max(40.0)
+  for bounds in model.pane_bounds {
+    if bounds.pane == pane_id {
+      pane_x = bounds.x
+      pane_y = bounds.y
+      pane_width = bounds.width
+    }
+  }
   // The strip is a single row inside the editor card: every control keeps its
   // exact slot and the tabs share what is left. A tab needs room for a glyph,
   // a readable name, the state marker and the close affordance; below that the
@@ -1701,9 +1714,10 @@ fn tab_strip(
   let row_width = (width - 8.0).max(40.0)
   let mut visible_count = tab_count.min(6)
   while visible_count > 1 {
-    // Worst case reserves both overflow arrows; the real count is recomputed
-    // below once start/end are known. The grip is one more fixed slot.
-    let gaps = (visible_count + 3 + (if show_grip { 1 } else { 0 })).to_double() *
+    // Worst case reserves both overflow arrows and the hidden-tab picker; the
+    // real count is recomputed below once start/end are known. The grip is one
+    // more fixed slot.
+    let gaps = (visible_count + 4 + (if show_grip { 1 } else { 0 })).to_double() *
       4.0
     let slot = (row_width - add_width - toggle_width - grip_width - 60.0 - gaps) /
       visible_count.to_double()
@@ -1716,18 +1730,24 @@ fn tab_strip(
     .max(0)
     .min(tab_count - visible_count)
   let end = start + visible_count
+  // The picker appears exactly when a tab sits outside the visible window. Its
+  // slot is reserved up front — in the width loop above and in the gap budget
+  // below — so opening the dropdown never reflows the strip.
+  let overflow_picker = start > 0 || end < tab_count
+  let picker_count = if overflow_picker { 1 } else { 0 }
   let arrow_count = (if start > 0 { 1 } else { 0 }) +
     (if end < tab_count { 1 } else { 0 })
-  // Children: tabs, optional arrows, the spacer that pins the add/toggle
+  // Children: tabs, arrows and picker, the spacer that pins the add/toggle
   // cluster to the right edge, the add button and the optional toggle.
   let children = visible_count +
     arrow_count +
+    picker_count +
     1 +
     1 +
     (if show_toggle { 1 } else { 0 }) +
     (if show_grip { 1 } else { 0 })
   let gap_width = (children - 1).to_double() * 4.0
-  let overflow_width = arrow_count.to_double() * 30.0
+  let overflow_width = (arrow_count + picker_count).to_double() * 30.0
   let tab_width = ((
       row_width -
       grip_width -
@@ -1759,14 +1779,6 @@ fn tab_strip(
     let index = start + offset
     let tab = group.tabs[index]
     let active = index == active_index
-    let mut pane_x = 0.0
-    let mut pane_y = 0.0
-    for bounds in model.pane_bounds {
-      if bounds.pane == pane_id {
-        pane_x = bounds.x
-        pane_y = bounds.y
-      }
-    }
     // The strip is a fixed top band; record each visible slot so a tab drag can
     // resolve a drop index against the tab the pointer is actually over.
     model.tab_bounds.push({
@@ -2006,6 +2018,24 @@ fn tab_strip(
         "chevron-right",
         NextTabRequested,
         trm(model, "下一组标签", "Next tab group"),
+        30.0,
+        28.0,
+      ),
+    )
+  }
+  if overflow_picker {
+    // The dropdown sits after the page arrows: the arrows step one tab at a
+    // time, the picker jumps straight to any tab the pane folded away.
+    let anchor = @core.Point::new(
+      x=(pane_x + pane_width - 268.0).max(pane_x + 8.0),
+      y=pane_y + 44.0,
+    )
+    tabs.push(
+      icon_button(
+        model,
+        "chevron-down",
+        TabOverflowOpened(group_index, anchor),
+        trm(model, "全部标签", "All tabs"),
         30.0,
         28.0,
       ),

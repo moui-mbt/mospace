@@ -16,6 +16,8 @@ pub fn parse_search_query(String) -> SearchQuery
 
 pub fn quick_open(SearchIndex, String, Array[String], Int32) -> Array[SearchHit]
 
+pub fn quick_symbols(SearchIndex, String, Int32) -> Array[SearchHit]
+
 pub fn search(SearchIndex, String, Int32) -> Array[SearchHit]
 
 // Errors

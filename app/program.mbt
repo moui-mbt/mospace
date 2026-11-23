@@ -118,7 +118,14 @@ pub fn program(
       @core.Pointer(pointer) =>
         if pointer.phase is @core.PointerPhase::Down {
           model.context_target = ContextTarget::ContextNone
+          // Pointer focus never paints the keyboard ring: the press already
+          // says where the caret went.
+          note_pointer_input()
         }
+      @core.Keyboard(_) =>
+        // Any key press switches the ring back on, so Tab navigation always
+        // shows where focus landed.
+        note_keyboard_input()
       @core.CloseRequested =>
         match on_close {
           Some(handler) => handler(window_id)

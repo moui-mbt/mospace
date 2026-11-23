@@ -200,3 +200,93 @@ test "palette command groups map to their own icons" {
   assert_eq(palette_mode_shortcut(PaletteMode::Search), "⌘⇧F")
   assert_eq(palette_mode_shortcut(PaletteMode::Layout), "⌘⇧L")
 }
+
+///|
+test "quick-open prefixes select line, symbol and recent scopes" {
+  let model = palette_test_model()
+  model.palette_mode = PaletteMode::Files
+  model.palette_query = ":12"
+  assert_true(palette_prefix(model) is LinePrefix)
+  assert_eq(palette_scoped_query(model), "12")
+  model.palette_query = "@保存"
+  assert_true(palette_prefix(model) is SymbolPrefix)
+  assert_eq(palette_scoped_query(model), "保存")
+  model.palette_query = "~设计"
+  assert_true(palette_prefix(model) is RecentPrefix)
+  assert_eq(palette_scoped_query(model), "设计")
+  model.palette_query = "设计"
+  assert_true(palette_prefix(model) is NoPrefix)
+  // Other tabs keep their own semantics: a colon there is literal text.
+  model.palette_mode = PaletteMode::Commands
+  model.palette_query = ":12"
+  assert_true(palette_prefix(model) is NoPrefix)
+}
+
+///|
+test "symbol scope searches headings with source positions" {
+  let model = palette_test_model()
+  palette_seed(
+    model, "notes/design.md", "# 设计\n\n正文\n\n## 保存流程\n\n内容",
+  )
+  model.palette_mode = PaletteMode::Files
+  model.palette_query = "@保存"
+  let hits = palette_symbol_results(model)
+  assert_eq(hits.length(), 1)
+  assert_eq(hits[0].title, "保存流程")
+  assert_eq(hits[0].path, "notes/design.md")
+  assert_eq(hits[0].line, 5)
+  assert_true(hits[0].offset > 0)
+  // A bare @ lists every heading in the workspace.
+  model.palette_query = "@"
+  assert_eq(palette_result_count(model), 2)
+}
+
+///|
+test "recent scope lists only recently opened files in recency order" {
+  let model = palette_test_model()
+  palette_seed(model, "notes/alpha.md", "# Alpha\n")
+  palette_seed(model, "notes/beta.md", "# Beta\n")
+  palette_seed(model, "notes/gamma.md", "# Gamma\n")
+  model.recent_paths = ["notes/beta.md", "notes/gamma.md"]
+  model.palette_mode = PaletteMode::Files
+  model.palette_query = "~"
+  let hits = palette_recent_results(model)
+  assert_eq(hits.length(), 2)
+  assert_eq(hits[0].path, "notes/beta.md")
+  assert_eq(hits[1].path, "notes/gamma.md")
+  model.palette_query = "~beta"
+  assert_eq(palette_recent_results(model).length(), 1)
+  // The scope never reaches outside the recent stack.
+  model.palette_query = "~alpha"
+  assert_eq(palette_recent_results(model).length(), 0)
+}
+
+///|
+test "line scope resolves the active document and rejects non-numbers" {
+  let model = palette_test_model()
+  let path = "notes/design.md"
+  let text = "one\ntwo\nthree\n"
+  ignore(
+    model.store.open(
+      path,
+      text,
+      @domain.content_revision(text),
+      @workbench.NoteEdit,
+    ),
+  )
+  model.layout.groups[0].open(path, @workbench.NoteEdit, false)
+  model.palette_mode = PaletteMode::Files
+  model.palette_query = ":2"
+  assert_eq(palette_result_count(model), 1)
+  match palette_line_target(model) {
+    Some((target, line)) => {
+      assert_eq(target, path)
+      assert_eq(line, 2)
+    }
+    None => fail("expected the active document to resolve a line")
+  }
+  model.palette_query = ":abc"
+  assert_eq(palette_result_count(model), 0)
+  model.palette_query = ":"
+  assert_eq(palette_result_count(model), 0)
+}

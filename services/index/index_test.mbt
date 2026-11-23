@@ -285,3 +285,24 @@ test "outgoing links exclude self references" {
   assert_eq(outgoing.length(), 1)
   assert_eq(outgoing[0].target, "设计")
 }
+
+///|
+test "symbol search returns heading lines and offsets" {
+  let index = @index.SearchIndex::new()
+  let text = "# 设计\n\n正文\n\n## 保存流程\n\n内容"
+  index.upsert(
+    @index.extract_markdown(
+      "notes/design.md",
+      text,
+      @domain.content_revision(text),
+    ),
+  )
+  let hits = @index.quick_symbols(index, "保存", 10)
+  assert_eq(hits.length(), 1)
+  assert_eq(hits[0].title, "保存流程")
+  assert_eq(hits[0].line, 5)
+  assert_eq(hits[0].snippet, "##")
+  // The offset is the heading block's start, so accepting the symbol lands on
+  // the heading line with its `##` marker under the caret.
+  assert_eq(hits[0].offset, 10)
+}

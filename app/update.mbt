@@ -54,6 +54,10 @@ pub(all) enum Msg {
   ForwardRequested
   NextTabRequested
   PrevTabRequested
+  /// Open the hidden-tab picker for a group, anchored below the strip's right
+  /// edge. The point is in window coordinates, like `pane_bounds`.
+  TabOverflowOpened(Int32, @core.Point)
+  TabOverflowClosed
   SetInspectorTab(InspectorTab)
   SetSidebarTab(SidebarTab)
   SetFileViewMode(FileViewMode)
@@ -2444,6 +2448,9 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     CloseTabRequested(path) => {
+      // A close from the hidden-tab picker also dismisses the picker; the
+      // strip click path is unaffected because the flag is already false.
+      model.tab_overflow_open = false
       // Capture the tab's presentation before the store drops the document.
       let mut closing : (@workbench.Tab, Int32)? = None
       for group_index, group in model.layout.groups {
@@ -3190,13 +3197,37 @@ pub fn update(
           (model, @moui.Effect::none())
         } else {
           match model.palette_mode {
-            Files => {
-              let hit = palette_file_results(model)[index]
-              (
-                model,
-                open_location(model, hit.path, hit.offset, true, services),
-              )
-            }
+            Files =>
+              match palette_prefix(model) {
+                LinePrefix =>
+                  match palette_line_target(model) {
+                    Some((path, line)) =>
+                      match model.store.get(path) {
+                        Some(doc) => {
+                          let offset = palette_line_start_offset(
+                            doc.draft,
+                            line,
+                          )
+                          model.palette_open = false
+                          update(model, JumpToOffset(offset), services)
+                        }
+                        None => (model, @moui.Effect::none())
+                      }
+                    None => (model, @moui.Effect::none())
+                  }
+                _ => {
+                  let hits = palette_scoped_results(model)
+                  if index < hits.length() {
+                    let hit = hits[index]
+                    (
+                      model,
+                      open_location(model, hit.path, hit.offset, true, services),
+                    )
+                  } else {
+                    (model, @moui.Effect::none())
+                  }
+                }
+              }
             Search => {
               let hit = palette_search_results(model)[index]
               (
@@ -3352,6 +3383,18 @@ pub fn update(
       }
     NextTabRequested => (model, activate_relative_tab(model, 1, services))
     PrevTabRequested => (model, activate_relative_tab(model, -1, services))
+    TabOverflowOpened(group_index, anchor) => {
+      if group_index >= 0 && group_index < model.layout.groups.length() {
+        model.tab_overflow_open = true
+        model.tab_overflow_group = group_index
+        model.tab_overflow_anchor = anchor
+      }
+      (model, @moui.Effect::none())
+    }
+    TabOverflowClosed => {
+      model.tab_overflow_open = false
+      (model, @moui.Effect::none())
+    }
     SetInspectorTab(tab) => {
       model.inspector_tab = tab
       // Picking an inspector page is also a request to see it: palette
@@ -3803,6 +3846,9 @@ pub fn update(
       if group_index < 0 || group_index >= model.layout.groups.length() {
         (model, @moui.Effect::none())
       } else {
+        // Picking a hidden tab dismisses the picker; activating an already
+        // visible tab leaves it closed.
+        model.tab_overflow_open = false
         model.layout = model.layout.activate_group(group_index)
         let group = model.layout.groups[group_index]
         let index = group.find(path)

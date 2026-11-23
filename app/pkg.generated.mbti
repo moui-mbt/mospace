@@ -260,6 +260,9 @@ pub(all) struct AppModel {
   mut pane_bounds : Array[PaneBounds]
   mut tab_bounds : Array[TabBounds]
   mut tab_drag : TabDrag?
+  mut tab_overflow_open : Bool
+  mut tab_overflow_group : Int32
+  mut tab_overflow_anchor : @core.Point
   mut closed_tabs : Array[ClosedTab]
   mut editor_origin_x : Double
   mut editor_origin_y : Double
@@ -429,6 +432,8 @@ pub(all) enum Msg {
   ForwardRequested
   NextTabRequested
   PrevTabRequested
+  TabOverflowOpened(Int32, @core.Point)
+  TabOverflowClosed
   SetInspectorTab(InspectorTab)
   SetSidebarTab(SidebarTab)
   SetFileViewMode(FileViewMode)
@@ -580,6 +585,14 @@ pub fn PaletteMode::not_equal(Self, Self) -> Bool
 pub fn PaletteMode::placeholder(Self, @domain.Language) -> String
 pub fn PaletteMode::to_json(Self) -> @json.Json
 pub fn PaletteMode::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum PalettePrefix {
+  NoPrefix
+  LinePrefix
+  SymbolPrefix
+  RecentPrefix
+}
 
 pub(all) struct PaletteWindow {
   start : Int32

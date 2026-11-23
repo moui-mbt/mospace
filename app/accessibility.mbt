@@ -44,9 +44,34 @@ impl @core.ViewNode for FocusFrame with fn focusable(_self) {
 }
 
 ///|
+/// The last input source seen by the runtime. A focus ring is a navigation aid
+/// for keyboard users: after a pointer press the user already knows where the
+/// focus went, and a ring left behind reads as a selection. The event observer
+/// flips this before the frame that follows the event, so the ring never lags a
+/// keystroke by a frame.
+let keyboard_focus_mode : Ref[Bool] = Ref(false)
+
+///|
+fn keyboard_focus_active() -> Bool {
+  keyboard_focus_mode.val
+}
+
+///|
+/// Record a keyboard event as the latest input source.
+fn note_keyboard_input() -> Unit {
+  keyboard_focus_mode.val = true
+}
+
+///|
+/// Record a pointer press as the latest input source.
+fn note_pointer_input() -> Unit {
+  keyboard_focus_mode.val = false
+}
+
+///|
 impl @core.ViewNode for FocusFrame with fn paint(self, ctx) {
   let commands : Array[@core.DrawCommand] = []
-  if ctx.focused {
+  if ctx.focused && keyboard_focus_active() {
     let inset = 1.0
     let width = (ctx.frame.size.width - inset * 2.0).max(0.0)
     let height = (ctx.frame.size.height - inset * 2.0).max(0.0)

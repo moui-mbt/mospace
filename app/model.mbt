@@ -199,6 +199,34 @@ pub(all) enum PaletteMode {
 }
 
 ///|
+/// Quick-open scope chosen by a leading character in the Files tab, following
+/// the editor convention: `:` is a line number, `@` searches symbols across the
+/// workspace and `~` narrows the list to recently opened files. The prefix
+/// changes the result set, not the palette tab, so typing it feels like a mode
+/// switch without a second click.
+#derive(Eq, Debug, ToJson)
+pub(all) enum PalettePrefix {
+  NoPrefix
+  LinePrefix
+  SymbolPrefix
+  RecentPrefix
+}
+
+///|
+/// Whether a path is present in a small string list (recent files, visible
+/// tabs). Lists here are bounded by the session, so a linear scan stays cheap
+/// and keeps the call sites reading order-explicit.
+fn path_in_list(paths : Array[String], path : String) -> Bool {
+  let mut found = false
+  for candidate in paths {
+    if candidate == path {
+      found = true
+    }
+  }
+  found
+}
+
+///|
 /// Find-bar option toggles. The markdown addon owns the matcher; the app only
 /// flips these booleans.
 #derive(Eq, Debug, ToJson)
@@ -240,7 +268,9 @@ pub fn PaletteMode::placeholder(
 ) -> String {
   match self {
     Files =>
-      tr(language, "输入文件名或路径…", "Type a file name or path…")
+      tr(
+        language, "输入文件名；:行号、@标题、~最近文件…", "Type a file name; :line, @heading, ~recent…",
+      )
     Commands => tr(language, "输入命令名称…", "Type a command name…")
     Search =>
       tr(
@@ -819,6 +849,13 @@ pub(all) struct AppModel {
   /// for reorder hit-testing while the strip window changes with the pane.
   mut tab_bounds : Array[TabBounds]
   mut tab_drag : TabDrag?
+  /// Hidden-tab picker. The strip folds tabs away once the pane narrows; the
+  /// picker is the second way to reach those tabs besides the page arrows. The
+  /// anchor point is captured when it opens so the surface cannot drift between
+  /// the press and the frame that paints it.
+  mut tab_overflow_open : Bool
+  mut tab_overflow_group : Int32
+  mut tab_overflow_anchor : @core.Point
   /// Most-recently closed tabs for ⌘⇧T, newest at the end. Session-only, like
   /// the terminal transcript: it is never serialized into the layout.
   mut closed_tabs : Array[ClosedTab]
@@ -975,6 +1012,9 @@ pub fn AppModel::new(
     pane_bounds: [],
     tab_bounds: [],
     tab_drag: None,
+    tab_overflow_open: false,
+    tab_overflow_group: 0,
+    tab_overflow_anchor: @core.Point::new(x=0.0, y=0.0),
     closed_tabs: [],
     editor_origin_x: 0.0,
     editor_origin_y: 0.0,

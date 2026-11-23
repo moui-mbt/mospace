@@ -337,3 +337,83 @@ pub fn quick_open(
     hits
   }
 }
+
+///|
+fn line_number_at(text : String, offset : Int32) -> Int32 {
+  let chars = text.to_array()
+  let mut line = 1
+  let mut index = 0
+  let limit = offset.max(0).min(chars.length())
+  while index < limit {
+    if chars[index] == '\n' {
+      line = line + 1
+    }
+    index = index + 1
+  }
+  line
+}
+
+///|
+fn heading_marker(level : Int32) -> String {
+  let out = StringBuilder()
+  let mut index = 0
+  while index < level {
+    out.write_char('#')
+    index = index + 1
+  }
+  out.to_string()
+}
+
+///|
+/// Symbol search over note headings, for the `@` quick-open scope. Each hit
+/// carries the heading's source offset and line, so accepting a symbol opens
+/// the document with the heading under the caret instead of at the top of the
+/// file. A note contributes every heading; the document path still takes part
+/// in the score, so typing a note name narrows the list the same way quick-open
+/// does.
+pub fn quick_symbols(
+  index : SearchIndex,
+  query : String,
+  limit : Int32,
+) -> Array[SearchHit] {
+  let hits : Array[SearchHit] = []
+  for record in index.documents() {
+    let path_score = fuzzy_score(query, record.path)
+    for heading in record.headings {
+      let title_score = fuzzy_score(query, heading.text)
+      let score = match (path_score, title_score) {
+        (Some(path), Some(title)) => Some(path + title + 12)
+        (Some(path), None) => Some(path)
+        (None, Some(title)) => Some(title + 4)
+        (None, None) => None
+      }
+      match score {
+        Some(value) =>
+          hits.push({
+            path: record.path,
+            title: heading.text,
+            snippet: heading_marker(heading.level),
+            line: line_number_at(record.text, heading.from),
+            offset: heading.from,
+            score: value,
+            revision: record.revision,
+          })
+        None => ()
+      }
+    }
+  }
+  hits.sort_by((a, b) => {
+    if a.score != b.score {
+      b.score.compare(a.score)
+    } else if a.path != b.path {
+      compare_path(a.path, b.path)
+    } else {
+      a.offset.compare(b.offset)
+    }
+  })
+  if hits.length() > limit {
+    hits[:limit].to_owned()
+  } else {
+    hits
+  }
+}

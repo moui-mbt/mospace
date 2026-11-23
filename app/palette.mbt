@@ -5,6 +5,117 @@ pub fn palette_file_results(model : AppModel) -> Array[@index.SearchHit] {
 }
 
 ///|
+/// Quick-open scope selected by the query's leading character. Only the Files
+/// tab has prefixes; the other tabs already name their scope.
+fn palette_prefix(model : AppModel) -> PalettePrefix {
+  match model.palette_mode {
+    Files =>
+      if model.palette_query.has_prefix(":") {
+        LinePrefix
+      } else if model.palette_query.has_prefix("@") {
+        SymbolPrefix
+      } else if model.palette_query.has_prefix("~") {
+        RecentPrefix
+      } else {
+        NoPrefix
+      }
+    _ => NoPrefix
+  }
+}
+
+///|
+/// The query without its scope character. The input keeps the prefix visible so
+/// the active scope stays discoverable while typing.
+fn palette_scoped_query(model : AppModel) -> String {
+  match palette_prefix(model) {
+    NoPrefix => model.palette_query
+    _ => {
+      let query = model.palette_query
+      if query.length() > 1 {
+        query[1:].to_owned().trim().to_owned()
+      } else {
+        ""
+      }
+    }
+  }
+}
+
+///|
+/// Symbol hits for the `@` scope. Headings are the note's outline, so the row
+/// title is the heading text and the trailing tag carries its file and line.
+fn palette_symbol_results(model : AppModel) -> Array[@index.SearchHit] {
+  @index.quick_symbols(model.index, palette_scoped_query(model), 50)
+}
+
+///|
+fn palette_recent_rank(model : AppModel, path : String) -> Int32 {
+  let mut rank = 9999
+  for index, candidate in model.recent_paths {
+    if candidate == path && rank == 9999 {
+      rank = index
+    }
+  }
+  rank
+}
+
+///|
+/// Recent-file hits for the `~` scope: quick-open ranking restricted to the
+/// recent stack. With no residual query the rows keep the stack's own order,
+/// so `~` alone reads as "most recent first".
+fn palette_recent_results(model : AppModel) -> Array[@index.SearchHit] {
+  let hits : Array[@index.SearchHit] = []
+  if model.recent_paths.length() == 0 {
+    return hits
+  }
+  let query = palette_scoped_query(model)
+  for hit in @index.quick_open(model.index, query, model.recent_paths, 80) {
+    if path_in_list(model.recent_paths, hit.path) {
+      hits.push(hit)
+    }
+  }
+  if query == "" {
+    hits.sort_by((a, b) => {
+      palette_recent_rank(model, a.path).compare(
+        palette_recent_rank(model, b.path),
+      )
+    })
+  }
+  if hits.length() > 50 {
+    hits[:50].to_owned()
+  } else {
+    hits
+  }
+}
+
+///|
+/// The result set the Files scope currently promises. `LinePrefix` returns no
+/// file rows: its single row is produced by the line-number parser instead.
+fn palette_scoped_results(model : AppModel) -> Array[@index.SearchHit] {
+  match palette_prefix(model) {
+    LinePrefix => []
+    SymbolPrefix => palette_symbol_results(model)
+    RecentPrefix => palette_recent_results(model)
+    NoPrefix => palette_file_results(model)
+  }
+}
+
+///|
+/// Resolve the `:` scope against the active document. Separated from the update
+/// handler so the jump target can be asserted without building a runtime.
+fn palette_line_target(model : AppModel) -> (String, Int32)? {
+  match palette_line_number(palette_scoped_query(model)) {
+    Some(line) => {
+      let path = model.active_path()
+      match model.store.get(path) {
+        Some(_) => Some((path, line))
+        None => None
+      }
+    }
+    None => None
+  }
+}
+
+///|
 pub fn palette_search_results(model : AppModel) -> Array[@index.SearchHit] {
   if model.palette_query.trim() == "" {
     []
@@ -78,7 +189,15 @@ fn palette_line_start_offset(text : String, line : Int32) -> Int32 {
 ///|
 pub fn palette_result_count(model : AppModel) -> Int32 {
   match model.palette_mode {
-    Files => palette_file_results(model).length()
+    Files =>
+      match palette_prefix(model) {
+        LinePrefix =>
+          match palette_line_number(palette_scoped_query(model)) {
+            Some(_) => 1
+            None => 0
+          }
+        _ => palette_scoped_results(model).length()
+      }
     Commands => palette_command_results(model).length()
     Search => palette_search_results(model).length()
     Layout => palette_layout_results(model).length()
@@ -286,6 +405,31 @@ fn palette_snippet(text : String) -> String {
 /// 470pt column, and a clipped path beats one that bleeds into the line number.
 fn palette_path_label(path : String) -> String {
   fit_text(path, fit_budget(470.0, 10.0), clean=false)
+}
+
+///|
+/// The single affordance row shared by the Line tab and the `:` prefix. The
+/// message is a placeholder: activation re-reads the parsed line, so the row
+/// never has to carry state.
+fn palette_line_row(model : AppModel, line : Int32) -> @core.View[Msg] {
+  let label = match model.settings.language {
+    @domain.Zh => "跳转到第 " + line.to_string() + " 行"
+    @domain.En => "Go to line " + line.to_string()
+  }
+  let command : AppCommand = {
+    id: "line-jump",
+    label,
+    group: "导航",
+    shortcut: None,
+    message: JumpToOffset(0),
+  }
+  palette_command_row(
+    command,
+    0,
+    true,
+    model.hover_key == "palette:0",
+    language=model.settings.language,
+  )
 }
 
 ///|
@@ -830,35 +974,113 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
   let start = window.start
   let count = window.count
   match model.palette_mode {
-    Files => {
-      let hits = palette_file_results(model)
-      if hits.length() == 0 {
-        rows.push(
-          palette_empty_row(
-            trm(model, "没有匹配的文件", "No matching files"),
-            trm(
-              model, "换个关键词，或用 path: 前缀限定目录。", "Try another keyword, or narrow the folder with the path: prefix.",
-            ),
-            "⌕",
-          ),
-        )
-      }
-      for offset in 0..<count {
-        let index = start + offset
-        if index < hits.length() {
-          rows.push(
-            palette_hit_row(
-              hits[index],
-              index,
-              index == model.palette_index,
-              model.hover_key == "palette:" + index.to_string(),
-              search_mode=false,
-              language=model.settings.language,
-            ),
-          )
+    Files =>
+      match palette_prefix(model) {
+        LinePrefix =>
+          match palette_line_number(palette_scoped_query(model)) {
+            Some(line) => rows.push(palette_line_row(model, line))
+            None =>
+              rows.push(
+                palette_empty_row(
+                  trm(model, "输入行号", "Type a line number"),
+                  trm(
+                    model, "例如 :12 回车跳到当前文档第 12 行。", "e.g. :12 then press Enter to jump to line 12.",
+                  ),
+                  "№",
+                ),
+              )
+          }
+        SymbolPrefix => {
+          let hits = palette_symbol_results(model)
+          if hits.length() == 0 {
+            rows.push(
+              palette_empty_row(
+                trm(model, "没有匹配的标题", "No matching headings"),
+                trm(
+                  model, "输入标题关键词；只打 @ 会列出全部标题。",
+                  "Type a heading keyword; a bare @ lists every heading.",
+                ),
+                "⌗",
+              ),
+            )
+          }
+          for offset in 0..<count {
+            let index = start + offset
+            if index < hits.length() {
+              rows.push(
+                palette_hit_row(
+                  hits[index],
+                  index,
+                  index == model.palette_index,
+                  model.hover_key == "palette:" + index.to_string(),
+                  search_mode=true,
+                  language=model.settings.language,
+                ),
+              )
+            }
+          }
+        }
+        RecentPrefix => {
+          let hits = palette_recent_results(model)
+          if hits.length() == 0 {
+            rows.push(
+              palette_empty_row(
+                trm(model, "没有最近文件", "No recent files"),
+                trm(
+                  model, "打开几个文件后，~ 会按打开顺序列出它们。",
+                  "Open a few files and ~ lists them in recency order.",
+                ),
+                "↺",
+              ),
+            )
+          }
+          for offset in 0..<count {
+            let index = start + offset
+            if index < hits.length() {
+              rows.push(
+                palette_hit_row(
+                  hits[index],
+                  index,
+                  index == model.palette_index,
+                  model.hover_key == "palette:" + index.to_string(),
+                  search_mode=false,
+                  language=model.settings.language,
+                ),
+              )
+            }
+          }
+        }
+        NoPrefix => {
+          let hits = palette_file_results(model)
+          if hits.length() == 0 {
+            rows.push(
+              palette_empty_row(
+                trm(model, "没有匹配的文件", "No matching files"),
+                trm(
+                  model, "试试 :12 跳行、@标题 搜符号、~ 看最近文件。",
+                  "Try :12 to jump to a line, @heading for symbols, ~ for recent files.",
+                ),
+                "⌕",
+              ),
+            )
+          }
+          for offset in 0..<count {
+            let index = start + offset
+            if index < hits.length() {
+              rows.push(
+                palette_hit_row(
+                  hits[index],
+                  index,
+                  index == model.palette_index,
+                  model.hover_key == "palette:" + index.to_string(),
+                  search_mode=false,
+                  language=model.settings.language,
+                ),
+              )
+            }
+          }
         }
       }
-    }
     Commands => {
       let commands = palette_command_results(model)
       if commands.length() == 0 {
@@ -929,28 +1151,7 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
     }
     Line =>
       match palette_line_number(model.palette_query) {
-        Some(line) => {
-          let label = match model.settings.language {
-            @domain.Zh => "跳转到第 " + line.to_string() + " 行"
-            @domain.En => "Go to line " + line.to_string()
-          }
-          let command : AppCommand = {
-            id: "line-jump",
-            label,
-            group: "导航",
-            shortcut: None,
-            message: JumpToOffset(0),
-          }
-          rows.push(
-            palette_command_row(
-              command,
-              0,
-              true,
-              model.hover_key == "palette:0",
-              language=model.settings.language,
-            ),
-          )
-        }
+        Some(line) => rows.push(palette_line_row(model, line))
         None =>
           rows.push(
             palette_empty_row(
@@ -1179,6 +1380,18 @@ pub fn app_overlay_host(
   model : AppModel,
 ) -> @core.View[Msg] {
   let specs : Array[@views.PresentationSpec[Msg]] = [
+    @views.PresentationSpec::new(
+      id="mospace-tab-overflow",
+      kind=@views.PresentationKind::Popover,
+      content=tab_overflow_view(model),
+      anchor=@views.PresentationAnchor::Viewport(model.tab_overflow_anchor),
+      modality=@views.PresentationModality::NonModal,
+      dismiss=@views.PresentationDismissPolicy::new(
+        outside_tap=true,
+        message=Some(TabOverflowClosed),
+      ),
+      presented=model.tab_overflow_open,
+    ),
     @views.PresentationSpec::new(
       id="mospace-find",
       kind=@views.PresentationKind::Popover,

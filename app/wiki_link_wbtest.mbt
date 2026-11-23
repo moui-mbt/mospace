@@ -75,3 +75,20 @@ test "palette refresh keeps wiki links" {
   let snapshot = sessions.get("a.md").unwrap().snapshot()
   assert_eq(wiki_inlines(snapshot).length(), 1)
 }
+
+///|
+test "wiki alias survives incremental edits" {
+  let before = "前 [[notes/q|队列]] 后\n"
+  let after = "前 [[notes/q|队列改]] 后\n"
+  let session = note_session(before)
+  let transaction = @moui_richtext.MarkdownEditTransaction::from_sources(
+    before, after,
+  )
+  let next = session.apply(transaction)
+  assert_eq(next.source(), after)
+  let snapshot = next.snapshot()
+  let links = wiki_inlines(snapshot)
+  assert_eq(links.length(), 1)
+  assert_eq(links[0].text, "队列改")
+  assert_eq(links[0].target, Some("notes/q"))
+}

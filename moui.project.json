@@ -3,7 +3,7 @@
   "id": "mospace",
   "title": "MoSpace",
   "module": "wzzc-dev/MoSpace",
-  "mouiVersion": "0.7.0",
+  "mouiVersion": "0.8.0",
   "platforms": [
     "linux"
   ]

@@ -279,5 +279,5 @@
 | 能力 | 状态 | 证据 |
 |---|---|---|
 | 删除本地分叉 | completed | 删 `vendor/moui_richtext`（59 文件 / 38,520 行）；`moon.mod` 改 registry `moui@0.8.0`、`moui_richtext@0.8.0`、`moui_skia_renderer@0.8.0`、`moui_webview@0.8.0`；`app/moon.pkg` 改回 registry import |
-| WikiLink | completed | 会话 `with_wiki_links(Some(MarkdownWikiLinkOptions::new("mospace-wiki:")))`；阅读器用 `wiki_links~`、`palette~`、`compact_blank_gaps~=true`；`app/wiki_link_wbtest.mbt` 6 项覆盖 opt-in、默认关闭、embed/行内代码保持字面、片段锚点、调色板刷新保留、scheme 解码 |
-| 验证 | completed | 冻结 MoUI commit `24b2f88`（tree `eba12359`）；`moon fmt --check` 与 11 个包 `moon check` 全 exit 0；逐包测试 282/282；负向验证拆掉 `with_wiki_links` 后 4 项双链测试失败 |
+| WikiLink | completed | 会话 `with_wiki_links(Some(MarkdownWikiLinkOptions::new("mospace-wiki:")))`；阅读器用 `wiki_links~`、`palette~`、`compact_blank_gaps~=true`；`app/wiki_link_wbtest.mbt` 7 项覆盖 opt-in、默认关闭、embed/行内代码保持字面、片段锚点、调色板刷新保留、scheme 解码，以及 `[[notes/q|队列]]` 增量编辑后仍保持 text/target |
+| 验证 | completed | 迁移期先在冻结 `24b2f88`（tree `eba12359`）上跑到 282/282，selection 轮换到冻结 `daa109e9`（tree `696c6b8b`）编译探测全绿；最终切 registry 0.8.0：`moon tree` 同族全 0.8.0，11 个包 `moon check` 全 exit 0，逐包测试 283/283，双链回归 7 项通过，负向验证拆掉 `with_wiki_links` 后 4 项失败 |

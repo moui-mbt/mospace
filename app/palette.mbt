@@ -206,6 +206,7 @@ pub fn palette_result_count(model : AppModel) -> Int32 {
         Some(_) => 1
         None => 0
       }
+    Folders => palette_folder_results(model).length()
   }
 }
 
@@ -242,6 +243,7 @@ fn palette_row_height(mode : PaletteMode) -> Double {
     Files => 46.0
     Layout => 46.0
     Line => 38.0
+    Folders => 38.0
   }
 }
 
@@ -288,6 +290,7 @@ fn palette_mode_shortcut(mode : PaletteMode) -> String {
     Search => "⌘⇧F"
     Layout => "⌘⇧L"
     Line => "⌘G"
+    Folders => ""
   }
 }
 
@@ -816,6 +819,7 @@ fn palette_tab_key(mode : PaletteMode) -> String {
     Search => "palette:tab:search"
     Layout => "palette:tab:layout"
     Line => "palette:tab:line"
+    Folders => "palette:tab:folders"
   }
 }
 
@@ -917,6 +921,43 @@ fn palette_tabs(model : AppModel) -> @core.View[Msg] {
 }
 
 ///|
+/// Folder mode has no tab of its own, so the tab row would show four inactive
+/// tabs and explain nothing. It gets a caption that names the file being moved.
+fn palette_move_header(model : AppModel) -> @core.View[Msg] {
+  let name = if model.move_source == "" {
+    ""
+  } else {
+    @domain.file_name(model.move_source) catch {
+      _ => model.move_source
+    }
+  }
+  @views.container(
+    @views.row(
+      [
+        @views.text(
+          trm(model, "移动 ", "Move ") +
+          name +
+          trm(model, " 到哪个文件夹？", " — choose a folder"),
+          role=Caption,
+          width=280.0,
+          height=20.0,
+          align=TextStart,
+        )
+        .font(ui_font(11.5))
+        .foreground(ui_muted()),
+      ],
+      spacing=0.0,
+      align=Center,
+    ),
+    width=292.0,
+    height=32.0,
+    background=ui_surface_alt(),
+    corner_radius=7.0,
+    padding=3.0,
+  )
+}
+
+///|
 fn palette_empty_row(
   title : String,
   hint : String,
@@ -966,6 +1007,126 @@ fn palette_empty_row(
     width=608.0,
     height=104.0,
     padding=6.0,
+  )
+}
+
+///|
+/// Directories the move picker can offer. The tree knows the folders it has
+/// already displayed; indexed document parents add nested folders the user
+/// never expanded. The subfolders of the moved folder are removed up front, so
+/// an invalid destination cannot be picked at all.
+fn palette_folder_results(model : AppModel) -> Array[String] {
+  let folders : Array[String] = [""]
+  for row in model.tree_rows {
+    if row.is_dir && !path_in_list(folders, row.path) {
+      folders.push(row.path)
+    }
+  }
+  for doc in model.index.documents() {
+    let parent = @domain.parent_rel(doc.path) catch { _ => "" }
+    if parent != "" {
+      let parts = parent.split("/")
+      let current = StringBuilder()
+      for part in parts {
+        if part == "" {
+          continue
+        }
+        if current.to_string() != "" {
+          current.write_char('/')
+        }
+        current.write_string(part.to_owned())
+        let path = current.to_string()
+        if !path_in_list(folders, path) {
+          folders.push(path)
+        }
+      }
+    }
+  }
+  let source = model.move_source
+  let name = if source == "" {
+    ""
+  } else {
+    @domain.file_name(source) catch {
+      _ => source
+    }
+  }
+  let query = model.palette_query.trim().to_lower()
+  let results : Array[String] = []
+  for folder in folders {
+    let target = prompt_join(folder, name)
+    if (source == "" || prompt_move_allowed(source, target)) &&
+      (query == "" || folder.to_lower().contains(query)) {
+      results.push(folder)
+    }
+  }
+  results.sort_by((a, b) => a.compare(b))
+  results
+}
+
+///|
+fn palette_folder_row(
+  model : AppModel,
+  folder : String,
+  index : Int32,
+  selected : Bool,
+  hovered : Bool,
+) -> @core.View[Msg] {
+  let label_path = if folder == "" { "/" } else { folder }
+  let title = if folder == "" {
+    trm(model, "工作空间根目录", "Workspace root")
+  } else {
+    @domain.file_name(folder) catch {
+      _ => folder
+    }
+  }
+  let content = @views.row(
+    [
+      @views.container(
+        app_icon(
+          "folder",
+          13.0,
+          if selected {
+            ui_accent()
+          } else {
+            ui_faint()
+          },
+          label_path,
+        ),
+        width=20.0,
+        height=20.0,
+        background=ui_transparent(),
+        padding=0.0,
+      ),
+      @views.text(
+        fit_text(title, fit_budget(180.0, 12.5), clean=false),
+        role=Body,
+        width=180.0,
+        height=18.0,
+        align=TextStart,
+      )
+      .font(ui_font(12.5))
+      .foreground(ui_text()),
+      @views.spacer(min_length=8.0, weight=1.0),
+      @views.text(
+        label_path,
+        role=Caption,
+        width=340.0,
+        height=18.0,
+        align=TextEnd,
+      )
+      .font(mono_font(10.5))
+      .foreground(ui_faint()),
+    ],
+    spacing=8.0,
+    align=Center,
+  )
+  palette_row(
+    index,
+    selected,
+    hovered,
+    palette_row_height(PaletteMode::Folders),
+    content,
+    label=trm(model, "移动到 ", "Move to ") + label_path,
   )
 }
 
@@ -1165,6 +1326,34 @@ fn palette_results_rows(model : AppModel) -> Array[@core.View[Msg]] {
             ),
           )
       }
+    Folders => {
+      let folders = palette_folder_results(model)
+      if folders.length() == 0 {
+        rows.push(
+          palette_empty_row(
+            trm(model, "没有匹配的文件夹", "No matching folders"),
+            trm(
+              model, "换个关键词，或把文件移到更浅的目录。", "Try another keyword, or pick a shallower folder.",
+            ),
+            "▤",
+          ),
+        )
+      }
+      for offset in 0..<count {
+        let index = start + offset
+        if index < folders.length() {
+          rows.push(
+            palette_folder_row(
+              model,
+              folders[index],
+              index,
+              index == model.palette_index,
+              model.hover_key == "palette:" + index.to_string(),
+            ),
+          )
+        }
+      }
+    }
     Layout => {
       let presets = palette_layout_results(model)
       if presets.length() == 0 {
@@ -1219,9 +1408,14 @@ fn palette_hint(
 ///|
 pub fn palette_view(model : AppModel) -> @core.View[Msg] {
   let count = palette_result_count(model)
+  let header_scope : @core.View[Msg] = if model.palette_mode is Folders {
+    palette_move_header(model)
+  } else {
+    palette_tabs(model)
+  }
   let header = @views.row(
     [
-      palette_tabs(model),
+      header_scope,
       @views.spacer(min_length=8.0, weight=1.0),
       keycap(palette_mode_shortcut(model.palette_mode), 46.0),
     ],

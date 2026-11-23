@@ -1,12 +1,11 @@
 ///|
-/// The prompt's heading. One dialog serves four file-tree actions, so the title
+/// The prompt's heading. One dialog serves the create and rename actions, so the title
 /// is the only place that names which action is running.
 fn prompt_title(model : AppModel) -> String {
   match model.prompt_kind {
     NewFile => trm(model, "新建文件", "New file")
     NewFolder => trm(model, "新建文件夹", "New folder")
     RenamePath => trm(model, "重命名", "Rename")
-    MovePath => trm(model, "移动到文件夹", "Move to folder")
   }
 }
 
@@ -29,11 +28,6 @@ fn prompt_hint(model : AppModel) -> String {
         model, "输入新名称；重命名会同步更新引用它的笔记。",
         "Enter a new name; references in other notes are updated.",
       )
-    MovePath =>
-      trm(
-        model, "输入目标文件夹（相对工作空间，留空为根目录）。",
-        "Enter the destination folder relative to the workspace; empty means the root.",
-      )
   }
 }
 
@@ -43,7 +37,26 @@ fn prompt_confirm_label(model : AppModel) -> String {
     NewFile => trm(model, "创建", "Create")
     NewFolder => trm(model, "创建", "Create")
     RenamePath => trm(model, "重命名", "Rename")
-    MovePath => trm(model, "移动", "Move")
+  }
+}
+
+///|
+/// Default name offered by a create prompt. The field starts empty (the text
+/// control cannot pre-select a value), so the default is both the placeholder
+/// and what an empty submit creates.
+fn prompt_default_name(kind : PromptKind) -> String {
+  match kind {
+    NewFile => "untitled.md"
+    NewFolder => "untitled-folder"
+    RenamePath => ""
+  }
+}
+
+///|
+fn prompt_placeholder(model : AppModel) -> String {
+  match model.prompt_kind {
+    RenamePath => prompt_field_label(model)
+    _ => prompt_default_name(model.prompt_kind)
   }
 }
 
@@ -53,7 +66,6 @@ fn prompt_field_label(model : AppModel) -> String {
     NewFile => trm(model, "新文件名", "New file name")
     NewFolder => trm(model, "新文件夹名", "New folder name")
     RenamePath => trm(model, "新名称", "New name")
-    MovePath => trm(model, "目标文件夹", "Destination folder")
   }
 }
 
@@ -98,7 +110,7 @@ fn prompt_view(model : AppModel) -> @core.View[Msg] {
           model.prompt_value,
           on_input=value => PromptChanged(value),
           on_submit=Some(PromptAccept),
-          placeholder=prompt_field_label(model),
+          placeholder=prompt_placeholder(model),
           style=palette_text_style(),
           width=436.0,
           height=32.0,

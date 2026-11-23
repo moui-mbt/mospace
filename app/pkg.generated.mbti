@@ -199,6 +199,8 @@ pub(all) struct AppModel {
   mut prompt_target : String
   mut prompt_value : String
   mut prompt_error : String
+  mut prompt_focus_pending : Bool
+  mut move_source : String
   mut context_target : ContextTarget
   mut inspector_tab : InspectorTab
   mut sidebar_tab : SidebarTab
@@ -591,6 +593,7 @@ pub(all) enum PaletteMode {
   Search
   Layout
   Line
+  Folders
 }
 pub fn PaletteMode::display_label(Self, @domain.Language) -> String
 pub fn PaletteMode::equal(Self, Self) -> Bool
@@ -639,7 +642,6 @@ pub(all) enum PromptKind {
   NewFile
   NewFolder
   RenamePath
-  MovePath
 }
 
 #derive(Eq, @debug.Debug, @json.ToJson)

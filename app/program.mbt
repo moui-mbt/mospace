@@ -133,6 +133,12 @@ pub fn program(
         }
       _ => ()
     }
+    if model.prompt_focus_pending {
+      // The prompt just opened; focus its field before the next event so the
+      // dialog is typeable without a click.
+      ignore(runtime.focus_key("prompt-input"))
+      model.prompt_focus_pending = false
+    }
     if model.terminal_focus_pending && model.terminal_focus_pane >= 0 {
       ignore(
         runtime.focus_key(

@@ -1969,6 +1969,7 @@ fn prompt_show(
   model.prompt_target = target
   model.prompt_value = value
   model.prompt_error = ""
+  model.prompt_focus_pending = true
 }
 
 ///|
@@ -3278,10 +3279,17 @@ pub fn update(
       model.palette_mode = mode
       model.palette_query = ""
       model.palette_index = 0
+      // A pending move belongs to this picker only; opening any other scope
+      // abandons it instead of leaving a hidden source behind.
+      match mode {
+        Folders => ()
+        _ => model.move_source = ""
+      }
       (model, @moui.Effect::none())
     }
     PaletteClose => {
       model.palette_open = false
+      model.move_source = ""
       (model, @moui.Effect::none())
     }
     PaletteModeChanged(mode) => {
@@ -3394,6 +3402,33 @@ pub fn update(
                 }
                 None => (model, @moui.Effect::none())
               }
+            Folders => {
+              let folders = palette_folder_results(model)
+              let source = model.move_source
+              model.palette_open = false
+              model.move_source = ""
+              if index >= folders.length() || source == "" {
+                (model, @moui.Effect::none())
+              } else {
+                let name = @domain.file_name(source) catch { _ => source }
+                let target = prompt_join(folders[index], name)
+                if !prompt_move_allowed(source, target) {
+                  model.set_status(
+                    trm(
+                      model, "不能移动到自身或其子目录。", "Cannot move a path into itself or its own subfolder.",
+                    ),
+                    true,
+                  )
+                  (model, @moui.Effect::none())
+                } else if target == source {
+                  (model, @moui.Effect::none())
+                } else {
+                  model.rename_source = source
+                  model.rename_target = target
+                  update(model, RenameApplyRequested, services)
+                }
+              }
+            }
           }
         }
       }
@@ -4495,11 +4530,11 @@ pub fn update(
         }
       }
     NewFileInFolderRequested(folder) => {
-      prompt_show(model, PromptKind::NewFile, folder, "untitled.md")
+      prompt_show(model, PromptKind::NewFile, folder, "")
       (model, @moui.Effect::none())
     }
     NewFolderInFolderRequested(folder) => {
-      prompt_show(model, PromptKind::NewFolder, folder, "untitled-folder")
+      prompt_show(model, PromptKind::NewFolder, folder, "")
       (model, @moui.Effect::none())
     }
     RenamePathRequested(path) =>
@@ -4514,13 +4549,10 @@ pub fn update(
       if path == "" {
         (model, @moui.Effect::none())
       } else {
-        prompt_show(
-          model,
-          PromptKind::MovePath,
-          path,
-          prompt_parent_folder(path),
-        )
-        (model, @moui.Effect::none())
+        // A move picks a destination folder; the picker is the palette in
+        // folder mode, so an invalid destination never has to be typed.
+        model.move_source = path
+        update(model, PaletteOpen(PaletteMode::Folders), services)
       }
     RevealPathRequested(folder) => {
       let effects = reveal_folder_effects(model, folder)
@@ -4551,8 +4583,11 @@ pub fn update(
       if !model.prompt_open {
         (model, @moui.Effect::none())
       } else {
-        let value = model.prompt_value.trim().to_owned()
         let kind = model.prompt_kind
+        let typed = model.prompt_value.trim().to_owned()
+        // An empty create submit means "use the default name"; rename still
+        // requires a real name.
+        let value = if typed == "" { prompt_default_name(kind) } else { typed }
         let source = model.prompt_target
         match kind {
           NewFile | NewFolder =>
@@ -4594,22 +4629,6 @@ pub fn update(
                 update(model, RenameApplyRequested, services)
               }
             }
-          MovePath => {
-            let name = @domain.file_name(source) catch { _ => source }
-            let target = prompt_join(value, name)
-            if !prompt_move_allowed(source, target) {
-              model.prompt_error = trm(
-                model, "不能移动到自身或其子目录。", "Cannot move a path into itself or its own subfolder.",
-              )
-              (model, @moui.Effect::none())
-            } else {
-              model.prompt_open = false
-              model.prompt_error = ""
-              model.rename_source = source
-              model.rename_target = target
-              update(model, RenameApplyRequested, services)
-            }
-          }
         }
       }
     PromptCreated(file, result) =>

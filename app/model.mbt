@@ -46,7 +46,6 @@ pub(all) enum PromptKind {
   NewFile
   NewFolder
   RenamePath
-  MovePath
 }
 
 ///|
@@ -208,6 +207,9 @@ pub(all) enum PaletteMode {
   Search
   Layout
   Line
+  /// Folder picker for moving a file; entered from the tree action, not from
+  /// a palette tab, so there is no matching tab in the tab row.
+  Folders
 }
 
 ///|
@@ -256,6 +258,7 @@ pub fn PaletteMode::label(self : PaletteMode) -> String {
     Search => "搜索"
     Layout => "布局"
     Line => "行"
+    Folders => "文件夹"
   }
 }
 
@@ -270,6 +273,7 @@ pub fn PaletteMode::display_label(
     Search => tr(language, "搜索", "Search")
     Layout => tr(language, "布局", "Layout")
     Line => tr(language, "跳转行", "Go to Line")
+    Folders => tr(language, "移动到", "Move to")
   }
 }
 
@@ -295,6 +299,10 @@ pub fn PaletteMode::placeholder(
     Line =>
       tr(
         language, "输入行号，回车跳转…", "Type a line number and press Enter…",
+      )
+    Folders =>
+      tr(
+        language, "输入目标文件夹，回车移动…", "Type a destination folder, Enter to move…",
       )
   }
 }
@@ -756,6 +764,11 @@ pub(all) struct AppModel {
   mut prompt_target : String
   mut prompt_value : String
   mut prompt_error : String
+  /// Set when a prompt opens; the event observer focuses its text field before
+  /// the next event, so the dialog is typeable without a click.
+  mut prompt_focus_pending : Bool
+  /// File being moved by the folder picker. Empty when the picker is closed.
+  mut move_source : String
   mut context_target : ContextTarget
   mut inspector_tab : InspectorTab
   mut sidebar_tab : SidebarTab
@@ -965,6 +978,8 @@ pub fn AppModel::new(
     prompt_target: "",
     prompt_value: "",
     prompt_error: "",
+    prompt_focus_pending: false,
+    move_source: "",
     context_target: ContextTarget::ContextNone,
     inspector_tab: InspectorTab::Outline,
     sidebar_tab: SidebarTab::Files,

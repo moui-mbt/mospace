@@ -309,3 +309,16 @@
 | 白盒测试 | completed | 新增 `app/prompt_wbtest.mbt` 7 条：单段名校验、重命名交接与无操作关闭、移动保留文件名与自嵌套拒绝、打开所在目录展开祖先、同名冲突就地报错、新文件夹默认名与分隔符拒绝；`commands_wbtest` 新增 1 条断言文件菜单含五项且文件行以其父目录为目标；全量 305/305（app 153，A 层 288 → +17，其中 B1/B5/C/B4 九条、本批八条） |
 | 截图 | completed | 目录 `/home/chuang/.dsh/bot/workspace/mospace-b2-shots/`：`01-new-file-prompt.png`、`02-new-file-created.png`、`03-rename-prompt.png`、`04-renamed.png`、`05-file-moved.png`、`06-reveal-folder.png`、`07-narrow-picker.png`，均 1280×800 |
 | 待复核 | pending | Linux 的 MoUI 后端没有原生右键菜单宿主（`ShowMenu` 只在 macOS/Windows 实现），本机只能从命令面板触发同一批动作；右键菜单项本身由 `context_menu_commands` 的白盒测试覆盖，macOS 实机未复测。提示框打开时输入框不会自动获得键盘焦点，需点一下或用 Tab 走过去 |
+
+## 2026-11-24 B 层收尾：提示框自动聚焦、文件夹选择器与 Linux 菜单宿主评估
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 提示框自动聚焦 | completed | 输入框加稳定键 `prompt-input`（`View::key`），`prompt_show` 置 `prompt_focus_pending`，`app/program.mbt` 的事件观察者在下一个事件前调 `AppRuntime::focus_key("prompt-input")`；实机从命令面板打开「新建文件」后**不点输入框**直接键入 `kbd-created.md` 并回车，`docs/kbd-created.md` 写入成功 |
+| 新建默认名 | completed | 提示框打开时输入框为空、占位符显示默认名（`untitled.md` / `untitled-folder`）；空提交即采用默认名，避免文本控件光标落在开头时键入内容被前缀到默认名之前（此前出现 `auto-focus.mduntitled.md`）|
+| 移动文件夹选择器 | completed | `PaletteMode` 新增 `Folders`：`MovePathRequested` 置 `move_source` 后以文件夹模式打开命令面板；列表由 `palette_folder_results` 生成（根目录 + 文件树目录 + 索引文档父目录，去重排序，过滤掉源目录与源目录子树），行显示文件夹图标/名称/路径，面板头改成「移动 <文件> 到哪个文件夹？」；方向键选择、回车移动、Esc 取消；实机把 `docs/auto-focus.md` 移回 `notes` 成功，磁盘与标签栏同步 |
+| 代码整理 | completed | `PromptKind` 去掉 `MovePath`（改由选择器承担）；`.mbti` 新增 `PaletteMode::Folders`、两个 `AppModel` 字段，删除 `PromptKind::MovePath` |
+| Linux 右键菜单宿主评估 | assessed | MoUI 的 Linux 宿主**已有** `ShowMenu` 实现：`moui/backend/linux/linux_service_host.c:935` 的 `moui_linux_show_menu` 把命令表转成 zenity / kdialog 的命令行并捕获选中行，两者都不存在时返回 -2（不可用）。本机没有 zenity/kdialog；noble 的 zenity 4 依赖 `libgtk-4`/`libadwaita`（未装），zenity 3.42/3.28 依赖 `libwebkit2gtk-4.0`（未装），只有 `libgtk-3.so.0` 在。因此不是 MoUI 缺实现，而是依赖一个可选的外部对话框程序；桌面发行版自带 zenity 时右键菜单可用，无头服务器/CI 不可用 |
+| 白盒测试 | completed | `prompt_wbtest` 调整为选择器语义（2 条：列表过滤与接受移动、源目录子树不出现在列表），新增默认名与自动聚焦状态断言；全量 **306/306**（app 154，上一批 305 → +1 净增，移动用例从 1 条改为 2 条） |
+| 截图 | completed | `/home/chuang/.dsh/bot/workspace/mospace-b2.1-shots/`：`01-new-file-autofocus.png`（未点击直接键入）、`02-move-folder-picker.png`（移动选择器，notes 选中）、`03-kbd-created.png`（`docs/kbd-created.md` 已创建并打开），均 1280×800 |
+| 建议 | pending | 0.9.0 若要 Linux 右键菜单在任何环境可用，需要 MoUI 增加「不依赖 zenity/kdialog 的视图级菜单回退」（复用 `context_menu_region`/命令表，估 1–1.5d）；否则只能把 zenity/kdialog 作为 Linux 运行依赖写进文档，并在桌面发行版上验收。MoSpace 侧两种方案都不用再改 |

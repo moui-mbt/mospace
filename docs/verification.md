@@ -423,7 +423,7 @@ MOUI_FIRST_FRAME_EXIT=1 ./_build/native/debug/build/cmd/macos/macos.exe /tmp/mos
 
 - 上一轮只验证 1280 宽窗口；960×760 窄窗口已在「窄窗口与编辑岛圆角复验」一节补齐，更窄布局被 macOS 钳制在 960pt。
 - 链接 hover 光标形状、触控板双指手势与 Windows/Linux 未验证。
-- `vendor/moui_richtext` 是 Apache-2.0 的本地分叉；升级上游时需重放 WikiLink 与调色板补丁，fork 内未参与构建的测试/辅助包不计入 MoSpace 构建。
+- `moui_richtext` 经 registry 0.8.0 依赖；WikiLink、阅读器调色板与表格修复由上游提供并有上游测试，MoSpace 只保留 `mospace-wiki:` scheme 解码与双链回归测试。
 
 ## 2026-11-20 窄窗口与编辑岛圆角复验
 

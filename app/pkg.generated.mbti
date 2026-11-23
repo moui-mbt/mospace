@@ -12,11 +12,11 @@ import {
   "wzzc-dev/MoSpace/services/refactor",
   "wzzc-dev/MoSpace/services/remote",
   "wzzc-dev/MoSpace/services/terminal",
-  "wzzc-dev/MoSpace/vendor/moui_richtext",
   "wzzc-dev/MoSpace/workbench",
   "wzzc-dev/moui/core",
   "wzzc-dev/moui/runtime",
   "wzzc-dev/moui/services",
+  "wzzc-dev/moui_richtext",
 }
 
 // Values
@@ -135,8 +135,6 @@ pub fn tr(@domain.Language, String, String) -> String
 pub fn trm(AppModel, String, String) -> String
 
 pub fn update(AppModel, Msg, @services.AppServices) -> (AppModel, @core.Effect[Msg])
-
-pub fn wiki_link_url(String, String) -> String
 
 pub fn window_background_color() -> @core.Color
 

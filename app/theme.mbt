@@ -521,12 +521,21 @@ pub fn rich_text_palette() -> @moui_richtext.MarkdownRichTextPalette {
 }
 
 ///|
-/// Every note session is created with the MoSpace palette so the first frame
-/// already paints links in the app accent, without a re-projection pass.
+/// Wikilink parsing is opt-in and the routing scheme stays app-owned: the
+/// library only prefixes raw targets with `mospace-wiki:` when they leave it.
+fn wiki_link_options() -> @moui_richtext.MarkdownWikiLinkOptions? {
+  Some(@moui_richtext.MarkdownWikiLinkOptions::new(WIKI_SCHEME_PREFIX))
+}
+
+///|
+/// Every note session is created with the MoSpace palette and wikilink syntax,
+/// so the first frame already paints links in the app accent, without a
+/// re-projection pass.
 pub fn note_session(source : String) -> @moui_richtext.MarkdownDocumentSession {
-  @moui_richtext.MarkdownDocumentSession::new(source).with_rich_text_palette(
-    Some(rich_text_palette()),
-  )
+  let session = @moui_richtext.MarkdownDocumentSession::new(source)
+  session
+  .with_rich_text_palette(Some(rich_text_palette()))
+  .with_wiki_links(wiki_link_options())
 }
 
 ///|

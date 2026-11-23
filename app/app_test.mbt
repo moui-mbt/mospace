@@ -419,7 +419,9 @@ test "link target click opens notes at headings and reports missing targets" {
     opened,
     LinkTargetClicked(
       "notes/引用.md",
-      @app.wiki_link_url("设计", "保存流程"),
+      @moui_richtext.MarkdownWikiLinkOptions::new("mospace-wiki:").resolve(
+        "设计#保存流程",
+      ),
     ),
     services,
   )

@@ -33,7 +33,6 @@ services/terminal/     PTY 会话、openseek 式 ack 窗口流控、转写解码
 services/remote/       经系统 ssh 的远端目录/文件读取
 workbench/             文档 Store、标签、编辑组、导航、布局
 app/                   MoUI 模型、命令目录、终端/远程/设置面板、Program
-vendor/moui_richtext/  RichText 编辑器/阅读器的本地补丁分叉（WikiLink、⌘/Ctrl-点击、调色板）
 cmd/macos|windows|linux/ 三平台宿主入口
 ```
 
@@ -227,7 +226,7 @@ RemoteList / RemoteRead → worker(ssh) → RemoteListed / RemoteFileLoaded → 
 12. **阅读是标签视图**：`NoteEdit`/`NoteRead` 属于 `Tab`，随布局 JSON 保存；分屏各栏、同一路径的不同标签都可独立停留，离开阅读需要显式动作，避免隐式重置用户刚进入的阅读状态。
 13. **专注是临时视图**：`focus_mode` 只在当前进程生效，显隐与居中列都由视图叠加，不写布局设置；退出即回到用户上次保存的布局，避免一次专注切换永久改写工作台。
 14. **显隐是布局字段**：检查器折叠由 `layout.show_right` 持久化，标签条右端 `▤`、活动栏 `▤`、`⌘⌥I` 和命令面板都只改这一字段；命令面板的页签命令与 AI 入口负责显式展开，保证隐藏后仍有可见的恢复路径。
-15. **富文本补丁收在 fork**：`vendor/moui_richtext` 在 Apache-2.0 下保留上游代码，只加 WikiLink 解析/重建、⌘/Ctrl-点击跳转与可注入调色板三项最小改动；`light()` 保持默认，MoSpace 通过 `rich_text_palette()` 只改链接色。
+15. **富文本能力取自上游**：`moui_richtext` 0.8.0 提供阅读器调色板、opt-in WikiLink（scheme 由 app 注入）、`compact_blank_gaps` 与表格修复；MoSpace 只在 `theme.mbt` 注入 `mospace-wiki:` scheme 并在 `markdown_pane` 打开阅读选项，不再维护本地分叉。
 16. **终端流控照抄 openseek**：16 KiB 块、256 KiB 高水位、20 ms 欠账轮询，ack 用累计序列号而不是逐块确认，块边界重启时不用重新对齐计数。
 17. **终端不做字符网格**：MoUI 没有逐键扫描和终端模拟，采用转写区 + 整行输入；不假装实现 VT 终端，避免半成品键盘/光标语义。
 18. **终端轮询用 worker job 而不是 timer**：Linux 后端没有 GLib 主循环，`environment.timer()` 不 tick；自续约 job 让 X11 上也能按墙钟推进，同时只保留一个在飞 poll，不会堵住 worker 队列。
@@ -244,7 +243,7 @@ RemoteList / RemoteRead → worker(ssh) → RemoteListed / RemoteFileLoaded → 
 ## 许可与来源
 
 - MoUI、MoUI Studio：Apache-2.0。
-- `vendor/moui_richtext`：MoUI 0.6.2 / Apache-2.0 的本地分叉，许可原文见 `vendor/moui_richtext/LICENSE`，补丁说明见 `vendor/moui_richtext/README.mospace.md`。
+- `moui_richtext`（`wzzc-dev/moui_richtext`）：上游 Apache-2.0 addon，经 registry 依赖；MoSpace 不再内联源码。
 - `mizchi/markdown`：MIT。
 - `moonbitlang/async`、`moonbitlang/x`：Apache-2.0。
 - `moonbitlang/openseek`：Apache-2.0；终端流控与启动参数只借鉴设计，未复制源码。

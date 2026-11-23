@@ -3441,10 +3441,12 @@ fn markdown_pane(
 ) -> @core.View[Msg] {
   @views.scroll_view(
     @moui_richtext.markdown_viewer(
-      source=display_source_with_wikilinks(source),
+      source~,
       size=@core.Size::new(width~, height=0.0),
       font=ui_font(font_size),
       palette=Some(rich_text_palette()),
+      compact_blank_gaps=true,
+      wiki_links=wiki_link_options(),
       foreground=ui_text(),
       background=@core.Brush::solid(ui_surface()),
       on_link_click=Some(target => pane_link_message(group, path, target)),

@@ -273,3 +273,11 @@
 | 回归测试 | completed | `moon fmt` / `moon info` 退出 0；`moon check --target native --deny-warn` 0/0；`moon test --target native` 152/152；`moon build --target native` 退出 0；`git diff --check` 退出 0 |
 | 截图 | completed | 新增 `docs/screenshots/mospace-icon-slot.png`（960×760 全窗，2× 采集 1920×1520）、`docs/screenshots/mospace-icon-slot-zoom.png`（上：侧栏 `▦` 距卡边；下：标签栏 `▤` 距岛边）、`docs/screenshots/mospace-narrow-header.png`、`docs/screenshots/mospace-narrow-header-zoom.png`（窄分栏堆叠头部 3×） |
 | 待复核 | pending | 侧栏拖到 180pt 最小宽度时未逐档截图（算式已被 120–420pt 白盒覆盖）；合成 ⌘\ 在脚本注入下不触发拆分，实机改用活动栏 `◫`；单栏 + 检查器收起时点 `◫` 曾让窗口消失一次，本轮未复现；Windows/Linux 未验收 |
+
+## 2026-11-23 迁移到 moui_richtext 0.8.0
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 删除本地分叉 | completed | 删 `vendor/moui_richtext`（59 文件 / 38,520 行）；`moon.mod` 改 registry `moui@0.8.0`、`moui_richtext@0.8.0`、`moui_skia_renderer@0.8.0`、`moui_webview@0.8.0`；`app/moon.pkg` 改回 registry import |
+| WikiLink | completed | 会话 `with_wiki_links(Some(MarkdownWikiLinkOptions::new("mospace-wiki:")))`；阅读器用 `wiki_links~`、`palette~`、`compact_blank_gaps~=true`；`app/wiki_link_wbtest.mbt` 6 项覆盖 opt-in、默认关闭、embed/行内代码保持字面、片段锚点、调色板刷新保留、scheme 解码 |
+| 验证 | completed | 冻结 MoUI commit `24b2f88`（tree `eba12359`）；`moon fmt --check` 与 11 个包 `moon check` 全 exit 0；逐包测试 282/282；负向验证拆掉 `with_wiki_links` 后 4 项双链测试失败 |

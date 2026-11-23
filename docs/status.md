@@ -322,3 +322,12 @@
 | 白盒测试 | completed | `prompt_wbtest` 调整为选择器语义（2 条：列表过滤与接受移动、源目录子树不出现在列表），新增默认名与自动聚焦状态断言；全量 **306/306**（app 154，上一批 305 → +1 净增，移动用例从 1 条改为 2 条） |
 | 截图 | completed | `/home/chuang/.dsh/bot/workspace/mospace-b2.1-shots/`：`01-new-file-autofocus.png`（未点击直接键入）、`02-move-folder-picker.png`（移动选择器，notes 选中）、`03-kbd-created.png`（`docs/kbd-created.md` 已创建并打开），均 1280×800 |
 | 建议 | pending | 0.9.0 若要 Linux 右键菜单在任何环境可用，需要 MoUI 增加「不依赖 zenity/kdialog 的视图级菜单回退」（复用 `context_menu_region`/命令表，估 1–1.5d）；否则只能把 zenity/kdialog 作为 Linux 运行依赖写进文档，并在桌面发行版上验收。MoSpace 侧两种方案都不用再改 |
+
+## 2026-11-24 依赖切到 registry 0.9.0
+
+| 能力 | 状态 | 证据 |
+|---|---|---|
+| 依赖切换 | completed | `moon.mod` 的五个 MoUI 族 pin 全部改 `0.9.0`（`moui`、`moui_richtext`、`moui_markdown`、`moui_skia_renderer`、`moui_webview`），`moui.project.json` 的 `mouiVersion` 同步为 `0.9.0`；本机 registry 索引此前没有 0.9.0，先跑 `moon update`（`Registry index updated successfully`）再解析 |
+| 解析证据 | completed | `moon tree` exit 0，MoUI 族 11 行全部 0.9.0（`moui@0.9.0`、`moui_markdown@0.9.0`、`moui_richtext@0.9.0`、`moui_skia_renderer@0.9.0`、`moui_skia@0.9.0`、`moui_webview@0.9.0`），没有 0.8.x 残留、没有指向本地源码副本的路径依赖；完整树 `/home/chuang/.dsh/bot/workspace/mospace-b3-shots/moon-tree-0.9.0.txt` |
+| 门禁 | completed | `moon fmt --check` exit 0；11 个包 `moon check` 全部 exit 0、0 error；逐包 `moon test` **306/306**（app 154、domain 26、ai 10、filesystem 20、index 10、recovery 3、refactor 7、remote 4、terminal 42、workbench 30），与切依赖前的 0.8.0 基线一致，说明 0.9.0 的纯增量改动没有行为漂移 |
+| 双链回归 | completed | `app/wiki_link_wbtest.mbt` 7 条全过（opt-in、默认关闭、片段锚点、embed 与行内代码保持字面、palette 刷新保留、`[[notes/q\|队列]]` 增量编辑后 text/target 仍保留）；`moon test app -f "*wiki*"` 8/8（含 `navigation_wbtest` 的 `wiki link text uses a path target and readable alias`），`*embeds*` 1/1 |

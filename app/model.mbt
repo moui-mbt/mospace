@@ -792,6 +792,11 @@ pub(all) struct AppModel {
   /// In-flight chunked reads keyed by path. Layout restore can legitimately
   /// load several documents at once, so this is a map rather than one slot.
   mut file_loads : Map[String, FileLoad]
+  /// Why a path failed to open, keyed by path. A failed read leaves no
+  /// document and no in-flight load, so without this the editor pane would sit
+  /// on the "Reading …" placeholder forever; the pane shows the reason instead
+  /// and the next successful read clears it.
+  mut file_open_errors : Map[String, String]
   mut note_source_mode : Bool
   mut code_query : String
   mut code_scroll : Double
@@ -1003,6 +1008,7 @@ pub fn AppModel::new(
     hover_key: "",
     pending_location: None,
     file_loads: Map([]),
+    file_open_errors: Map([]),
     note_source_mode: false,
     code_query: "",
     code_scroll: 0.0,

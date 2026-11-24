@@ -1575,6 +1575,39 @@ pub fn app_overlay_host(
   base : @core.View[Msg],
   model : AppModel,
 ) -> @core.View[Msg] {
+  let find_slot = find_bar_slot(model)
+  let find_bar = if find_slot.narrow {
+    narrow_find_bar_view(model, find_slot.width)
+  } else {
+    note_find_bar_view(
+      model,
+      width=find_slot.width,
+      compact=find_slot.compact,
+      tight=find_slot.tight,
+    )
+  }
+  // An opaque panel behind the controls: without it the document text shows
+  // through the gaps between fields and buttons and the bar reads as scattered
+  // fragments over the page. VSCode's find widget floats on the same kind of
+  // card.
+  let find_panel = @views.container(
+    find_bar,
+    width=find_slot.width,
+    height=find_slot.height,
+    background=ui_surface(),
+    corner_radius=8.0,
+    border=Some(
+      @core.BorderStyle::new(brush=@core.Brush::solid(ui_border()), width=1.0),
+    ),
+    padding=0.0,
+  )
+  let find_content = if find_slot.clip {
+    // A pane below the compact row's 604pt: clip instead of letting the
+    // trailing buttons paint over the neighbouring pane.
+    @views.rounded_clip(find_panel, radius=8.0)
+  } else {
+    find_panel
+  }
   let specs : Array[@views.PresentationSpec[Msg]] = [
     @views.PresentationSpec::new(
       id="mospace-tab-overflow",
@@ -1591,9 +1624,9 @@ pub fn app_overlay_host(
     @views.PresentationSpec::new(
       id="mospace-find",
       kind=@views.PresentationKind::Popover,
-      content=note_find_bar_view(model),
+      content=find_content,
       anchor=@views.PresentationAnchor::Viewport(
-        @core.Point::new(x=280.0, y=96.0),
+        @core.Point::new(x=find_slot.x, y=find_slot.y),
       ),
       modality=@views.PresentationModality::NonModal,
       dismiss=@views.PresentationDismissPolicy::new(

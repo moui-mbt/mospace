@@ -215,6 +215,7 @@ pub(all) struct AppModel {
   mut hover_key : String
   mut pending_location : @workbench.Location?
   mut file_loads : Map[String, FileLoad]
+  mut file_open_errors : Map[String, String]
   mut note_source_mode : Bool
   mut code_query : String
   mut code_scroll : Double
@@ -350,6 +351,17 @@ pub fn FileViewMode::label(Self) -> String
 pub fn FileViewMode::not_equal(Self, Self) -> Bool
 pub fn FileViewMode::to_json(Self) -> @json.Json
 pub fn FileViewMode::to_repr(Self) -> @debug.Repr
+
+pub(all) struct FindBarSlot {
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+  compact : Bool
+  tight : Bool
+  narrow : Bool
+  clip : Bool
+}
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) enum FindOption {

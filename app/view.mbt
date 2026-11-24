@@ -3447,9 +3447,131 @@ fn note_find_status(model : AppModel) -> String {
 }
 
 ///|
-fn note_find_bar_view(model : AppModel) -> @core.View[Msg] {
+/// The 2pt-gap variant used when a pane cannot hold the normal compact row.
+/// Only the horizontal spacing scale changes, so the bar keeps the app's
+/// palette and typography.
+fn find_bar_tight_theme() -> @core.Theme {
+  let base = app_theme()
+  base.with_spacing_scale(@core.SpacingScale::{
+    xs: 2.0,
+    sm: base.spacing_scale.sm,
+    md: base.spacing_scale.md,
+    lg: base.spacing_scale.lg,
+    xl: base.spacing_scale.xl,
+  })
+}
+
+///|
+/// Where the find bar goes: inside the active editor pane's content box, not at
+/// a fixed window coordinate. The bar is ~968pt with its Find/Replace captions
+/// and ~608pt in the compact form (MoUI 0.9.0's `compact` flag), so panes
+/// narrower than the full row switch to compact and still cap the bar at the
+/// space that is actually there.
+pub(all) struct FindBarSlot {
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+  compact : Bool
+  /// True when the pane cannot hold the normal compact row (624pt): the bar is
+  /// laid out with 2pt gaps so all controls still fit at 604pt.
+  tight : Bool
+  /// True when even the tight row is wider than the pane: the two-row app
+  /// layout takes over instead. Only a very small split still needs the clip.
+  narrow : Bool
+  /// True when the pane is narrower than any complete row: paint is clipped to
+  /// the slot so trailing controls cannot land on the neighbouring pane.
+  clip : Bool
+}
+
+///|
+fn find_bar_slot(model : AppModel) -> FindBarSlot {
+  // `markdown_find_bar` lays out fixed-width children: ~1016pt with the
+  // Find/Replace captions and ~624pt in the compact form (both measured with
+  // the desktop theme's 8pt xs gap). Halving the gap again (2pt) drops the
+  // compact row to 604pt, which is what a 1280 window with both side panels
+  // actually has room for.
+  let full_content_width = 1016.0
+  let compact_content_width = 624.0
+  let tight_compact_content_width = 604.0
+  let tab_strip_height = 41.0
+  let bar_gap = 6.0
+  let mut pane_x = 0.0
+  let mut pane_y = 0.0
+  let mut pane_width = 0.0
+  let mut found = false
+  for bounds in model.pane_bounds {
+    if bounds.pane == model.layout.active_pane {
+      pane_x = bounds.x
+      pane_y = bounds.y
+      pane_width = bounds.width
+      found = true
+    }
+  }
+  if !found {
+    // The pane renderer records frames while it builds the tree and the overlay
+    // host is built after it, so only the first frame lacks bounds; fall back to
+    // the cached editor origin for that one frame.
+    pane_x = model.editor_origin_x
+    pane_y = model.editor_origin_y
+    pane_width = full_content_width + 36.0
+  }
+  // The full row needs 1016pt; below it the bar switches to compact, and when
+  // even the 624pt compact row does not fit it tightens the gaps to 2pt.
+  let compact = pane_width - 4.0 < full_content_width
+  let fits_compact = compact_content_width <= pane_width - 2.0
+  let tight = compact && !fits_compact
+  let content_width = if compact {
+    if tight {
+      tight_compact_content_width
+    } else {
+      compact_content_width
+    }
+  } else {
+    full_content_width
+  }
+  // Below the tight row's 604pt the app switches to a two-row layout whose
+  // widths are computed from the pane; only an extreme split (< 400pt) still
+  // clips the two-row layout.
+  let narrow = pane_width - 2.0 < tight_compact_content_width
+  let bar_width = if narrow {
+    (pane_width - 2.0).max(96.0)
+  } else {
+    content_width.min((pane_width - 2.0).max(96.0))
+  }
+  let margin = ((pane_width - bar_width) / 2.0).min(18.0)
+  // The note header is 79pt tall on one row and 109pt when it stacks; keep the
+  // bar below the breadcrumb row either way.
+  let header_height = if pane_width - 36.0 < 206.0 { 109.0 } else { 79.0 }
+  {
+    x: pane_x + pane_width - bar_width - margin,
+    y: pane_y + tab_strip_height + header_height + bar_gap,
+    width: bar_width,
+    height: if narrow {
+      72.0
+    } else {
+      42.0
+    },
+    compact,
+    tight,
+    narrow,
+    clip: if narrow {
+      bar_width < 400.0
+    } else {
+      bar_width < content_width
+    },
+  }
+}
+
+///|
+fn note_find_bar_view(
+  model : AppModel,
+  width~ : Double,
+  compact~ : Bool,
+  tight~ : Bool,
+) -> @core.View[Msg] {
   @moui_markdown.markdown_find_bar(
-    theme=app_theme(),
+    theme=if tight { find_bar_tight_theme() } else { app_theme() },
     query=model.note_find,
     replace_text=model.note_replace,
     options=model.note_find_options,
@@ -3466,7 +3588,8 @@ fn note_find_bar_view(model : AppModel) -> @core.View[Msg] {
     on_replace_current=NoteReplaceCurrent,
     on_replace_all=NoteReplaceAll,
     on_close=NoteFindClosed,
-    width=960.0,
+    width~,
+    compact~,
     find_label=trm(model, "查找", "Find"),
     replace_label=trm(model, "替换", "Replace"),
     search_placeholder=trm(model, "在笔记中查找", "Find in note"),
@@ -3480,6 +3603,164 @@ fn note_find_bar_view(model : AppModel) -> @core.View[Msg] {
     next_tooltip=trm(model, "下一个匹配", "Next match"),
     close_tooltip=trm(model, "关闭查找", "Close find bar"),
     key_prefix="mospace-find",
+  )
+}
+
+///|
+/// Two-row find bar for a pane that cannot hold the single-row compact layout
+/// (~604pt). The query and replace fields take the flexible width, so every
+/// control stays present instead of being clipped off the right edge. This is
+/// app-side chrome: MoUI's `markdown_find_bar` keeps fixed-width children, and
+/// the same Msgs drive both shapes.
+fn narrow_find_bar_view(model : AppModel, width : Double) -> @core.View[Msg] {
+  let status_width = if width >= 360.0 { 44.0 } else { 0.0 }
+  let query_width = (width - 34.0 * 3.0 - 12.0 - 44.0).max(90.0)
+  let query_field = @views.text_field(
+      model.note_find,
+      on_input=query => NoteFindChanged(query),
+      on_submit=Some(NoteFindNext),
+      placeholder=trm(model, "在笔记中查找", "Find in note"),
+      variant=@views.TextFieldVariant::Outline,
+      theme=app_theme(),
+      width=query_width,
+      height=34.0,
+    )
+    .key("mospace-find-find-query")
+    .accessibility_label(trm(model, "在笔记中查找", "Find in note"))
+  let first_row = @views.row(
+    [
+      query_field,
+      @views.text(
+        note_find_status(model),
+        role=Caption,
+        width=status_width,
+        height=34.0,
+        theme=app_theme(),
+      )
+      .font(ui_font(11.0))
+      .foreground(ui_muted()),
+      icon_button(
+        model,
+        "chevron-left",
+        NoteFindPrev,
+        trm(model, "上一个匹配", "Previous match"),
+        34.0,
+        34.0,
+      ),
+      icon_button(
+        model,
+        "chevron-right",
+        NoteFindNext,
+        trm(model, "下一个匹配", "Next match"),
+        34.0,
+        34.0,
+      ),
+      icon_button(
+        model,
+        "x",
+        NoteFindClosed,
+        trm(model, "关闭查找", "Close find bar"),
+        34.0,
+        34.0,
+      ),
+    ],
+    spacing=4.0,
+    align=Center,
+  ).frame(width~, height=34.0)
+  let replace_width = (width - 34.0 * 5.0 - 16.0 - 128.0).max(90.0)
+  let replace_field = @views.text_field(
+      model.note_replace,
+      on_input=text => NoteReplaceChanged(text),
+      on_submit=Some(NoteReplaceCurrent),
+      placeholder=trm(model, "替换为", "Replace with"),
+      variant=@views.TextFieldVariant::Outline,
+      theme=app_theme(),
+      width=replace_width,
+      height=34.0,
+    )
+    .key("mospace-find-replace-text")
+    .accessibility_label(trm(model, "替换为", "Replace with"))
+  let second_row = @views.row(
+    [
+      replace_field,
+      find_option_chip(
+        "Aa",
+        MatchCase,
+        model.note_find_options.case_sensitive,
+        trm(model, "区分大小写", "Match case"),
+      ),
+      find_option_chip(
+        "W",
+        WholeWord,
+        model.note_find_options.whole_word,
+        trm(model, "全词匹配", "Whole word"),
+      ),
+      find_option_chip(
+        ".*",
+        Regex,
+        model.note_find_options.regex,
+        trm(model, "正则表达式", "Regex"),
+      ),
+      @views.button(
+        trm(model, "替换", "Replace"),
+        on_click=NoteReplaceCurrent,
+        variant=Tonal,
+        width=64.0,
+        height=34.0,
+      ),
+      @views.button(
+        trm(model, "全部", "All"),
+        on_click=NoteReplaceAll,
+        variant=Tonal,
+        width=64.0,
+        height=34.0,
+      ),
+    ],
+    spacing=4.0,
+    align=Center,
+  ).frame(width~, height=34.0)
+  @views.column([first_row, second_row], spacing=4.0).frame(width~, height=72.0)
+}
+
+///|
+/// An option chip drawn with the app's own container instead of a themed
+/// Button: over the note canvas a Ghost/Outline Button chip lets the document
+/// text show through and the glyph disappears, while a solid app chip paints
+/// above the canvas like the rest of the app chrome.
+fn find_option_chip(
+  glyph : String,
+  option : FindOption,
+  active : Bool,
+  label : String,
+) -> @core.View[Msg] {
+  let glyph_view = @views.center(
+    @views.text(glyph, role=Caption, width=34.0, height=34.0, align=TextCenter)
+    .font(ui_font(11.0))
+    .foreground(if active { ui_accent() } else { ui_muted() }),
+    width=34.0,
+    height=34.0,
+  )
+  let chip = @views.container(
+    glyph_view,
+    width=34.0,
+    height=34.0,
+    background=if active { ui_accent_soft() } else { ui_surface() },
+    corner_radius=6.0,
+    border=Some(
+      @core.BorderStyle::new(
+        brush=@core.Brush::solid(if active { ui_accent() } else { ui_border() }),
+        width=1.0,
+      ),
+    ),
+    padding=0.0,
+  )
+  action_control(
+    chip,
+    NoteFindOptionToggled(option),
+    label,
+    key="mospace-find-option-" + glyph,
+    role=@core.SemanticsRole::Button,
+    radius=6.0,
   )
 }
 
@@ -4237,6 +4518,69 @@ fn read_only_banner(
 }
 
 ///|
+/// A tab whose file failed to read: name the path, show why, and offer to close
+/// the tab. Without this the pane would keep the "Reading …" placeholder
+/// forever, because a failed read leaves neither a document nor an in-flight
+/// load behind.
+fn file_open_error_stage(
+  model : AppModel,
+  path : String,
+  reason : String,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let text_width = (width - 64.0).max(180.0)
+  let close_button = @views.button(
+    trm(model, "关闭标签", "Close Tab"),
+    on_click=CloseTabRequested(path),
+    variant=Tonal,
+    width=112.0,
+    height=32.0,
+  )
+  @views.center(
+    @views.column(
+      [
+        @views.text(
+          trm(model, "无法打开 ", "Cannot open ") + path,
+          role=Body,
+          width=text_width,
+          height=24.0,
+          align=TextCenter,
+        )
+        .font(ui_font(13.0))
+        .foreground(ui_text()),
+        @views.text(
+          reason,
+          role=Caption,
+          width=text_width,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_muted()),
+        @views.text(
+          trm(
+            model, "文件可能已被移动或删除；重新打开会再次尝试读取。",
+            "The file may have been moved or deleted; reopening retries the read.",
+          ),
+          role=Caption,
+          width=text_width,
+          height=20.0,
+          align=TextCenter,
+        )
+        .font(ui_font(11.0))
+        .foreground(ui_faint()),
+        close_button,
+      ],
+      spacing=8.0,
+      align=Center,
+    ),
+    width~,
+    height~,
+  )
+}
+
+///|
 fn editor_area(
   model : AppModel,
   width : Double,
@@ -4310,13 +4654,18 @@ fn editor_area(
             language=model.settings.language,
           )
         None =>
-          label(
-            trm(model, "正在读取 ", "Reading ") +
-            path +
-            trm(model, " …", " …"),
-            13.0,
-            ui_muted(),
-          )
+          match model.file_open_errors.get(path) {
+            Some(reason) =>
+              file_open_error_stage(model, path, reason, width, height)
+            None =>
+              label(
+                trm(model, "正在读取 ", "Reading ") +
+                path +
+                trm(model, " …", " …"),
+                13.0,
+                ui_muted(),
+              )
+          }
       }
   }
 }

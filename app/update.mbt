@@ -393,12 +393,14 @@ fn advance_file_load(model : AppModel, path : String) -> Unit {
           @filesystem.read_file_chunk_sync(model.root, path, load.loaded, want),
         ) catch {
           err => {
+            let reason = err.to_string()
             model.file_loads.remove(path)
+            record_file_open_error(model, path, reason)
             model.set_status(
               trm(model, "无法读取 ", "Cannot read ") +
               path +
               trm(model, "：", ": ") +
-              err.to_string(),
+              reason,
               true,
             )
             None
@@ -409,6 +411,13 @@ fn advance_file_load(model : AppModel, path : String) -> Unit {
           Some(bytes) =>
             if bytes.length() == 0 && load.loaded == 0L && load.goal > 0L {
               model.file_loads.remove(path)
+              record_file_open_error(
+                model,
+                path,
+                trm(
+                  model, "文件为空或读取失败。", "the file is empty or the read failed.",
+                ),
+              )
               model.set_status(
                 trm(
                   model,
@@ -450,6 +459,7 @@ fn finish_file_load(model : AppModel, path : String) -> Unit {
     load.preview,
   ) catch {
     err => {
+      record_file_open_error(model, path, err.to_string())
       model.set_status(
         trm(model, "无法打开 ", "Cannot open ") +
         path +
@@ -461,6 +471,17 @@ fn finish_file_load(model : AppModel, path : String) -> Unit {
     }
   }
   apply_loaded_file(model, path, loaded, preview_bytes=load.loaded)
+}
+
+///|
+/// Remember why a path could not be opened. The editor pane reads this map to
+/// replace the placeholder that otherwise never leaves a tab whose read failed.
+fn record_file_open_error(
+  model : AppModel,
+  path : String,
+  reason : String,
+) -> Unit {
+  model.file_open_errors.set(path, reason)
 }
 
 ///|
@@ -482,8 +503,11 @@ fn start_file_load(model : AppModel, path : String) -> Bool {
   if model.store.is_open(path) {
     return true
   }
+  // A retry starts clean: the tab may be showing the previous failure.
+  model.file_open_errors.remove(path)
   let size = @filesystem.file_size_sync(model.root, path) catch {
     err => {
+      record_file_open_error(model, path, err.to_string())
       model.set_status(
         trm(model, "无法打开 ", "Cannot open ") +
         path +
@@ -1606,6 +1630,7 @@ fn reset_workspace(model : AppModel, root : String) -> Unit {
   model.hovered_resize = ResizeTarget::ResizeNone
   model.pending_location = None
   model.file_loads = Map([])
+  model.file_open_errors = Map([])
   model.history = @workbench.NavigationHistory::new()
   model.ai = AiPanelState::new()
   model.trash_entries = []
@@ -2197,6 +2222,7 @@ fn apply_loaded_file(
   preview_bytes~ : Int64 = 0L,
 ) -> Unit {
   let read_only = loaded.truncated
+  model.file_open_errors.remove(path)
   let was_open = model.store.is_open(path)
   let mut kept_dirty = false
   let mut reset_document = true
@@ -2439,7 +2465,8 @@ pub fn update(
       model.file_loads.remove(path)
       match result {
         Ok(loaded) => apply_loaded_file(model, path, loaded)
-        Err(message) =>
+        Err(message) => {
+          record_file_open_error(model, path, message)
           model.set_status(
             trm(model, "无法打开 ", "Cannot open ") +
             path +
@@ -2447,6 +2474,7 @@ pub fn update(
             message,
             true,
           )
+        }
       }
       (model, @moui.Effect::none())
     }
@@ -2637,6 +2665,8 @@ pub fn update(
             None => ()
           }
           ignore(model.layout.forget_path(path))
+          model.file_open_errors.remove(path)
+          model.file_loads.remove(path)
           if is_remote_path(path) {
             let remaining : Array[String] = []
             for remote_path in model.remote_docs {
@@ -2661,10 +2691,26 @@ pub fn update(
             true,
           )
         @workbench.NotFound =>
-          model.set_status(
-            trm(model, "文档不存在。", "Document not found."),
-            true,
-          )
+          match closing {
+            Some((tab, group)) => {
+              // A failed read or a restored tab owns a tab but no document; a
+              // close must drop the chrome instead of reporting "not found"
+              // and leaving the tab stuck on its placeholder.
+              remember_closed_tab(model, tab, group)
+              ignore(model.layout.forget_path(path))
+              model.file_open_errors.remove(path)
+              model.file_loads.remove(path)
+              model.set_status(
+                trm(model, "已关闭 ", "Closed ") + path,
+                false,
+              )
+            }
+            None =>
+              model.set_status(
+                trm(model, "文档不存在。", "Document not found."),
+                true,
+              )
+          }
       }
       (model, @moui.Effect::none())
     }

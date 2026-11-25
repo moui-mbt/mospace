@@ -350,11 +350,11 @@ test "inspector visibility toggles and reopens from inspector commands" {
   // A palette command that selects an inspector page must reveal the panel.
   let (revealed, _) = update(
     hidden_again,
-    SetInspectorTab(InspectorTab::Trash),
+    SetInspectorTab(InspectorTab::Ai),
     services,
   )
   assert_true(revealed.layout.show_right)
-  assert_true(revealed.inspector_tab is Trash)
+  assert_true(revealed.inspector_tab is Ai)
   assert_eq(revealed.status, "已显示检查器。")
 }
 

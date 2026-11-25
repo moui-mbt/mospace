@@ -21,6 +21,8 @@ import {
 }
 
 // Values
+pub const WORKER_COUNT : Int32 = 3
+
 pub fn active_outline_index(Array[@moui_richtext.MarkdownEditorOutlineItem], Int32) -> Int32
 
 pub fn app_commands(AppModel) -> Array[AppCommand]
@@ -374,7 +376,7 @@ pub(all) enum FindOption {
 pub(all) enum InspectorTab {
   Outline
   Links
-  Trash
+  Ai
 }
 pub fn InspectorTab::display_label(Self, @domain.Language) -> String
 pub fn InspectorTab::equal(Self, Self) -> Bool
@@ -702,6 +704,7 @@ pub(all) enum SidebarTab {
   Files
   Tags
   Remote
+  Trash
 }
 pub fn SidebarTab::display_label(Self, @domain.Language) -> String
 pub fn SidebarTab::equal(Self, Self) -> Bool

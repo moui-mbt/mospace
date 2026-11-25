@@ -450,8 +450,8 @@ fn min_pane_share(count : Int32) -> Double {
 ///|
 pub fn LayoutState::default() -> LayoutState {
   {
-    left_width: 260.0,
-    right_width: 320.0,
+    left_width: 240.0,
+    right_width: 300.0,
     split_ratios: [1.0],
     show_left: true,
     show_right: true,

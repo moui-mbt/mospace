@@ -584,11 +584,23 @@ fn terminal_keyboard_surface(
 /// target.
 fn terminal_header_icon(
   model : AppModel,
+  pane_id : Int32,
   icon : String,
   message : Msg,
   label : String,
 ) -> @core.View[Msg] {
-  icon_button(model, icon, message, label, 26.0, 24.0, focusable=false)
+  // Two terminal panes on screen carry the same verbs ("Hide terminal"), so
+  // the pane id scopes their hover state and tooltip.
+  icon_button(
+    model,
+    icon,
+    message,
+    label,
+    26.0,
+    24.0,
+    focusable=false,
+    scope="terminal:" + pane_id.to_string(),
+  )
 }
 
 ///|
@@ -638,6 +650,7 @@ fn terminal_pane(
     trailing.push(
       terminal_header_icon(
         model,
+        pane_id,
         "download",
         TerminalFollow(pane_id),
         trm(model, "回到底部", "Scroll to bottom"),
@@ -648,6 +661,7 @@ fn terminal_pane(
     trailing.push(
       terminal_header_icon(
         model,
+        pane_id,
         "square",
         TerminalInterrupt(pane_id),
         trm(model, "中断当前进程", "Interrupt current process"),
@@ -658,6 +672,7 @@ fn terminal_pane(
     trailing.push(
       terminal_header_icon(
         model,
+        pane_id,
         "trash-2",
         TerminalClear(pane_id),
         trm(model, "清空终端", "Clear terminal"),
@@ -668,6 +683,7 @@ fn terminal_pane(
     if state.session == 0 {
       terminal_header_icon(
         model,
+        pane_id,
         "play",
         TerminalStartRequested(pane_id),
         trm(model, "启动终端会话", "Start terminal session"),
@@ -675,6 +691,7 @@ fn terminal_pane(
     } else {
       terminal_header_icon(
         model,
+        pane_id,
         "log-out",
         TerminalStopRequested(pane_id),
         trm(model, "结束终端会话", "Stop terminal session"),
@@ -686,6 +703,7 @@ fn terminal_pane(
   trailing.push(
     terminal_header_icon(
       model,
+      pane_id,
       "plus",
       NewTerminalRequested,
       trm(model, "新建终端分区", "New terminal pane"),
@@ -694,6 +712,7 @@ fn terminal_pane(
   trailing.push(
     terminal_header_icon(
       model,
+      pane_id,
       if maximized {
         "minimize"
       } else {
@@ -710,6 +729,7 @@ fn terminal_pane(
   trailing.push(
     terminal_header_icon(
       model,
+      pane_id,
       "x",
       TerminalToggle,
       trm(model, "隐藏终端", "Hide terminal"),

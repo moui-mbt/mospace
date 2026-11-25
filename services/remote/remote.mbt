@@ -172,6 +172,19 @@ pub fn ssh_argv(target : Target, command : String) -> Array[String] {
   argv.push("BatchMode=yes")
   argv.push("-o")
   argv.push("ConnectTimeout=" + target.timeout_seconds.max(1).to_string())
+  // Browsing a remote folder is one ssh per directory (the root at connect,
+  // then one per expand and one per refresh), and every call without a
+  // multiplexed session pays a full TCP + key-exchange handshake before `ls`
+  // even starts. Reuse one session for 60s after the last command instead.
+  // Windows OpenSSH has no control sockets, so the option is left out there.
+  if !ssh_has_no_control_sockets() {
+    argv.push("-o")
+    argv.push("ControlMaster=auto")
+    argv.push("-o")
+    argv.push("ControlPath=~/.ssh/mospace-%r@%h-%p")
+    argv.push("-o")
+    argv.push("ControlPersist=60")
+  }
   if target.port > 0 && target.port != 22 {
     argv.push("-p")
     argv.push(target.port.to_string())
@@ -183,6 +196,17 @@ pub fn ssh_argv(target : Target, command : String) -> Array[String] {
   argv.push(target.host)
   argv.push(command)
   argv
+}
+
+///|
+/// Windows' OpenSSH build has no `ControlMaster`; passing it there is at best
+/// noise and at worst a failed command. `OS=Windows_NT` is set by every Windows
+/// release, so its presence is what turns multiplexing off.
+fn ssh_has_no_control_sockets() -> Bool {
+  match @env.get_env_var("OS") {
+    Some(os) => os.to_lower().contains("windows")
+    None => false
+  }
 }
 
 ///|

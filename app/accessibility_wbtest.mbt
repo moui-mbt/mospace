@@ -172,7 +172,10 @@ test "tab traversal visits one labelled stop per control" {
     }
   }
   assert_true(cycled)
-  assert_true(labels.length() >= 40)
+  // The rail now carries five page switches instead of eleven controls, so the
+  // cycle is shorter than it was; what matters is that every control still
+  // holds exactly one labelled stop.
+  assert_true(labels.length() >= 34)
   assert_eq(labels[0], "命令面板 ⌘⇧P")
   assert_true(labels.contains("main.mbt，当前标签"))
   assert_true(labels.contains("关闭 main.mbt"))

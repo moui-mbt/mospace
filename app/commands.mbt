@@ -575,11 +575,11 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       message: SetInspectorTab(InspectorTab::Links),
     },
     {
-      id: "inspector-trash",
-      label: "显示回收站",
+      id: "inspector-ai",
+      label: "显示 AI 助手",
       group: "视图",
       shortcut: None,
-      message: SetInspectorTab(InspectorTab::Trash),
+      message: SetInspectorTab(InspectorTab::Ai),
     },
     {
       id: "sidebar-files",
@@ -594,6 +594,13 @@ pub fn app_commands(model : AppModel) -> Array[AppCommand] {
       group: "视图",
       shortcut: None,
       message: SetSidebarTab(SidebarTab::Tags),
+    },
+    {
+      id: "sidebar-trash",
+      label: "显示回收站",
+      group: "视图",
+      shortcut: None,
+      message: SetSidebarTab(SidebarTab::Trash),
     },
     {
       id: "file-view-toggle",

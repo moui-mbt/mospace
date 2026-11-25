@@ -56,6 +56,14 @@ pub(all) enum Job {
 }
 
 ///|
+/// How many queue consumers the entry points run. One worker ran every job in
+/// arrival order, so a single `ssh` call held the terminal's poll tick and every
+/// pending edit behind it for as long as the host took to answer — the "connects,
+/// then everything feels stuck" report. The jobs are independent, so a slow
+/// network job now sits on its own worker while the rest keep draining.
+pub const WORKER_COUNT : Int32 = 3
+
+///|
 /// How long one poll job waits before the panel drains the PTY queue again.
 /// 20 polls per second is enough that shell output shows up as it is produced.
 const TERMINAL_POLL_MILLIS : Int32 = 50

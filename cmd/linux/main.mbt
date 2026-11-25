@@ -8,15 +8,17 @@ async fn main {
     @env.current_dir().unwrap_or(".")
   }
   @async.with_task_group(group => {
-    group.spawn_bg(async fn() {
-      while true {
-        let next = Some(queue.get()) catch { _ => None }
-        match next {
-          Some(job) => @app.run_job(job)
-          None => break
+    for _ in 0..<@app.WORKER_COUNT {
+      group.spawn_bg(async fn() {
+        while true {
+          let next = Some(queue.get()) catch { _ => None }
+          match next {
+            Some(job) => @app.run_job(job)
+            None => break
+          }
         }
-      }
-    })
+      })
+    }
     group.spawn_bg(async fn() {
       // The PTY pump is the only owner of shell children; the window sends it
       // commands and drains events on its timer subscription.

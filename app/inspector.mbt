@@ -101,9 +101,9 @@ fn inspector_tabs(model : AppModel, width : Double) -> @core.View[Msg] {
           language=model.settings.language,
         ),
         inspector_tab_button(
-          InspectorTab::Trash,
+          InspectorTab::Ai,
           tab_width,
-          model.inspector_tab is Trash,
+          model.inspector_tab is Ai,
           language=model.settings.language,
         ),
       ],
@@ -1126,6 +1126,197 @@ fn trash_entry_row(
   ).on_hover(inside => {
     RowHover("trash:" + entry.stamp + ":" + entry.path, inside)
   })
+}
+
+///|
+/// The AI assistant page. It shares the right column with the outline and the
+/// links: asking about the current workspace, then inserting the answer into
+/// the note, reads as one continuous motion. The whole page scrolls, so the
+/// model fields below stay reachable in a short split pane.
+fn ai_panel(
+  model : AppModel,
+  width : Double,
+  height : Double,
+) -> @core.View[Msg] {
+  let busy = model.ai.busy
+  let answer = model.ai.answer
+  let items : Array[@core.View[Msg]] = [
+    @views.row(
+      [
+        section_label(trm(model, "AI 助手", "AI assistant")),
+        @views.spacer(min_length=4.0, weight=1.0),
+        if busy {
+          label(trm(model, "思考中…", "Thinking…"), 10.5, ui_accent())
+        } else {
+          @views.empty()
+        },
+      ],
+      spacing=4.0,
+      align=Center,
+    ),
+    inspector_hint(
+      trm(
+        model, "回答会先从当前工作空间检索资料，并附上来源。",
+        "Answers are grounded in this workspace, with sources attached.",
+      ),
+      width,
+    ),
+    @views.text_area(
+      model.ai.question,
+      on_input=question => AiQuestionChanged(question),
+      placeholder=trm(
+        model, "基于当前工作空间提问…", "Ask about this workspace…",
+      ),
+      lines=3,
+      width~,
+      line_height=20.0,
+    ),
+    @views.row(
+      [
+        @views.button(
+          trm(model, "提问", "Ask"),
+          on_click=AiAsk,
+          variant=Primary,
+          width=64.0,
+          height=28.0,
+        ),
+        @views.button(
+          trm(model, "取消", "Cancel"),
+          on_click=AiCancel,
+          variant=Outline,
+          width=56.0,
+          height=28.0,
+        ),
+      ],
+      spacing=4.0,
+      align=Center,
+      justify=@style.Start,
+    ),
+    @views.row(
+      [
+        @views.button(
+          trm(model, "插入笔记", "Insert"),
+          on_click=AiInsertRequested,
+          variant=Tonal,
+          width=80.0,
+          height=28.0,
+        ),
+        @views.button(
+          trm(model, "替换选区", "Replace"),
+          on_click=AiReplaceSelectionRequested,
+          variant=Outline,
+          width=80.0,
+          height=28.0,
+        ),
+      ],
+      spacing=4.0,
+      align=Center,
+      justify=@style.Start,
+    ),
+    @views.row(
+      [
+        @views.button(
+          trm(model, "整理选区", "Organise"),
+          on_click=AiOrganizeRequested,
+          variant=Outline,
+          width=86.0,
+          height=28.0,
+        ),
+        @views.button(
+          trm(model, "建议链接", "Suggest links"),
+          on_click=AiSuggestLinksRequested,
+          variant=Outline,
+          width=86.0,
+          height=28.0,
+        ),
+      ],
+      spacing=4.0,
+      align=Center,
+      justify=@style.Start,
+    ),
+    @views.text(
+      model.ai.status,
+      role=Caption,
+      width~,
+      height=30.0,
+      align=TextStart,
+    )
+    .font(ui_font(11.0))
+    .foreground(if model.status_error { ui_danger() } else { ui_muted() }),
+  ]
+  if answer != "" {
+    items.push(
+      @views.text(answer, role=Body, width~, align=TextStart)
+      .font(ui_font(13.0))
+      .foreground(ui_text()),
+    )
+  }
+  if model.ai.sources.length() > 0 {
+    items.push(section_label(trm(model, "来源", "Sources")))
+    for snippet in model.ai.sources {
+      items.push(
+        @views.text(
+          snippet.id + "  " + snippet.path,
+          role=Caption,
+          width~,
+          height=20.0,
+          align=TextStart,
+        )
+        .font(mono_font(10.5))
+        .foreground(ui_muted())
+        .on_tap(OpenLocation(snippet.path, snippet.from)),
+      )
+    }
+  }
+  items.push(@views.divider(axis=Horizontal, color=ui_border(), inset=0.0))
+  items.push(
+    section_label(
+      trm(model, "模型配置（仅本次会话）", "Model (this session)"),
+    ),
+  )
+  items.push(
+    inspector_hint(
+      trm(
+        model, "留空则使用内置离线演示回答；填写后走所选服务。",
+        "Leave empty for the built-in offline answer; fill these to use a service.",
+      ),
+      width,
+    ),
+  )
+  items.push(
+    @views.text_field(
+      model.provider.endpoint,
+      on_input=value => ProviderEndpointChanged(value),
+      placeholder="https://api.example.com/v1",
+      width~,
+      height=28.0,
+    ),
+  )
+  items.push(
+    @views.text_field(
+      model.provider.model,
+      on_input=value => ProviderModelChanged(value),
+      placeholder=trm(model, "模型名称", "Model name"),
+      width~,
+      height=28.0,
+    ),
+  )
+  items.push(
+    @views.text_field(
+      model.provider.api_key,
+      on_input=value => ProviderKeyChanged(value),
+      placeholder=trm(
+        model, "API key（不写入工作空间）", "API key (never written to the workspace)",
+      ),
+      width~,
+      height=28.0,
+    ),
+  )
+  @views.scroll_view(
+    @views.column(items, spacing=6.0, justify=@style.Start),
+    width~,
+    height~,
+  )
 }
 
 ///|

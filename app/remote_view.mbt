@@ -180,9 +180,10 @@ fn remote_panel(
         model.remote_host,
         on_input=value => RemoteHostChanged(value),
         on_submit=Some(RemoteConnectRequested),
-        placeholder=trm(model, "user@host 或 ssh 别名", "user@host or alias"),
-        width=(width - 72.0).max(80.0),
-        height=28.0,
+        placeholder=trm(model, "user@host 或别名", "user@host / alias"),
+        width=(width - 84.0).max(96.0),
+        height=34.0,
+        style=panel_field_style(13.0),
       ).accessibility_label(trm(model, "远程主机", "Remote host")),
       @views.button(
         if !root_loaded && model.remote_error == "" {
@@ -192,13 +193,13 @@ fn remote_panel(
         },
         on_click=RemoteConnectRequested,
         variant=Primary,
-        width=64.0,
-        height=28.0,
+        width=76.0,
+        height=34.0,
       ),
     ],
     spacing=8.0,
     align=Center,
-  ).frame(width~, height=28.0)
+  ).frame(width~, height=34.0)
   let current = remote_display_path("", model.remote_path)
   let current_label = if current == "" { "." } else { current }
   let path_row = @views.row(
@@ -232,7 +233,7 @@ fn remote_panel(
     spacing=6.0,
     align=Center,
   ).frame(width~, height=26.0)
-  let chrome = if show_path { 84.0 } else { 58.0 }
+  let chrome = if show_path { 96.0 } else { 64.0 }
   let list_height = (height - chrome).max(80.0)
   let tree_rows = remote_visible_rows(model)
   let rows : Array[@core.View[Msg]] = []

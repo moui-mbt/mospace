@@ -270,6 +270,17 @@ fn ui_font(size : Double) -> @core.FontSpec {
 }
 
 ///|
+/// The font for a field that lives inside a panel rather than in a form. The
+/// ambient text-field font is the theme's body face, sized for reading; inside
+/// the sidebar and the remote page the box is 34pt tall with a 4pt vertical
+/// inset, so the body size overflows the caret and the placeholder. Every panel
+/// field goes through here so the two stay in step.
+fn panel_field_style(size : Double) -> @style.TextFieldStyle {
+  let base = @style.TextFieldStyle::filled()
+  { ..base, font: ui_font(size), }
+}
+
+///|
 fn serif_font(size : Double) -> @core.FontSpec {
   @core.FontSpec::new(families=@core.FontFamilyStack::serif(), size~)
 }

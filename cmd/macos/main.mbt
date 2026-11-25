@@ -224,7 +224,9 @@ async fn main {
     )
     .run_async_pump()
   }
-  @macos_backend.run_window_with_workers(window~, workers=[
-    worker, terminal_pump,
-  ])
+  let workers : Array[async () -> Unit] = [terminal_pump]
+  for _ in 0..<@app.WORKER_COUNT {
+    workers.push(worker)
+  }
+  @macos_backend.run_window_with_workers(window~, workers~)
 }

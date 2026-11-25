@@ -50,14 +50,15 @@ pub(all) enum PromptKind {
 
 ///|
 /// Right inspector pages. The outline is the default reading companion; links
-/// keeps backlinks, tags and broken references together; trash keeps deleted
-/// resources recoverable. AI configuration lives in Settings instead of a
-/// dedicated inspector page.
+/// keeps backlinks, tags and broken references together; AI is the writing
+/// assistant (ask, explain, organise, suggest links). Trash moved to the left
+/// sidebar, where deletion already starts: the file tree and the trash list are
+/// two views of the same workspace rather than a reading companion.
 #derive(Eq, Debug, ToJson)
 pub(all) enum InspectorTab {
   Outline
   Links
-  Trash
+  Ai
 }
 
 ///|
@@ -65,7 +66,7 @@ pub fn InspectorTab::label(self : InspectorTab) -> String {
   match self {
     Outline => "大纲"
     Links => "链接"
-    Trash => "回收站"
+    Ai => "AI"
   }
 }
 
@@ -77,7 +78,7 @@ pub fn InspectorTab::display_label(
   match self {
     Outline => tr(language, "大纲", "Outline")
     Links => tr(language, "链接", "Links")
-    Trash => tr(language, "回收站", "Trash")
+    Ai => tr(language, "AI 助手", "AI")
   }
 }
 
@@ -174,6 +175,10 @@ pub(all) enum SidebarTab {
   /// Browsing a remote folder over ssh, listed in the same sidebar as local
   /// files.
   Remote
+  /// Deleted resources. Reachable from the footer entry under the tree, not
+  /// from a fourth segment: three 36pt segments already fill the track a
+  /// 240pt sidebar can give them.
+  Trash
 }
 
 ///|
@@ -182,6 +187,7 @@ pub fn SidebarTab::label(self : SidebarTab) -> String {
     Files => "文件"
     Tags => "标签"
     Remote => "远程"
+    Trash => "回收站"
   }
 }
 
@@ -194,6 +200,7 @@ pub fn SidebarTab::display_label(
     Files => tr(language, "文件", "Files")
     Tags => tr(language, "标签", "Tags")
     Remote => tr(language, "远程", "Remote")
+    Trash => tr(language, "回收站", "Trash")
   }
 }
 

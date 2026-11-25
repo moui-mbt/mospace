@@ -3662,23 +3662,25 @@ pub fn update(
           false,
         )
       }
-      model.trash_confirm_empty = false
-      let layout = layout_effect(model, services)
-      if tab is Trash {
-        let list = @moui.Effect::task(key="trash:list", start=emit => {
-          trash_list_effect(model, emit)
-          Some(job_cancel())
-        })
-        (model, @moui.Effect::batch([layout, list]))
-      } else {
-        (model, layout)
-      }
+      (model, layout_effect(model, services))
     }
     SetSidebarTab(tab) => {
       model.sidebar_tab = tab
       model.search_query = ""
       model.search_results = []
-      (model, @moui.Effect::none())
+      // The trash lives under the file tree now, so opening that page is what
+      // asks for the listing; the key stops a second switch from stacking a
+      // second scan over the first.
+      if tab is Trash {
+        model.trash_confirm_empty = false
+        let list = @moui.Effect::task(key="trash:list", start=emit => {
+          trash_list_effect(model, emit)
+          Some(job_cancel())
+        })
+        (model, list)
+      } else {
+        (model, @moui.Effect::none())
+      }
     }
     SetFileViewMode(mode) => {
       let initial_folder = if model.grid_folder == "" {
@@ -5899,9 +5901,9 @@ pub fn update(
       (model, @moui.Effect::none())
     }
     RemoteToggle => {
-      // The rail glyph reveals the sidebar's remote page instead of opening a
-      // separate dialog, so browsing remote folders feels like browsing local
-      // ones.
+      // The title-bar globe reveals the sidebar's remote page instead of
+      // opening a separate dialog, so browsing remote folders feels like
+      // browsing local ones.
       model.settings_open = false
       model.palette_open = false
       model.focus_mode = false

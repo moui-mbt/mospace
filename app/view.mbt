@@ -371,6 +371,31 @@ fn short_label(text : String, limit : Int32) -> String {
 const ICON_SLOT_WIDTH : Double = 34.0
 
 ///|
+/// The window's stacked bands. A 48pt titlebar with 30pt glyphs read as a lid
+/// sitting on the app rather than as chrome, and the 56pt rail put a wide band
+/// of empty gray beside every icon. Both now hold their glyphs at the status
+/// bar's own weight, which hands the editor ~6pt of height and 12pt of width.
+const TITLEBAR_HEIGHT : Double = 42.0
+
+///|
+const RAIL_WIDTH : Double = 44.0
+
+///|
+const RAIL_ITEM_SIZE : Double = 32.0
+
+///|
+/// The sidebar search box sits at the top of the file tree, so it has to read as
+/// a field and not as a 30pt strip: at 30 the field's own 4pt vertical inset
+/// leaves a 10pt caret, which is why the cursor looked like a stub. 34 gives a
+/// 14pt caret and still fits the header band of a 240pt-wide sidebar.
+const SEARCH_FIELD_HEIGHT : Double = 34.0
+
+///|
+/// The trash row under the tree: tall enough for a 13pt glyph and its label,
+/// short enough that it never competes with the tree above it.
+const TRASH_ENTRY_HEIGHT : Double = 26.0
+
+///|
 fn file_view_toggle(model : AppModel) -> @core.View[Msg] {
   let grid = model.file_view_mode is Grid
   icon_button(
@@ -388,6 +413,7 @@ fn file_view_toggle(model : AppModel) -> @core.View[Msg] {
     },
     ICON_SLOT_WIDTH,
     26.0,
+    scope="sidebar",
   )
 }
 
@@ -426,6 +452,7 @@ fn file_grid_panel(
         26.0,
         26.0,
         enabled=folder != "",
+        scope="file-grid",
       ),
       @views.text(
         folder_label,
@@ -704,7 +731,8 @@ fn sidebar(
       model, "搜索…（path: tag: type:）", "Search… (path: tag: type:)",
     ),
     width=inner,
-    height=30.0,
+    height=SEARCH_FIELD_HEIGHT,
+    style=panel_field_style(12.5),
   ).accessibility_label(
     trm(
       model, "搜索工作空间，支持路径、标签和类型", "Search the workspace by path, tag and type",
@@ -728,6 +756,7 @@ fn sidebar(
         trm(model, "导入文件", "Import files"),
         28.0,
         26.0,
+        scope="sidebar",
       ),
       icon_button(
         model,
@@ -736,6 +765,7 @@ fn sidebar(
         trm(model, "刷新工作空间", "Refresh workspace"),
         28.0,
         26.0,
+        scope="sidebar",
       ),
     ],
     spacing=2.0,
@@ -793,11 +823,17 @@ fn sidebar(
     spacing=6.0,
     align=Center,
   ).frame(width=inner, height=30.0)
-  let body_height = (height - 158.0).max(120.0)
+  let body_height = (height -
+  158.0 -
+  (SEARCH_FIELD_HEIGHT - 30.0) -
+  TRASH_ENTRY_HEIGHT -
+  6.0).max(110.0)
   let body = if model.search_query != "" {
     search_results(model, inner, body_height)
   } else if model.sidebar_tab is Remote {
     remote_panel(model, inner, body_height)
+  } else if model.sidebar_tab is Trash {
+    trash_panel(model, inner, body_height)
   } else if model.sidebar_tab is Tags {
     tag_panel(model, inner, body_height)
   } else if model.file_view_mode is Grid {
@@ -816,6 +852,8 @@ fn sidebar(
     model.search_results.length()
   } else if model.sidebar_tab is Remote {
     remote_visible_count(model)
+  } else if model.sidebar_tab is Trash {
+    model.trash_entries.length()
   } else if model.sidebar_tab is Tags {
     workspace_tags(model.index).length()
   } else if model.file_view_mode is Grid {
@@ -848,6 +886,62 @@ fn sidebar(
     spacing=6.0,
     align=Center,
   ).frame(width=inner, height=18.0)
+  // Trash sits under the tree, the same place files are deleted from, instead
+  // of occupying a fourth segment the track cannot fit. The footer also
+  // carries the count, so a full trash is visible without opening it.
+  let trash_key = "sidebar:trash"
+  let trash_active = model.sidebar_tab is Trash
+  let trash_footer = action_control(
+      @views.container(
+        @views.row(
+          [
+            app_icon(
+              "trash-2",
+              13.0,
+              if trash_active {
+                ui_accent()
+              } else {
+                ui_muted()
+              },
+              trm(model, "回收站", "Trash"),
+            ),
+            @views.text(
+              trm(model, "回收站", "Trash"),
+              role=Caption,
+              width=(inner - 110.0).max(60.0),
+              height=18.0,
+              align=TextStart,
+            )
+            .font(ui_font(11.0))
+            .foreground(if trash_active { ui_accent() } else { ui_muted() }),
+            @views.spacer(min_length=4.0, weight=1.0),
+            count_pill(model.trash_entries.length().to_string(), false),
+          ],
+          spacing=6.0,
+          align=Center,
+        ),
+        width=inner,
+        height=TRASH_ENTRY_HEIGHT,
+        background=if trash_active {
+          ui_accent_soft()
+        } else if model.hover_key == trash_key {
+          ui_hover()
+        } else {
+          ui_surface_alt()
+        },
+        corner_radius=6.0,
+        padding=6.0,
+      ),
+      SetSidebarTab(SidebarTab::Trash),
+      trm(
+        model, "回收站，删除的文件可以恢复", "Trash: deleted files can be restored",
+      ),
+      key=trash_key,
+      radius=6.0,
+      selected=Some(trash_active),
+    )
+    .on_hover(inside => RowHover(trash_key, inside))
+    .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
   @views.container(
     @views.column(
       [
@@ -857,6 +951,7 @@ fn sidebar(
         @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
         section_row,
         body,
+        trash_footer,
       ],
       spacing=6.0,
       justify=@style.Start,
@@ -922,6 +1017,17 @@ fn app_icon(
 }
 
 ///|
+/// Hover and tooltip key for one icon control. The label alone is not unique:
+/// the titlebar and the tab strip both carry "New note", and two split panes
+/// carry their own "Copy all". Two controls sharing a key share one hover
+/// state, so hovering either one popped both tooltips and lit both buttons.
+/// The scope names the region (titlebar, tabs:<group>, doc:<path>,
+/// terminal:<pane>), which keeps every control on screen distinct.
+fn icon_key(scope : String, label : String) -> String {
+  "icon:" + scope + ":" + label
+}
+
+///|
 /// A square icon control for titlebar, tab strips and the terminal header.
 /// Lucide vectors hold their weight at 14–18pt far better than text glyphs,
 /// and a real hover wash makes icon-only chrome feel clickable rather than
@@ -935,8 +1041,9 @@ fn icon_button(
   height : Double,
   enabled~ : Bool = true,
   focusable~ : Bool = true,
+  scope~ : String = "",
 ) -> @core.View[Msg] {
-  let key = "icon:" + label
+  let key = icon_key(scope, label)
   let hovered = model.hover_key == key
   let glyph = app_icon(
     icon,
@@ -1002,8 +1109,9 @@ fn icon_button_active(
   label : String,
   width : Double,
   height : Double,
+  scope~ : String = "",
 ) -> @core.View[Msg] {
-  let key = "icon:" + label
+  let key = icon_key(scope, label)
   let hovered = model.hover_key == key
   let glyph = app_icon(icon, (height - 8.0).max(12.0), ui_accent(), label)
   let base = @views.container(
@@ -1044,14 +1152,14 @@ fn rail_item(
   let mark = @views.container(
     @views.empty(),
     width=3.0,
-    height=20.0,
+    height=16.0,
     background=if active { ui_accent() } else { ui_transparent() },
     corner_radius=2.0,
     padding=0.0,
   )
   let glyph = app_icon(
     icon,
-    20.0,
+    16.0,
     if active {
       ui_accent()
     } else if hovered {
@@ -1064,8 +1172,8 @@ fn rail_item(
   let target = @views.container(
     @views.container(
       glyph,
-      width=38.0,
-      height=38.0,
+      width=30.0,
+      height=30.0,
       background=if active {
         ui_accent_soft()
       } else if hovered {
@@ -1073,11 +1181,11 @@ fn rail_item(
       } else {
         ui_transparent()
       },
-      corner_radius=9.0,
+      corner_radius=8.0,
       padding=0.0,
     ),
-    width=41.0,
-    height=41.0,
+    width=RAIL_ITEM_SIZE,
+    height=RAIL_ITEM_SIZE,
     background=ui_transparent(),
     padding=0.0,
   )
@@ -1096,21 +1204,9 @@ fn rail_item(
 
 ///|
 fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
-  let remote_active = model.sidebar_tab is Remote &&
-    model.layout.show_left &&
-    !model.focus_mode
   @views.container(
     @views.column(
       [
-        // The remote connection is the first stop on the rail, mirroring the
-        // leftmost activity bar placement people expect from VS Code.
-        rail_item(
-          model,
-          "globe",
-          RemoteToggle,
-          remote_active,
-          trm(model, "远程连接", "Remote connection"),
-        ),
         rail_item(
           model,
           "folder-open",
@@ -1122,7 +1218,7 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
         // dash read as a stray speck rather than a deliberate divider.
         @views.container(
           @views.empty(),
-          width=24.0,
+          width=20.0,
           height=1.0,
           background=ui_border_soft(),
           padding=0.0,
@@ -1145,52 +1241,6 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
         ),
         rail_item(
           model,
-          "columns-3",
-          SplitRequested,
-          model.layout.groups.length() > 1,
-          if model.layout.groups.length() < @workbench.MAX_GROUPS {
-            trm(model, "向右拆分当前分区", "Split current pane right")
-          } else {
-            trm(
-              model, "已达最大分区数", "Maximum number of panes reached",
-            )
-          },
-        ),
-        rail_item(
-          model,
-          "table",
-          SplitPane(@workbench.Down),
-          model.layout.panes.leaf_count() > 1,
-          trm(model, "向下拆分当前分区", "Split current pane down"),
-        ),
-        rail_item(
-          model,
-          "grid-3x3",
-          PaletteOpen(PaletteMode::Layout),
-          model.palette_open && model.palette_mode is Layout,
-          trm(
-            model, "布局预设：双栏、上下、四宫格、终端分区", "Layout presets: columns, rows, grid, terminal panes",
-          ),
-        ),
-        rail_item(
-          model,
-          if model.maximized_pane >= 0 {
-            "minimize"
-          } else {
-            "maximize"
-          },
-          ToggleMaximizePane,
-          model.maximized_pane >= 0,
-          if model.maximized_pane >= 0 {
-            trm(model, "还原分区布局", "Restore pane layout")
-          } else {
-            trm(
-              model, "最大化当前分区（终端可作为主分区）", "Maximize the current pane (a terminal can be primary)",
-            )
-          },
-        ),
-        rail_item(
-          model,
           "panel-right",
           ToggleInspector,
           model.layout.show_right,
@@ -1207,8 +1257,8 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
       spacing=3.0,
       align=Center,
       justify=@style.Start,
-    ).frame(width=44.0, height=(height - 8.0).max(120.0)),
-    width=56.0,
+    ).frame(width=RAIL_ITEM_SIZE, height=(height - 8.0).max(120.0)),
+    width=RAIL_WIDTH,
     height~,
     background=ui_background(),
     padding=6.0,
@@ -1619,6 +1669,9 @@ fn tab_strip(
 ) -> @core.View[Msg] {
   let group = model.layout.groups[group_index]
   let group_active = group_index == model.layout.active_group
+  // Split view renders one strip per document group; two strips would
+  // otherwise share one hover state for "Next tab group" and "New note".
+  let scope = "tabs:" + group_index.to_string()
   let tab_count = group.tabs.length()
   let strip_background = if group_active {
     ui_surface_alt()
@@ -1645,6 +1698,7 @@ fn tab_strip(
       toggle_label,
       ICON_SLOT_WIDTH,
       28.0,
+      scope~,
     )
   } else {
     icon_button(
@@ -1654,6 +1708,7 @@ fn tab_strip(
       toggle_label,
       ICON_SLOT_WIDTH,
       28.0,
+      scope~,
     )
   }
   let toggle_width = if show_toggle { ICON_SLOT_WIDTH } else { 0.0 }
@@ -1776,6 +1831,7 @@ fn tab_strip(
         trm(model, "上一组标签", "Previous tab group"),
         30.0,
         28.0,
+        scope~,
       ),
     )
   }
@@ -2024,6 +2080,7 @@ fn tab_strip(
         trm(model, "下一组标签", "Next tab group"),
         30.0,
         28.0,
+        scope~,
       ),
     )
   }
@@ -2042,6 +2099,7 @@ fn tab_strip(
         trm(model, "全部标签", "All tabs"),
         30.0,
         28.0,
+        scope~,
       ),
     )
   }
@@ -2056,6 +2114,7 @@ fn tab_strip(
       trm(model, "新建笔记", "New note"),
       add_width,
       28.0,
+      scope~,
     ),
   )
   if show_toggle {
@@ -2493,6 +2552,8 @@ fn code_viewer(
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
+  // Two split panes can show two documents; doc chrome keeps its own hover state.
+  let scope = "doc:" + doc.path
   let lines = cached_code_lines(doc.path, doc.draft)
   let path_label = document_path_label(model, doc.path)
   let low = if model.code_sel_start >= 1 { model.code_sel_start } else { -1 }
@@ -2545,6 +2606,7 @@ fn code_viewer(
         trm(model, "上一个匹配", "Previous match"),
         28.0,
         28.0,
+        scope~,
       ),
     )
     header_items.push(
@@ -2555,6 +2617,7 @@ fn code_viewer(
         trm(model, "下一个匹配", "Next match"),
         28.0,
         28.0,
+        scope~,
       ),
     )
     if model.code_find_count > 0 {
@@ -2576,6 +2639,7 @@ fn code_viewer(
         trm(model, "复制选中行", "Copy selected lines"),
         28.0,
         28.0,
+        scope~,
       ),
     )
   }
@@ -2601,6 +2665,7 @@ fn code_viewer(
         trm(model, "编辑代码", "Edit code"),
         28.0,
         28.0,
+        scope~,
       ),
     )
   }
@@ -2612,6 +2677,7 @@ fn code_viewer(
       trm(model, "复制全文", "Copy all"),
       28.0,
       28.0,
+      scope~,
     ),
   )
   let header = @views.row(
@@ -2656,6 +2722,8 @@ fn code_editor(
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
+  // Two split panes can show two documents; doc chrome keeps its own hover state.
+  let scope = "doc:" + doc.path
   let inner_width = (width - 24.0).max(200.0)
   let toolbar_height = 28.0
   let body_height = (height - 24.0 - toolbar_height - 6.0).max(120.0)
@@ -2730,6 +2798,7 @@ fn code_editor(
         trm(model, "上一个匹配", "Previous match"),
         28.0,
         28.0,
+        scope~,
       ),
     )
     toolbar_items.push(
@@ -2740,6 +2809,7 @@ fn code_editor(
         trm(model, "下一个匹配", "Next match"),
         28.0,
         28.0,
+        scope~,
       ),
     )
     if model.code_find_count > 0 {
@@ -2761,6 +2831,7 @@ fn code_editor(
         trm(model, "复制选中行", "Copy selected lines"),
         28.0,
         28.0,
+        scope~,
       ),
     )
   }
@@ -2779,6 +2850,7 @@ fn code_editor(
       },
       28.0,
       28.0,
+      scope~,
     ),
   )
   toolbar_items.push(
@@ -2789,6 +2861,7 @@ fn code_editor(
       trm(model, "代码预览", "Code preview"),
       28.0,
       28.0,
+      scope~,
     ),
   )
   let toolbar = @views.row(
@@ -2883,6 +2956,8 @@ fn note_editor(
   width : Double,
   height : Double,
 ) -> @core.View[Msg] {
+  // Two split panes can show two documents; doc chrome keeps its own hover state.
+  let scope = "doc:" + doc.path
   let path = doc.path
   // Reading mode is stored on the active tab, so each split pane can read one
   // note while editing another and keep that choice across restarts.
@@ -2969,6 +3044,7 @@ fn note_editor(
         trm(model, "撤销", "Undo"),
         undo_width,
         28.0,
+        scope~,
       ),
     )
     control_items.push(
@@ -2979,6 +3055,7 @@ fn note_editor(
         trm(model, "重做", "Redo"),
         undo_width,
         28.0,
+        scope~,
       ),
     )
   }
@@ -2991,6 +3068,7 @@ fn note_editor(
         trm(model, "返回编辑模式", "Back to edit mode"),
         mode_width,
         28.0,
+        scope~,
       )
     } else {
       icon_button(
@@ -3000,6 +3078,7 @@ fn note_editor(
         trm(model, "进入阅读模式", "Enter reading mode"),
         mode_width,
         28.0,
+        scope~,
       )
     },
   )
@@ -3012,6 +3091,7 @@ fn note_editor(
         trm(model, "切换到预览", "Switch to preview"),
         mode_width,
         28.0,
+        scope~,
       )
     } else {
       icon_button(
@@ -3021,6 +3101,7 @@ fn note_editor(
         trm(model, "切换到源码", "Switch to source"),
         mode_width,
         28.0,
+        scope~,
       )
     },
   )
@@ -3156,7 +3237,7 @@ fn inspector(
   let body_height = (height - 69.0).max(140.0)
   let content = match model.inspector_tab {
     Links => links_panel(model, inner, body_height)
-    Trash => trash_panel(model, inner, body_height)
+    Ai => ai_panel(model, inner, body_height)
     Outline => outline_panel(model, inner, body_height)
   }
   // A fixed-height column keeps the inspector top-aligned. `container`
@@ -4673,30 +4754,35 @@ fn editor_area(
 ///|
 fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
   let path = model.active_path()
+  // One titlebar: every control here shares this scope so none of them
+  // collides with the tab strip's own "New note".
+  let scope = "titlebar"
   let back = icon_button(
     model,
     "chevron-left",
     BackRequested,
     trm(model, "后退", "Back"),
-    30.0,
-    28.0,
+    26.0,
+    24.0,
     enabled=model.history.can_go_back(),
+    scope~,
   )
   let forward = icon_button(
     model,
     "chevron-right",
     ForwardRequested,
     trm(model, "前进", "Forward"),
-    30.0,
-    28.0,
+    26.0,
+    24.0,
     enabled=model.history.can_go_forward(),
+    scope~,
   )
   let nav_group = @views.container(
     @views.row([back, forward], spacing=0.0, align=Center),
-    width=64.0,
-    height=30.0,
+    width=56.0,
+    height=26.0,
     background=ui_surface_alt(),
-    corner_radius=7.0,
+    corner_radius=6.0,
     border=Some(
       @core.BorderStyle::new(
         brush=@core.Brush::solid(ui_border_soft()),
@@ -4708,32 +4794,32 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
   let search_base = @views.container(
     @views.row(
       [
-        app_icon("search", 14.0, ui_faint(), trm(model, "搜索", "Search")),
+        app_icon("search", 13.0, ui_faint(), trm(model, "搜索", "Search")),
         @views.text(
           trm(model, "搜索或跳转…", "Search or jump…"),
           role=Caption,
-          width=120.0,
-          height=18.0,
+          width=112.0,
+          height=16.0,
         )
-        .font(ui_font(11.5))
+        .font(ui_font(11.0))
         .foreground(ui_muted()),
         @views.spacer(min_length=4.0, weight=1.0),
-        keycap("⌘P", 30.0),
+        keycap("⌘P", 28.0),
       ],
       spacing=6.0,
       align=Center,
     ),
-    width=196.0,
-    height=30.0,
+    width=176.0,
+    height=26.0,
     background=ui_surface_alt(),
-    corner_radius=7.0,
+    corner_radius=6.0,
     border=Some(
       @core.BorderStyle::new(
         brush=@core.Brush::solid(ui_border_soft()),
         width=1.0,
       ),
     ),
-    padding=6.0,
+    padding=5.0,
   )
   let search = action_control(
     search_base,
@@ -4742,31 +4828,31 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
       model, "搜索或跳转，命令面板快捷键 ⌘P", "Search or jump; the command palette is ⌘P",
     ),
     key="titlebar:search",
-    radius=7.0,
+    radius=6.0,
   )
   let brand = @views.row(
     [
-      brand_mark(24.0),
+      brand_mark(20.0),
       @views.column(
         [
-          @views.text("MoSpace", role=Title, width=92.0, height=21.0)
-          .font(serif_font(17.0))
+          @views.text("MoSpace", role=Title, width=88.0, height=19.0)
+          .font(serif_font(15.5))
           .foreground(ui_text()),
           @views.text(
             workspace_label(model.root, model.settings.language),
             role=Caption,
             width=128.0,
-            height=15.0,
+            height=13.0,
             align=TextStart,
           )
-          .font(ui_font(10.0))
+          .font(ui_font(9.5))
           .foreground(ui_muted()),
         ],
         spacing=0.0,
         align=@style.Start,
       ),
     ],
-    spacing=9.0,
+    spacing=8.0,
     align=Center,
   )
   let command_chip = action_control(
@@ -4777,31 +4863,31 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
             trm(model, "命令", "Cmd"),
             role=Caption,
             width=24.0,
-            height=18.0,
+            height=16.0,
           )
-          .font(ui_font(11.5))
+          .font(ui_font(11.0))
           .foreground(ui_muted()),
-          keycap("⌘⇧P", 40.0),
+          keycap("⌘⇧P", 38.0),
         ],
-        spacing=6.0,
+        spacing=5.0,
         align=Center,
       ),
-      width=88.0,
-      height=30.0,
+      width=80.0,
+      height=26.0,
       background=ui_surface_alt(),
-      corner_radius=7.0,
+      corner_radius=6.0,
       border=Some(
         @core.BorderStyle::new(
           brush=@core.Brush::solid(ui_border_soft()),
           width=1.0,
         ),
       ),
-      padding=6.0,
+      padding=5.0,
     ),
     PaletteOpen(PaletteMode::Commands),
     trm(model, "命令面板 ⌘⇧P", "Command palette ⌘⇧P"),
     key="titlebar:commands",
-    radius=7.0,
+    radius=6.0,
   )
   let titlebar_row = @views.row(
     [
@@ -4810,7 +4896,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
       // almost touching the buttons and read as one crowded block.
       @views.container(
         @views.empty(),
-        width=96.0,
+        width=90.0,
         height=1.0,
         background=ui_transparent(),
         padding=0.0,
@@ -4822,7 +4908,7 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
       @views.container(
         @views.empty(),
         width=1.0,
-        height=18.0,
+        height=16.0,
         background=ui_border_soft(),
         padding=0.0,
       ),
@@ -4832,8 +4918,9 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           "maximize",
           ToggleFocusMode,
           trm(model, "退出专注模式", "Exit focus mode"),
-          30.0,
-          30.0,
+          26.0,
+          26.0,
+          scope~,
         )
       } else {
         icon_button(
@@ -4841,8 +4928,9 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           "maximize",
           ToggleFocusMode,
           trm(model, "进入专注模式", "Enter focus mode"),
-          30.0,
-          30.0,
+          26.0,
+          26.0,
+          scope~,
         )
       },
       if model.terminal_open {
@@ -4851,8 +4939,9 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           "terminal",
           TerminalToggle,
           trm(model, "隐藏终端", "Hide terminal"),
-          30.0,
-          30.0,
+          26.0,
+          26.0,
+          scope~,
         )
       } else {
         icon_button(
@@ -4860,8 +4949,9 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           "terminal",
           TerminalToggle,
           trm(model, "打开终端", "Open terminal"),
-          30.0,
-          30.0,
+          26.0,
+          26.0,
+          scope~,
         )
       },
       if model.sidebar_tab is Remote &&
@@ -4872,8 +4962,9 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           "globe",
           RemoteToggle,
           trm(model, "远程文件夹", "Remote folder"),
-          30.0,
-          30.0,
+          26.0,
+          26.0,
+          scope~,
         )
       } else {
         icon_button(
@@ -4881,8 +4972,9 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           "globe",
           RemoteToggle,
           trm(model, "远程文件夹", "Remote folder"),
-          30.0,
-          30.0,
+          26.0,
+          26.0,
+          scope~,
         )
       },
       icon_button(
@@ -4890,54 +4982,58 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
         "settings",
         SettingsOpen,
         trm(model, "设置", "Settings"),
-        30.0,
-        30.0,
+        26.0,
+        26.0,
+        scope~,
       ),
       icon_button(
         model,
         "plus",
         NewNoteRequested,
         trm(model, "新建笔记", "New note"),
-        30.0,
-        30.0,
+        26.0,
+        26.0,
+        scope~,
       ),
       icon_button(
         model,
         "save",
         SaveRequested(path),
         trm(model, "保存", "Save"),
-        30.0,
-        30.0,
+        26.0,
+        26.0,
         enabled=path != "",
+        scope~,
       ),
       icon_button(
         model,
         "folder-open",
         OpenFolderRequested,
         trm(model, "打开目录", "Open folder"),
-        30.0,
-        30.0,
+        26.0,
+        26.0,
+        scope~,
       ),
     ],
-    spacing=8.0,
+    spacing=6.0,
     align=Center,
     justify=@style.Start,
-  ).frame(width=(width - 20.0).max(400.0), height=32.0)
+  ).frame(width=(width - 16.0).max(400.0), height=26.0)
   // The search field is centered against the window, not against whatever
   // space is left between the brand and the trailing controls. The overlay
   // spans the titlebar so `center` can use its full width; the 960pt window
-  // minimum still leaves the left and right clusters clear of its 196pt box.
+  // minimum still leaves the left and right clusters clear of its 176pt box.
   let search_overlay = @views.center(
     search,
-    width=(width - 20.0).max(400.0),
-    height=32.0,
+    width=(width - 16.0).max(400.0),
+    height=26.0,
   )
   @views.container(
     @views.stack([titlebar_row, search_overlay]),
     width~,
-    height=48.0,
+    height=TITLEBAR_HEIGHT,
     background=ui_surface(),
-    padding=10.0,
+    padding=8.0,
   )
 }
 
@@ -5421,14 +5517,14 @@ pub fn root(
 ) -> @core.View[Msg] {
   // The terminal is a pane inside the workspace tree now, so the window has no
   // separate bottom strip: the status bar sits directly under the islands.
-  let main_height = (viewport_height - 48.0 - 26.0 - 2.0).max(240.0)
+  let main_height = (viewport_height - TITLEBAR_HEIGHT - 26.0 - 2.0).max(240.0)
   let pad = 8.0
   let gutter = 8.0
   let focus = model.focus_mode
   let show_rail = !focus
   let show_left = model.layout.show_left && !focus
   let show_right = model.layout.show_right && !focus
-  let rail_width = if show_rail { 56.0 } else { 0.0 }
+  let rail_width = if show_rail { RAIL_WIDTH } else { 0.0 }
   // The content region is paper: every column is an island card floating on it
   // with an 8pt margin, so the three surfaces share one baseline at the bottom
   // and never leave an empty band next to the status bar.
@@ -5472,7 +5568,7 @@ pub fn root(
   // Keep the pane headers below the native unified titlebar's drag band:
   // otherwise AppKit starts a window drag from the upper half of a tab-grip
   // before MoUI can turn the press into a pane reflow.
-  model.editor_origin_y = 56.0 + pad
+  model.editor_origin_y = TITLEBAR_HEIGHT + pad
   model.pane_bounds.clear()
   model.tab_bounds.clear()
   let cards : Array[@core.View[Msg]] = []
@@ -5530,7 +5626,7 @@ pub fn root(
     height=main_height,
   )
   let content_children : Array[@core.View[Msg]] = [
-    app_bar(model, viewport_width).frame(height=48.0),
+    app_bar(model, viewport_width).frame(height=TITLEBAR_HEIGHT),
     @views.divider(axis=Horizontal, color=ui_border(), inset=0.0),
     main,
   ]

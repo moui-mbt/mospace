@@ -55,3 +55,4 @@ You can browse and install extra skills here:
   scientific computations), prefer assertion tests. You can use
   `moon coverage analyze > uncovered.log` to see which parts of your code are
   not covered by tests.
+- Any build that compiles `moui_skia` (e.g. `moon build cmd/linux --target native`) also drops `.mooncakes/wzzc-dev/moui_skia/.skia-cache/prebuild-stdin.json`, which holds the whole build env in plaintext including `DSH_SECRET_*` keys and the SSH private key. Delete it after building and never commit, paste, or publish it; it comes back on every stub build.

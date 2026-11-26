@@ -26,14 +26,14 @@ preferred_target = "native"
 description = "A local knowledge workbench for notes, code reading and bidirectional links, built with MoUI."
 
 import {
-  "wzzc-dev/moui@0.9.0",
-  "wzzc-dev/moui_richtext@0.9.0",
-  "wzzc-dev/moui_markdown@0.9.0",
+  "wzzc-dev/moui@0.9.2",
+  "wzzc-dev/moui_richtext@0.9.2",
+  "wzzc-dev/moui_markdown@0.9.2",
   "mizchi/markdown@0.8.4",
   "moonbitlang/async@0.22.5",
   "moonbit-community/pty@0.4.4",
   "moonbitlang/x@0.5.6",
-  "wzzc-dev/moui_skia_renderer@0.9.0",
+  "wzzc-dev/moui_skia_renderer@0.9.2",
   "wzzc-dev/window@0.5.4-0.2.13",
-  "wzzc-dev/moui_webview@0.9.0",
+  "wzzc-dev/moui_webview@0.9.2",
 }

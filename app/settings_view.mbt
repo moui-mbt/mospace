@@ -594,9 +594,9 @@ fn settings_remote(model : AppModel, width : Double) -> @core.View[Msg] {
     trm(model, "远程浏览器", "Remote browser"),
     trm(
       model,
-      "左侧栏的「远程」页可通过本机 ssh 浏览远端目录，并以只读标签预览文件。" +
+      "左侧快捷栏的「远程资源管理器」按钮可通过本机 ssh 浏览远端目录，并以只读标签预览文件。" +
       host_suffix,
-      "The sidebar's Remote tab browses remote folders over the local ssh client and opens files as read-only tabs." +
+      "The Remote explorer button on the activity rail browses remote folders over the local ssh client and opens files as read-only tabs." +
       host_suffix,
     ),
     @views.button(

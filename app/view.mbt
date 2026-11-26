@@ -723,6 +723,11 @@ fn sidebar(
   height : Double,
 ) -> @core.View[Msg] {
   let inner = (width - 22.0).max(180.0)
+  // Remote browsing is an activity-rail destination now, the way VS Code's
+  // remote explorer is: the sidebar renders it as its own view instead of a
+  // third segment beside 文件/标签, and its header doubles as the view title
+  // bar carrying the way back to the local tree.
+  let remote_mode = model.sidebar_tab is Remote
   let search = @views.text_field(
     model.search_query,
     on_input=query => SearchChanged(query),
@@ -738,41 +743,84 @@ fn sidebar(
       model, "搜索工作空间，支持路径、标签和类型", "Search the workspace by path, tag and type",
     ),
   )
-  let header = @views.row(
-    [
-      @views.text(
-        workspace_label(model.root, model.settings.language),
-        role=Body,
-        width=(inner - 78.0).max(80.0),
-        height=22.0,
-      )
-      .font(ui_font(12.5))
-      .foreground(ui_text()),
-      @views.spacer(min_length=4.0, weight=1.0),
-      icon_button(
-        model,
-        "download",
-        ImportFileRequested,
-        trm(model, "导入文件", "Import files"),
-        28.0,
-        26.0,
-        scope="sidebar",
-      ),
-      icon_button(
-        model,
-        "refresh-cw",
-        RefreshRequested,
-        trm(model, "刷新工作空间", "Refresh workspace"),
-        28.0,
-        26.0,
-        scope="sidebar",
-      ),
-    ],
-    spacing=2.0,
-    align=Center,
-  ).frame(width=inner, height=26.0)
+  let header = if remote_mode {
+    let host = if model.remote_root_host != "" {
+      model.remote_root_host
+    } else {
+      model.remote_host
+    }
+    @views.row(
+      [
+        app_icon(
+          "server",
+          13.0,
+          ui_muted(),
+          trm(model, "远程资源管理器", "Remote explorer"),
+        ),
+        @views.text(
+          if host == "" {
+            trm(model, "远程", "Remote")
+          } else {
+            trm(model, "远程 · ", "Remote · ") + host
+          },
+          role=Body,
+          width=(inner - 52.0).max(80.0),
+          height=22.0,
+        )
+        .font(ui_font(12.0))
+        .foreground(ui_text()),
+        @views.spacer(min_length=4.0, weight=1.0),
+        icon_button(
+          model,
+          "arrow-left",
+          SetSidebarTab(SidebarTab::Files),
+          trm(model, "返回文件列表", "Back to files"),
+          26.0,
+          26.0,
+          scope="sidebar",
+        ),
+      ],
+      spacing=4.0,
+      align=Center,
+    ).frame(width=inner, height=26.0)
+  } else {
+    @views.row(
+      [
+        @views.text(
+          workspace_label(model.root, model.settings.language),
+          role=Body,
+          width=(inner - 78.0).max(80.0),
+          height=22.0,
+        )
+        .font(ui_font(12.5))
+        .foreground(ui_text()),
+        @views.spacer(min_length=4.0, weight=1.0),
+        icon_button(
+          model,
+          "download",
+          ImportFileRequested,
+          trm(model, "导入文件", "Import files"),
+          28.0,
+          26.0,
+          scope="sidebar",
+        ),
+        icon_button(
+          model,
+          "refresh-cw",
+          RefreshRequested,
+          trm(model, "刷新工作空间", "Refresh workspace"),
+          28.0,
+          26.0,
+          scope="sidebar",
+        ),
+      ],
+      spacing=2.0,
+      align=Center,
+    ).frame(width=inner, height=26.0)
+  }
   let track_width = sidebar_track_width(inner)
-  let segment_width = ((track_width - 8.0) / 3.0).max(36.0)
+  // 文件/标签 share the track now that 远程 lives on the activity rail.
+  let segment_width = ((track_width - 6.0) / 2.0).max(46.0)
   let track = @views.container(
     @views.row(
       [
@@ -786,12 +834,6 @@ fn sidebar(
           SidebarTab::Tags,
           segment_width,
           model.sidebar_tab is Tags,
-          language=model.settings.language,
-        ),
-        sidebar_tab_button(
-          SidebarTab::Remote,
-          segment_width,
-          model.sidebar_tab is Remote,
           language=model.settings.language,
         ),
       ],
@@ -828,7 +870,11 @@ fn sidebar(
   (SEARCH_FIELD_HEIGHT - 30.0) -
   TRASH_ENTRY_HEIGHT -
   6.0).max(110.0)
-  let body = if model.search_query != "" {
+  let body = if remote_mode {
+    // The remote view is mounted below with its own height; building the
+    // panel twice would flatten the tree rows twice per frame.
+    @views.empty()
+  } else if model.search_query != "" {
     search_results(model, inner, body_height)
   } else if model.sidebar_tab is Remote {
     remote_panel(model, inner, body_height)
@@ -942,20 +988,28 @@ fn sidebar(
     )
     .on_hover(inside => RowHover(trash_key, inside))
     .cursor(@core.CursorStyle::Icon(@core.CursorIcon::CursorPointer))
+  // The remote view drops the local chrome (tabs, search, section count and
+  // the trash footer): its own host field, path row and status line already
+  // describe it, and a search box that only matched local files would be a
+  // trap. The header's back arrow is the way out.
+  let children : Array[@core.View[Msg]] = [header]
+  if remote_mode {
+    children.push(
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
+    )
+    children.push(remote_panel(model, inner, (height - 44.0).max(160.0)))
+  } else {
+    children.push(tabs)
+    children.push(search)
+    children.push(
+      @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
+    )
+    children.push(section_row)
+    children.push(body)
+    children.push(trash_footer)
+  }
   @views.container(
-    @views.column(
-      [
-        header,
-        tabs,
-        search,
-        @views.divider(axis=Horizontal, color=ui_border_soft(), inset=0.0),
-        section_row,
-        body,
-        trash_footer,
-      ],
-      spacing=6.0,
-      justify=@style.Start,
-    ).expanded(),
+    @views.column(children, spacing=6.0, justify=@style.Start).expanded(),
     width~,
     height~,
     background=ui_surface(),
@@ -1229,6 +1283,16 @@ fn activity_rail(model : AppModel, height : Double) -> @core.View[Msg] {
           PaletteOpen(PaletteMode::Files),
           false,
           trm(model, "快速打开", "Quick Open"),
+        ),
+        // The remote entry lives on the rail, the way VS Code's remote explorer
+        // does: one destination that swaps the sidebar over to the ssh tree
+        // instead of a segment competing with 文件/标签.
+        rail_item(
+          model,
+          "server",
+          RemoteToggle,
+          model.sidebar_tab is Remote && model.layout.show_left,
+          trm(model, "远程资源管理器", "Remote explorer"),
         ),
         rail_item(
           model,
@@ -4949,29 +5013,6 @@ fn app_bar(model : AppModel, width : Double) -> @core.View[Msg] {
           "terminal",
           TerminalToggle,
           trm(model, "打开终端", "Open terminal"),
-          26.0,
-          26.0,
-          scope~,
-        )
-      },
-      if model.sidebar_tab is Remote &&
-        model.layout.show_left &&
-        !model.focus_mode {
-        icon_button_active(
-          model,
-          "globe",
-          RemoteToggle,
-          trm(model, "远程文件夹", "Remote folder"),
-          26.0,
-          26.0,
-          scope~,
-        )
-      } else {
-        icon_button(
-          model,
-          "globe",
-          RemoteToggle,
-          trm(model, "远程文件夹", "Remote folder"),
           26.0,
           26.0,
           scope~,
